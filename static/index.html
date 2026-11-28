@@ -539,12 +539,20 @@
     /* FUNK-52: Kosten */
     .ui-costs-t { width: 100%; min-width: 420px; border-collapse: collapse; font-size: 13px; }
     .ui-costs-t th, .ui-costs-t td { padding: 7px 8px; text-align: right; font-variant-numeric: tabular-nums; }
-    .ui-costs-t thead th { font-size: 12px; font-weight: 650; color: var(--ui-tx3); text-transform: capitalize; }
+    .ui-costs-t thead th { font-size: 12px; font-weight: 650; color: var(--ui-tx3); text-transform: capitalize; vertical-align: bottom; }
     .ui-costs-t tbody th { text-align: left; font-weight: 650; }
     .ui-costs-t tbody tr { border-top: 1px solid var(--ui-line); }
     .ui-costs-t tr.sub th { padding-left: 22px; font-weight: 500; color: var(--ui-tx2); }
     .ui-costs-t tr.sub td { color: var(--ui-tx2); }
     .ui-costs-t tr.sum td { font-weight: 700; }
+    .ui-costs-n { margin-left: 2px; font-size: 11.5px; color: var(--ui-tx3); }      /* after a real space: read as "$0.0003 1×" */
+    @media (max-width: 560px) {               /* FUNK-97: the three periods fit a phone without sideways scrolling */
+      .ui-costs-t { min-width: 0; font-size: 12.5px; }
+      .ui-costs-t th, .ui-costs-t td { padding: 6px 4px; }
+      .ui-costs-t tr.sub th { padding-left: 10px; }
+      .ui-costs-n { display: block; margin-left: 0; }
+    }
+    .ui-costs-cov { display: block; font-size: 11px; font-weight: 500; text-transform: none; color: var(--ui-tx2); }
     .ui-costs-cfg { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 16px; margin-top: 6px; }
     .ui-bnav button { position: relative; }
     .ui-bwarn { font-style: normal; font-size: 10px; font-weight: 800; line-height: 1; padding: 2px 5px; border-radius: 99px; background: var(--ui-warn); color: #1b1300;
@@ -2300,7 +2308,7 @@
       <section class="ui-card ui-scard" style="margin-bottom:16px" aria-labelledby="costs-h">
         <h3 id="costs-h"><span x-html="ui.ic.chart" aria-hidden="true"></span>Kosten
           <span class="ui-sp"></span>
-          <span class="ui-hint" style="margin:0;font-weight:500" x-show="costs && costs.since" x-text="costs && costs.since ? 'erfasst seit ' + costDate(costs.since) + ' (UTC)' : ''"></span>
+          <span class="ui-hint" style="margin:0;font-weight:500" x-show="costs && costs.since_ts" x-text="costs ? costSinceLine() : ''"></span>
         </h3>
         <p class="ui-errbox ui-capwarn" style="margin:0 0 8px" role="alert" x-show="costs && costs.over_cap"
            x-text="costs ? 'Tageslimit erreicht: heute ' + costUsd(costs.today.openrouter.usd) + ' bei OpenRouter, Limit ' + costUsd(costs.daily_cap_usd) + '.' : ''"></p>
@@ -2308,28 +2316,32 @@
         <template x-if="costs">
           <div style="overflow-x:auto">
             <table class="ui-costs-t">
-              <thead><tr><th scope="col"><span class="ui-sr">Posten</span></th><th scope="col">Heute</th>
-                <th scope="col" x-text="costMonth(costs.month_label)"></th><th scope="col" x-text="costMonth(costs.prev_label)"></th></tr></thead>
+              <thead><tr><th scope="col"><span class="ui-sr">Posten</span></th>
+                <template x-for="k in ['today', 'month', 'prev_month']" :key="k">
+                  <th scope="col"><span x-text="costColTitle(k)"></span>
+                    <small class="ui-costs-cov" x-show="costCov(k) !== 'full'" x-text="costCovNote(k)"></small></th>
+                </template></tr></thead>
               <tbody>
                 <tr class="sum"><th scope="row">OpenRouter</th>
-                  <template x-for="k in ['today', 'month', 'prev_month']" :key="k"><td x-text="costUsd(costs[k].openrouter.usd)"></td></template></tr>
+                  <template x-for="k in ['today', 'month', 'prev_month']" :key="k"><td x-text="costCell(k, costUsd(costs[k].openrouter.usd))"></td></template></tr>
                 <template x-for="a in [['image', 'Bilder'], ['suggest', 'Wortvorschläge'], ['translate', 'Übersetzungen']]" :key="a[0]">
                   <tr class="sub"><th scope="row" x-text="a[1]"></th>
                     <template x-for="k in ['today', 'month', 'prev_month']" :key="k">
-                      <td x-text="costs[k].openrouter.by[a[0]].n ? costUsd(costs[k].openrouter.by[a[0]].usd) + ' · ' + costs[k].openrouter.by[a[0]].n + '×' : '–'"></td>
+                      <td><span x-text="costCell(k, costs[k].openrouter.by[a[0]].n ? costUsd(costs[k].openrouter.by[a[0]].usd) : '–')"></span> <small class="ui-costs-n"
+                            x-show="costCov(k) !== 'none' && costs[k].openrouter.by[a[0]].n" x-text="costs[k].openrouter.by[a[0]].n + '×'"></small></td>
                     </template></tr>
                 </template>
                 <tr class="sum"><th scope="row">ElevenLabs Stimmen</th>
                   <template x-for="k in ['today', 'month', 'prev_month']" :key="k">
-                    <td x-text="costChars(costs[k].elevenlabs)"></td></template></tr>
+                    <td x-text="costCell(k, costChars(costs[k].elevenlabs))"></td></template></tr>
                 <tr class="sub"><th scope="row">Geräusche</th>
                   <template x-for="k in ['today', 'month', 'prev_month']" :key="k">
-                    <td x-text="costSfx(costs[k].elevenlabs)"></td></template></tr>
+                    <td x-text="costCell(k, costSfx(costs[k].elevenlabs))"></td></template></tr>
               </tbody>
             </table>
           </div>
         </template>
-        <p class="ui-hint" style="margin-top:8px">OpenRouter: der Preis, den jede Antwort selbst nennt. ElevenLabs nennt keinen Preis je Aufruf: gezählt sind die gesendeten Zeichen (Flash-Modelle rechnet ElevenLabs zum halben Preis), maßgeblich bleibt der Zähler oben.</p>
+        <p class="ui-hint" style="margin-top:8px">Tage und Monate nach UTC (bei uns ab 1 bzw. 2 Uhr), wie bei OpenRouter. OpenRouter: der Preis, den jede Antwort selbst nennt. ElevenLabs nennt keinen Preis je Aufruf: gezählt sind die gesendeten Zeichen (Flash-Modelle rechnet ElevenLabs zum halben Preis), maßgeblich bleibt der Zähler oben.</p>
         <div class="ui-costs-cfg">
           <div class="ui-field">
             <label for="cost-cap">Tageslimit OpenRouter <span>Warnung, in $</span></label>
@@ -6069,8 +6081,33 @@ function funkeykid() {
     costUsd(v) {
       if (typeof v !== 'number') return '–';
       if (v === 0) return '$0';
-      if (v < 0.0001) return '< $0.0001';                       // tiny, but not free
+      if (v < 0.0001) return '<\u00a0$0.0001';                  // tiny, but not free (never broken after "<")
       return v < 0.01 ? '$' + v.toFixed(4) : '$' + v.toFixed(2);
+    },
+    // FUNK-97: a period before counting began is "nicht erfasst", never $0
+    costCov(k) { return (this.costs && this.costs.coverage && this.costs.coverage[k]) || 'full'; },
+    costCell(k, text) { return this.costCov(k) === 'none' ? '–' : text; },
+    costColTitle(k) {
+      if (!this.costs) return '';
+      return k === 'today' ? 'Heute' : this.costMonth(k === 'month' ? this.costs.month_label : this.costs.prev_label);
+    },
+    costCovNote(k) {
+      const c = this.costCov(k), ts = this.costs && this.costs.since_ts;
+      if (c === 'none') return 'nicht erfasst';
+      if (c !== 'partial' || typeof ts !== 'number') return '';
+      const d = new Date(ts * 1000), utcDay = d.toISOString().slice(0, 10);
+      const col = k === 'today' ? this.costs.today_label : k === 'month' ? this.costs.month_label : this.costs.prev_label;
+      if (!utcDay.startsWith(col)) return 'teilweise erfasst';     // recorded, but counting began elsewhere (clock correction)
+      if (k === 'today') return 'ab ' + d.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+      // local date, like the line above the table; if that falls in another month than the (UTC) column, say UTC
+      const local = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      return local === col ? 'ab ' + d.toLocaleDateString('de-AT', { day: 'numeric', month: 'numeric' })
+                           : 'ab ' + d.toLocaleDateString('de-AT', { day: 'numeric', month: 'numeric', timeZone: 'UTC' }) + ' (UTC)';
+    },
+    costSinceLine() {
+      const ts = this.costs && this.costs.since_ts;
+      if (typeof ts !== 'number') return '';
+      return 'gezählt seit ' + new Date(ts * 1000).toLocaleString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr';
     },
     costSfx(el) {
       if (!el || !el.sfx_n) return '–';
@@ -6084,7 +6121,6 @@ function funkeykid() {
     costMonth(m) {
       try { return new Date(m + '-01T00:00:00Z').toLocaleDateString('de-AT', { month: 'long', timeZone: 'UTC' }); } catch { return m; }
     },
-    costDate(d) { return typeof d === 'string' ? d.split('-').reverse().join('.') : ''; },
     async loadAiLog() {
       try { this.aiLogEntries = (await fetch('/api/ai-log').then(r => r.json())).reverse(); } catch {}
     },

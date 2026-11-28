@@ -25,7 +25,7 @@ def _isolated_ai_files(tmp_path_factory, monkeypatch):
     d = tmp_path_factory.mktemp("ai-files")      # its own folder: tests that list tmp_path see nothing extra
     monkeypatch.setattr(server, "AI_COSTS_PATH", str(d / "ai-costs.json"))
     monkeypatch.setattr(server, "AI_LOG_PATH", str(d / "ai-log.jsonl"))
-    monkeypatch.setattr(server, "_costs", {"days": {}})
+    monkeypatch.setattr(server, "_costs", {"days": {}, "since": None})
     monkeypatch.setattr(server, "_costs_rev", 0)
     monkeypatch.setattr(server, "_costs_saved_rev", 0)
     monkeypatch.setattr(server, "_ai_log_lines", 0)

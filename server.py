@@ -3,6 +3,8 @@ import asyncio
 import atexit
 import errno
 import json
+import calendar
+import datetime
 import math
 import os
 import subprocess
@@ -4036,7 +4038,8 @@ def _watch_sigterm(loop):
 # sounds are counted, and its own monthly counter (the subscription) stays the authority for that bill.
 AI_COSTS_PATH = os.path.join(DATA_DIR, "ai-costs.json")
 _costs_lock = threading.Lock()
-_costs = {"days": {}}                    # "YYYY-MM-DD" → provider → action → {"n", "usd"?, "chars"?, "seconds"?}
+_costs = {"days": {}, "since": None}     # days: "YYYY-MM-DD" → provider → action → {"n", "usd"?, …};
+                                         # since: when counting began (epoch, UTC; FUNK-97), never pruned
 _COST_KINDS = {"openrouter": ("image", "suggest", "translate"), "elevenlabs": ("tts", "sfx")}
 _COSTS_SAVE = object()                   # marker in the AI log writer's queue
 _costs_rev = 0                           # bumped by every record; the writer saves while it differs from _costs_saved_rev
@@ -4133,7 +4136,8 @@ def _costs_persist():
                 rev = _costs_rev
                 if rev == _costs_saved_rev:
                     return
-                payload = (json.dumps({"version": 1, "days": _costs["days"]}, sort_keys=True) + "\n").encode("utf-8")
+                payload = (json.dumps({"version": 1, "tracking_since": _costs.get("since"), "days": _costs["days"]},
+                                      sort_keys=True) + "\n").encode("utf-8")
             atomicwrite.replace(AI_COSTS_PATH, payload)
             _costs_saved_rev = rev
         except Exception as e:
@@ -4158,8 +4162,8 @@ def _costs_load(path=None):
     days = {}
     src = raw.get("days") if isinstance(raw, dict) else None
     for day, provs in (src.items() if isinstance(src, dict) else ()):
-        if not (isinstance(day, str) and _DAY_RE.match(day)) or not isinstance(provs, dict):
-            continue
+        if not (isinstance(day, str) and _DAY_RE.match(day)) or not isinstance(provs, dict) or _utc_ts(day) is None:
+            continue                                  # FUNK-97 review: "2026-00-01" matches the pattern but is no date
         for prov, acts in provs.items():
             if prov not in _COST_KINDS or not isinstance(acts, dict):
                 continue
@@ -4175,9 +4179,39 @@ def _costs_load(path=None):
                     if x is not None:
                         rec[k] = int(x) if k in ("chars", "units_n") else float(x)
                 days.setdefault(day, {}).setdefault(prov, {})[act] = rec
+    # FUNK-97: when counting began. Kept from the file; else the earliest recorded day (a FUNK-52 file had no
+    # start); else now, the first start of this version. Saved at once, so a restart never moves it forward.
+    global _costs_rev
+    now = time.time()
+    stored = raw.get("tracking_since") if isinstance(raw, dict) else None
+    since = float(stored) if _cost_num(stored) is not None and 1.5e9 < stored <= now + 86400 else None
+    if since is None:                                 # derived or new: never later than now
+        since = min(_utc_ts(min(days)), now) if days else now
+    new_start = since != stored                       # kept exactly as stored, else saved at once
     with _costs_lock:
         _costs["days"] = days
+        _costs["since"] = since
         _costs_prune_locked(_cost_day())
+        if new_start:
+            _costs_rev += 1
+    if new_start:
+        _costs_persist()
+
+
+def _period_coverage(since, start, end):
+    """FUNK-97: "full" if counting ran for the whole period [start, end), "partial" if it began inside it,
+    "none" if it began only afterwards (the period was not recorded: never show it as $0)."""
+    if since is None or since >= end:
+        return "none"
+    return "full" if since <= start else "partial"
+
+
+def _utc_ts(day):
+    """Midnight UTC of a "YYYY-MM-DD" day as epoch seconds, or None if it is no real date."""
+    try:
+        return float(calendar.timegm(datetime.date(*(int(x) for x in day.split("-"))).timetuple()))
+    except (ValueError, TypeError):
+        return None
 
 
 def _costs_config():
@@ -4222,9 +4256,21 @@ def _costs_summary(now=None):
         o["elevenlabs"]["sfx_units"] = round(o["elevenlabs"]["sfx_units"], 1)
         return o
     cfg = _costs_config()
-    res = {"today_label": today, "month_label": month, "prev_label": prev, "since": min(days) if days else None,
+    with _costs_lock:
+        since = _costs.get("since")
+    t0, m0, p0 = _utc_ts(today), _utc_ts(month + "-01"), _utc_ts(prev + "-01")
+    nxt = month[:5] + f"{int(month[5:]) + 1:02d}" if month[5:] != "12" else f"{int(month[:4]) + 1}-01"
+    res = {"today_label": today, "month_label": month, "prev_label": prev,
+           "since": _cost_day(since) if since is not None else None, "since_ts": since,
+           "coverage": {"today": _period_coverage(since, t0, t0 + 86400),
+                        "month": _period_coverage(since, m0, _utc_ts(nxt + "-01")),
+                        "prev_month": _period_coverage(since, p0, m0)},
            "today": agg(lambda d: d == today), "month": agg(lambda d: d.startswith(month + "-")),
            "prev_month": agg(lambda d: d.startswith(prev + "-")), **cfg}
+    for k in ("today", "month", "prev_month"):        # FUNK-97 review: what was recorded is shown, whatever the clock did
+        p = res[k]
+        if res["coverage"][k] == "none" and p["openrouter"]["n"] + p["elevenlabs"]["tts_n"] + p["elevenlabs"]["sfx_n"] > 0:
+            res["coverage"][k] = "partial"
     rate = cfg["elevenlabs_usd_per_1k_chars"]
     for k in ("today", "month", "prev_month"):
         el = res[k]["elevenlabs"]                 # voices and sounds estimated separately (each shown on its own row)

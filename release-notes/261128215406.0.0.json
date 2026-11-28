@@ -1,0 +1,29 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261128215406.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-28T21:54:06Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-95",
+      "pill_en": "Last pages polished",
+      "pill_de": "Letzte Seiten poliert",
+      "benefit_en": "The AI and overview pages now use the same controls as every other page, so the whole app looks and works alike.",
+      "benefit_de": "Die KI- und die Übersichtsseite nutzen jetzt dieselben Bedienelemente wie alle anderen Seiten, die ganze App sieht gleich aus und funktioniert gleich.",
+      "group": "features"
+    },
+    {
+      "key": "FUNK-96",
+      "pill_en": "Page starts once",
+      "pill_de": "Seite startet einmal",
+      "benefit_en": "Each open page now keeps one live connection and handles every update once, so lists no longer show entries twice and the box does half the work.",
+      "benefit_de": "Jede offene Seite hält jetzt eine Live-Verbindung und verarbeitet jedes Update einmal, Listen zeigen keine Einträge mehr doppelt und die Box hat halb so viel Arbeit.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

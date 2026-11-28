@@ -5629,8 +5629,9 @@ def _num(v):
 def _openrouter_view(data):
     """OpenRouter's GET /api/v1/key data as the KI page shows it (FUNK-90). usage is the key's ALL-TIME spend;
     a limit applies per limit_reset period (daily/weekly/monthly, UTC; weekly = Monday–Sunday) or for ever (null),
-    and limit_remaining belongs to that period. So the period's spend is usage_<period> (or limit - remaining),
-    never usage, which once showed "$622.96 verwendet von $100.00"."""
+    and limit_remaining belongs to that period. So what is used is limit - limit_remaining (OpenRouter's own count,
+    BYOK included when it counts), else usage_<period> plus byok_usage_<period> if include_byok_in_limit; never the
+    all-time usage against a period limit, which once showed "$622.96 verwendet von $100.00"."""
     data = data if isinstance(data, dict) else {}
     usage, limit, remaining = _num(data.get("usage")) or 0.0, _num(data.get("limit")), _num(data.get("limit_remaining"))
     reset = data.get("limit_reset") if data.get("limit_reset") in ("daily", "weekly", "monthly") else None

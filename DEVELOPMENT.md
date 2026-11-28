@@ -574,7 +574,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 
 - **OpenRouter** (`_openrouter_view`, from `GET /api/v1/key`):
   - `usage` is the key's **all-time** spend. A key `limit` applies per `limit_reset` period (daily / weekly / monthly in UTC, the week Monday–Sunday) or for ever (`null`), and `limit_remaining` belongs to that period.
-  - The card therefore shows the period's spend (`usage_<period>`, else `limit - limit_remaining`) against the limit, and today / week / month / all-time spend on one line.
+  - The card therefore shows what is used against the limit as `limit - limit_remaining`, which is OpenRouter's own count and includes BYOK spend when `include_byok_in_limit` is set. Without `limit_remaining` it uses `usage_<period>` (all-time `usage` for a lifetime limit), plus `byok_usage_<period>` when BYOK counts. Today / week / month / all-time spend are on one line.
   - Before this, it showed "$622.96 verwendet von $100.00".
 - **AI log:**
   - Kept in `DATA_DIR/ai-log.jsonl`: one JSON object per line, the newest `AI_LOG_MAX` (200), read at start (`_ai_log_load`).

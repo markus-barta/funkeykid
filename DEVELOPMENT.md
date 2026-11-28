@@ -570,6 +570,24 @@ The Dateien tab shows these uses as chips. A click opens the word or digit in th
 
 Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archive` refuses a name that `_referenced_names()` still finds anywhere in the sets or key maps: 409, naming the first uses. So an entry, digit or key can no longer end up pointing at a missing file. The entry editor's own archive (FUNK-72) is unchanged: it archives only files nothing else uses.
 
+### KI & Dienste: spending by period and a log that survives restarts (FUNK-90)
+
+- **OpenRouter** (`_openrouter_view`, from `GET /api/v1/key`):
+  - `usage` is the key's **all-time** spend. A key `limit` applies per `limit_reset` period (daily / weekly / monthly in UTC, the week Monday–Sunday) or for ever (`null`), and `limit_remaining` belongs to that period.
+  - The card therefore shows the period's spend (`usage_<period>`, else `limit - limit_remaining`) against the limit, and today / week / month / all-time spend on one line.
+  - Before this, it showed "$622.96 verwendet von $100.00".
+- **AI log:**
+  - Kept in `DATA_DIR/ai-log.jsonl`: one JSON object per line, the newest `AI_LOG_MAX` (200), read at start (`_ai_log_load`).
+  - Appended under a lock, because worker threads log too. The file is rewritten to the newest entries at 2 × 200 lines.
+  - Broken lines are skipped; a write error is printed and never fails the request.
+  - Entries hold prompts and short answers, never keys.
+  - Writes run on one writer thread behind a bounded queue, never on the request path. Compaction starts from the writer's own copy of what is on disk, and a missing final newline is repaired before the next append.
+- **Stopping (SIGTERM):** the container runs `python3 server.py` as PID 1 without an init, so before FUNK-90 it ignored docker stop's SIGTERM and was SIGKILLed 10 s later (measured: 10.1 s, exit 137).
+  - `_watch_sigterm` handles SIGTERM as an event-loop callback: it writes the queued log entries (at most 2 s) and ends with `os._exit(143)`.
+  - Measured in a container: stop in about 0 s, exit 143, the entries on disk.
+- **Page:** status and actions in German (Fehler, Verworfen, Gesendet; Wortvorschlag, Bild, Stimme …), the date for entries before today, and "Heute N Einträge, davon M Fehler".
+- **Rollback:** the file is new data, so the release follows DEPLOY.md's migrating-release steps. Releases before it ignore the file, as proven in the lab.
+
 ### Versionen: release history (FUNK-88)
 
 - **Module:** `releasehistory.py` ports hausnetz's `internal/releasehistory` at tag `v261128145301.0.0` (itself a port of Aeon `afb08c06`; UI after Hausvogt `4c23de53`). The schema is `inspr.release-history.v1`, written like Go's `encoding/json`, so the files are byte-compatible with the other INSPR products.
@@ -998,6 +1016,7 @@ Each entry carries a `tracks` dict keyed by kind. Kinds are defined in
 - `POST /api/sets/{id}/fill-voices` `{kind, mode: missing|redo}`; `POST /api/fill/continue` `{run_id, job_id}` (`job_id` = `run.sample.job_id`) — first word approved, the run goes on (FUNK-87).
 - `POST /api/voice-languages/{code}/approve` `{voice_id, model}`; `GET /api/voices/outdated?set_id=` — redo count.
 - `GET /api/releases` · `/api/releases/pending` · `/api/releases/{version}` — the release history (FUNK-88), read-only.
+- `GET /api/ai-log` — the newest 200 AI requests, kept across restarts (FUNK-90).
 - `GET /api/sets/:id/letters/:L` — always returns normalized entries; additionally synthesizes a legacy `sound` alias from the first track with a file for back-compat.
 - `PUT /api/sets/:id/letters/:L` — accepts either legacy or new shape; always persists new shape.
 - `PUT /api/sets/:id` — accepts `track_order`.

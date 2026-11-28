@@ -282,3 +282,12 @@ def test_a_full_disk_during_the_normalizers_own_copy_still_publishes_the_upload(
     status, out = upload("/api/sounds/upload", "b_biene.mp3", b"raw-audio")
     assert status == 200 and out == {"ok": True, "file": "b_biene.mp3", "normalized": False}
     assert (data / "sounds/b_biene.mp3").read_bytes() == b"raw-audio" and leftovers(data) == []
+
+
+def test_staging_is_outside_every_served_folder(data):
+    path = server._staging("mp3")
+    open(path, "wb").write(b"staged")
+    for folder in (server.AI_DIR, server.SOUNDS_DIR, server.IMAGES_DIR):
+        assert os.path.commonpath([os.path.realpath(folder), os.path.realpath(path)]) != os.path.realpath(folder)
+    name = os.path.basename(path)
+    assert [s for s, _ in run([("GET", "/ai/..%2f.staging%2f" + name, {}), ("GET", "/sounds/..%2f.staging%2f" + name, {})])] == [404, 404]

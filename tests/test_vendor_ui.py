@@ -10,6 +10,7 @@ To update one: download the exact version from the package
 <name>-<version> folder with its LICENSE, regenerate the .gz
 (gzip level 9, mtime 0), update index.html and the pins here.
 """
+import hashlib
 import gzip
 import os
 import re
@@ -44,3 +45,8 @@ def test_index_loads_only_local_scripts_and_styles():
     assert external == []
     for rel in PINS:
         assert f"/static/vendor/ui/{rel}" in html, rel
+
+
+def test_vendored_files_match_their_pins():
+    for rel, digest in PINS.items():
+        assert hashlib.sha256(_read(rel)).hexdigest() == digest, rel

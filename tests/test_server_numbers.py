@@ -258,3 +258,12 @@ def test_a_switch_undo_leaves_a_replaced_background_alone(st, monkeypatch):
     call(server.api_number_bg_add, {"image": "3_b.png", "enabled": True}, digit="3")
     _, d = call(server.api_number_bg_patch, {"enabled": False, "if_enabled": True, "if_token": a["token"]}, digit="3", image="3_b.png")
     assert d["changed"] is False and num(st)["backgrounds"][-1] == {"image": "3_b.png", "enabled": True}
+
+
+def test_a_retried_removal_still_says_removed(st, monkeypatch):
+    monkeypatch.setattr(server, "_bg_ops", {})
+    first = call(server.api_number_bg_delete, {"op": "op-del-0001"}, digit="3", image="3_a.png")
+    again = call(server.api_number_bg_delete, {"op": "op-del-0001"}, digit="3", image="3_a.png")
+    assert first == again and first[1]["removed"] is True
+    assert call(server.api_number_bg_delete, {"op": "op-del-0002"}, digit="3", image="3_a.png")[1]["removed"] is False
+    assert call(server.api_number_bg_delete, ValueError("no body"), digit="3", image="3_b.png")[1]["removed"] is True

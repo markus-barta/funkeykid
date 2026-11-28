@@ -235,3 +235,28 @@ def test_start_asks_a_question_with_its_clip_and_a_hint_picture():
     assert r.shown[-1] == ("question", "?", "", f"{q['word']}.png")
     snap = r.snaps[-1]
     assert snap["active"] and snap["question"]["letter"] == q["letter"] and snap["rev"] == r.quiz.rev
+
+
+def test_restart_ignores_the_old_sessions_timers():
+    r = Rig()
+    r.start()
+    r.quiz.answer(r.target)
+    r.done()                                            # schedules _next_if for session 1
+    r.quiz.stop()
+    r.start()
+    n = r.quiz.question["n"]
+    r.fire("_next_if")
+    assert r.quiz.question["n"] == n == 1
+
+
+def test_repeat_voids_the_cut_short_playback_and_its_reminder():
+    """Enter during a long question: the cut-short clip's end must not arm a reminder that
+    would interrupt the replay; the replay arms its own."""
+    r = Rig()
+    r.start(remind_seconds=10)
+    cut = len(r.played) - 1
+    r.quiz.repeat()
+    r.done(cut)                                         # the cut-short clip ends late
+    assert not any(fn.__name__ == "_on_remind" for _, fn, _ in r.timers)
+    r.done()                                            # the replay ends
+    assert sum(fn.__name__ == "_on_remind" for _, fn, _ in r.timers) == 1

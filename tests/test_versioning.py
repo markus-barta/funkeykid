@@ -517,3 +517,10 @@ def test_bundle_rejects_wrong_pins(tmp_path):
     (d / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(vb.BundleError):
         vb.verify(str(d))
+
+
+def test_bundle_rejects_altered_payload(tmp_path):
+    d = _copy_bundle(tmp_path)
+    (d / "version.js").write_bytes((d / "version.js").read_bytes() + b"\n// tampered")
+    with pytest.raises(vb.BundleError):
+        vb.verify(str(d))

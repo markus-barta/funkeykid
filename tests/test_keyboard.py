@@ -102,3 +102,17 @@ def test_prefix_requires_space_separator_and_empty_name_matches_nothing():
     assert paths(select_keyboard_nodes(nodes, "ACME BK03")) == ["/dev/input/event12"]
     assert select_keyboard_nodes(nodes, "") == []
     assert select_keyboard_nodes(nodes, None) == []
+
+
+def test_set_device_latest_request_wins_while_restart_in_progress():
+    """Round-2 finding 1: B then A again while a restart holds the lifecycle
+    lock must end on A, not on the superseded B."""
+    kl, restarts = _listener_with_recorded_restarts("ACME BK03")
+    with kl._lifecycle:                 # a reconnect restart is in progress
+        kl.set_device("Other Kid Board")
+        kl.set_device("ACME BK03")
+        _settle(0.1)
+        assert restarts == []           # appliers are waiting for the lock
+    _settle()
+    assert kl.device_name == "ACME BK03"
+    assert restarts == []               # the superseded switch never ran

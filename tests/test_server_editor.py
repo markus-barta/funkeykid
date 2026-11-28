@@ -383,3 +383,12 @@ def test_undo_restores_longer_text_an_import_allowed(st):
     assert status == 200 and entries(st)[2]["tracks"]["FX"]["prompt"] == long_prompt and entries(st)[2]["_imageDesc"] == long_desc
     too_long = "x" * (server.setbundle.MAX_TEXT + 1)
     assert patch(st, {"restore": True, "_imageDesc": too_long}, entry_id="long0001")[0] == 400
+
+
+@pytest.mark.parametrize("raw,code", [("x", 400), ({"set_id": "s", "letter": "B"}, 400),
+                                      ({"set_id": "s", "letter": "B", "entry_id": "nope0000"}, 404),
+                                      ({"set_id": "zz", "letter": "B", "entry_id": "bieneid1"}, 404)])
+def test_a_bad_target_is_refused_before_the_job_starts(st, raw, code):
+    with pytest.raises(server._TargetError) as e:
+        server._job_target(raw, "DE")
+    assert e.value.status == code

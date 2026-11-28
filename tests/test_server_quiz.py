@@ -191,3 +191,35 @@ def test_failed_playback_calls_on_done(monkeypatch):
     done = threading.Event()
     server.play_sound_sequence([("x", 100)], on_done=done.set)
     assert done.wait(1)
+
+
+def test_concurrent_starts_never_share_a_generation(monkeypatch):
+    """The generation is taken with the stop: of two sequences started back to back, the older
+    one never plays a track, even if its thread only runs after the newer one started."""
+    runners, popened, done = [], [], []
+    RealThread = threading.Thread
+    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(server.subprocess, "Popen", lambda cmd, **k: popened.append(cmd[-1]) or FakeProc([], cmd[-1]))
+
+    class Held:                                     # a thread that runs only when the test says so
+        def __init__(self, target, args=(), daemon=None):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            runners.append(self)
+
+    monkeypatch.setattr(server.threading, "Thread", Held)
+    server.play_sound_sequence([("old-1", 100), ("old-2", 100)], gap_ms=0, on_done=lambda: done.append("old"))
+    server.play_sound_sequence([("new", 100)], gap_ms=0, on_done=lambda: done.append("new"))
+    runners[0].run()                                # the older thread runs late
+    assert popened == [] and done == ["old"]
+    newer = RealThread(target=runners[1].run, daemon=True)
+    newer.start()
+    for _ in range(100):
+        if server.active_processes:
+            break
+        time.sleep(0.01)
+    for p in list(server.active_processes):
+        p.terminate()                               # "new" finishes playing
+    newer.join(2)
+    assert popened == ["new"] and done == ["old", "new"]

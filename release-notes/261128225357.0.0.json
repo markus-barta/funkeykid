@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261128225357.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-28T22:53:57Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-52",
+      "pill_en": "AI costs visible",
+      "pill_de": "KI-Kosten im Blick",
+      "benefit_en": "The KI \u0026 Dienste page shows what the AI requests cost today, this month and last month, and each request in the log shows its own cost. An optional daily limit warns when OpenRouter spending gets too high.",
+      "benefit_de": "Die Seite KI \u0026 Dienste zeigt, was die KI-Anfragen heute, diesen Monat und letzten Monat gekostet haben, und jede Anfrage im Protokoll zeigt ihren eigenen Preis. Ein optionales Tageslimit warnt, wenn die Ausgaben bei OpenRouter zu hoch werden.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

@@ -392,3 +392,9 @@ def test_a_bad_target_is_refused_before_the_job_starts(st, raw, code):
     with pytest.raises(server._TargetError) as e:
         server._job_target(raw, "DE")
     assert e.value.status == code
+
+
+def test_a_done_job_never_overwrites_a_filled_slot(st, job):
+    j = job(kind="FX", entry_id="ballid01", filename="b_ball_de.mp3")
+    server._job_finished("j1")
+    assert j["applied"] is False and entries(st)[0]["tracks"]["FX"]["file"] == "b_ball.mp3"

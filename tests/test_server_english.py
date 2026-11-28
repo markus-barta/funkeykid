@@ -114,3 +114,17 @@ def test_a_suggestion_asks_for_english_and_gets_english_descriptions(monkeypatch
     assert "IMMER auf Englisch" in user and "word_en" in user
     assert d["sound_description"] == "EN sound" and d["image_description"] == "EN picture" and d["word"] == "Äste"
     assert rewrites == [("Knacken wenn ein Ast bricht", "sound"), ("Mehrere Äste mit Blättern", "picture")]
+
+
+@pytest.mark.parametrize("fail,answer", [(OSError("down"), None), (None, ""), (None, "x" * 500)])
+def test_a_failed_rewrite_gives_none(monkeypatch, fail, answer):
+    openrouter(monkeypatch, answer=answer, fail=fail)
+    assert server._to_english("Knacken", "sound") is None
+
+
+def test_a_failed_rewrite_stops_the_job_before_elevenlabs(monkeypatch, tmp_path):
+    sent = sound_worker(monkeypatch, tmp_path)
+    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound": (None, OSError("connection reset")))
+    server._gen_sound_worker("j1", "Äste", "Knacken wenn ein Ast bricht", 4, "ae_aeste_fx.mp3")
+    job = server.gen_jobs["j1"]
+    assert sent == [] and job["status"] == "error" and job["error"].startswith("Übersetzung ins Englische: ")

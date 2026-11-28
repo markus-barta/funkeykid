@@ -260,3 +260,34 @@ def test_repeat_voids_the_cut_short_playback_and_its_reminder():
     assert not any(fn.__name__ == "_on_remind" for _, fn, _ in r.timers)
     r.done()                                            # the replay ends
     assert sum(fn.__name__ == "_on_remind" for _, fn, _ in r.timers) == 1
+
+
+def test_a_single_letter_may_repeat():
+    r = Rig(pool={"A": [entry("affe"), entry("apfel")]})
+    r.start(questions=5)
+    for _ in range(4):
+        assert r.target == "A"
+        r.quiz.answer("A")
+        r.done()
+        r.fire("_next_if")
+
+
+def test_letter_subset():
+    r = Rig()
+    r.start(letters=["B"], questions=0)
+    for _ in range(5):
+        assert r.target == "B"
+        r.quiz.answer("B")
+        r.done()
+        r.fire("_next_if")
+
+
+def test_inactivity_ends_the_session():
+    r = Rig()
+    r.start()
+    r.quiz.answer(r.target)
+    r.t += qz.INACTIVE_STOP_SECONDS - 1
+    assert r.fire("_on_watch") and r.quiz.active        # not yet: watched again
+    r.t += 1
+    assert r.fire("_on_watch") and not r.quiz.active
+    assert r.records[0]["reason"] == "inaktiv"

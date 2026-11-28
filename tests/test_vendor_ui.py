@@ -50,3 +50,12 @@ def test_index_loads_only_local_scripts_and_styles():
 def test_vendored_files_match_their_pins():
     for rel, digest in PINS.items():
         assert hashlib.sha256(_read(rel)).hexdigest() == digest, rel
+
+
+def test_no_unpinned_files_in_the_vendor_folder():
+    found = set()
+    for d, _, files in os.walk(UI):
+        for f in files:
+            found.add(os.path.relpath(os.path.join(d, f), UI).replace(os.sep, "/"))
+    expected = set(PINS) | {r + ".gz" for r in PINS} | {r.split("/")[0] + "/LICENSE" for r in PINS}
+    assert found == expected

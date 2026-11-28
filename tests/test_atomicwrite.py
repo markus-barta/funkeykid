@@ -95,3 +95,17 @@ def test_a_failing_directory_fsync_is_reported(target, monkeypatch):
         aw.replace(target, b'{"new": true}\n')
     assert e.value.errno == errno.EIO
     assert _leftovers(target) == []
+
+
+def test_a_directory_that_cannot_be_opened_is_reported(target, monkeypatch):
+    real_open = os.open
+
+    def open_(path, flags, *a):
+        if os.path.isdir(path):
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real_open(path, flags, *a)
+
+    monkeypatch.setattr(aw.os, "open", open_)
+    with pytest.raises(OSError) as e:
+        aw.replace(target, b"x")
+    assert e.value.errno == errno.EMFILE

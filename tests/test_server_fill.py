@@ -506,3 +506,18 @@ def test_a_digit_voice_that_could_not_be_saved_is_attached_by_the_next_run(st, m
     _, _, run2 = start()
     num = st.settings["sets"]["s"]["numbers"]["4"]
     assert run2["done"] == 1 and len(st.calls) == 1 and num["tracks"]["DE"]["file"] == st.calls[0]["file"]
+
+
+def test_a_new_spoken_text_while_its_voice_is_made_does_not_get_it(st):
+    st.plan.append(lambda: entry(st, "A", "affeid01").setdefault("tracks", {}).update(
+        DE={"file": "", "enabled": True, "prompt": "Äffchen", "volume": 100}))
+    _, _, run = start()
+    assert de(st, "A", "affeid01") == "" and run["skipped"] == 1
+
+
+def test_a_second_failed_save_on_attach_stops_the_run_again(st, monkeypatch):
+    monkeypatch.setattr(server, "save_settings", lambda: (_ for _ in ()).throw(OSError("full")))
+    start()
+    _, _, run = start()
+    assert run["status"] == "error" and run["failed"] == 1 and len(st.calls) == 1
+    assert de(st, "A", "affeid01") == ""

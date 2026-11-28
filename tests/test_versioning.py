@@ -524,3 +524,35 @@ def test_bundle_rejects_altered_payload(tmp_path):
     (d / "version.js").write_bytes((d / "version.js").read_bytes() + b"\n// tampered")
     with pytest.raises(vb.BundleError):
         vb.verify(str(d))
+
+
+def test_bundle_rejects_extra_and_missing_files(tmp_path):
+    d = _copy_bundle(tmp_path)
+    (d / "extra.js").write_text("x")
+    with pytest.raises(vb.BundleError):
+        vb.verify(str(d))
+    (d / "extra.js").unlink()
+    (d / "schemes.json").unlink()
+    with pytest.raises(vb.BundleError):
+        vb.verify(str(d))
+
+
+def test_bundle_tracked_closure(tmp_path):
+    repo = tmp_path / "bt"
+    bundle = repo / "static" / "vendor" / "inspr-versioning"
+    shutil.copytree(vb.BUNDLE_DIR, bundle)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _git(repo, "add", "static")
+    _git(repo, "rm", "-q", "--cached", "static/vendor/inspr-versioning/version.js")   # untracked payload
+    _git(repo, "commit", "-q", "-m", "partial")
+    with pytest.raises(vb.BundleError):
+        vb.verify_tracked(str(bundle), repo=str(repo))
+    _git(repo, "add", "static")
+    _git(repo, "commit", "-q", "-m", "full")
+    assert vb.verify_tracked(str(bundle), repo=str(repo)) is True
+    (bundle / "display.json").write_bytes((bundle / "display.json").read_bytes() + b" ")
+    with pytest.raises(vb.BundleError):                                 # modified vs committed bytes
+        vb.verify_tracked(str(bundle), repo=str(repo))
+    outside = tmp_path / "no-git"
+    shutil.copytree(vb.BUNDLE_DIR, outside)
+    assert vb.verify_tracked(str(outside), repo=str(outside)) is None   # no work tree: pins only

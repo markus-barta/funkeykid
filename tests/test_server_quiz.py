@@ -74,6 +74,7 @@ def test_space_stops_sound_and_volume_keys_work(fq):
 
 @pytest.mark.parametrize("action,want", [
     ({"action": "letter", "letter": "B"}, [("answer", "B")]),
+    ({"action": "letter", "letter": "7"}, []),
     ({"action": "sound", "file": "x.mp3", "volume": 100}, []),
     ({"action": "func", "func": "replay"}, ["repeat"]),
     ({"action": "func", "func": "quiz"}, ["stop"]),

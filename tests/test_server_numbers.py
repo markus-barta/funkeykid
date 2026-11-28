@@ -267,3 +267,10 @@ def test_a_retried_removal_still_says_removed(st, monkeypatch):
     assert first == again and first[1]["removed"] is True
     assert call(server.api_number_bg_delete, {"op": "op-del-0002"}, digit="3", image="3_a.png")[1]["removed"] is False
     assert call(server.api_number_bg_delete, ValueError("no body"), digit="3", image="3_b.png")[1]["removed"] is True
+
+
+def test_a_number_target_must_exist(st):
+    with pytest.raises(server._TargetError):
+        server._job_target({"set_id": "s", "letter": "7", "entry_id": "number"}, "DE")
+    with pytest.raises(server._TargetError):
+        server._job_target({"set_id": "s", "letter": "3", "entry_id": "abcdef12"}, "DE")

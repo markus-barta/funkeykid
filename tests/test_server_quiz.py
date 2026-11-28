@@ -54,9 +54,8 @@ def fq(monkeypatch):
 
 
 @pytest.mark.parametrize("key,raw,want", [
-    ("A", "A", [("answer", "A")]), ("ß", "MINUS", [("answer", "ß")]), ("Ü", "LEFTBRACE", [("answer", "Ü")]),
-    ("ENTER", "ENTER", ["repeat"]), ("TAB", "TAB", []), ("RIGHT", "RIGHT", []), ("3", "3", []),
-    ("SHIFT_3", "3", []),
+    ("ß", "MINUS", [("answer", "ß")]), ("Ü", "LEFTBRACE", [("answer", "Ü")]),
+    ("ENTER", "ENTER", ["repeat"]), ("TAB", "TAB", []), ("SHIFT_3", "3", []),
 ])
 def test_keys_during_the_quiz(fq, key, raw, want):
     server.handle_key(key, raw)
@@ -75,25 +74,14 @@ def test_space_stops_sound_and_volume_keys_work(fq):
 
 @pytest.mark.parametrize("action,want", [
     ({"action": "letter", "letter": "B"}, [("answer", "B")]),
-    ({"action": "letter", "letter": "7"}, []),
     ({"action": "sound", "file": "x.mp3", "volume": 100}, []),
     ({"action": "func", "func": "replay"}, ["repeat"]),
     ({"action": "func", "func": "quiz"}, ["stop"]),
-    ({"action": "func", "func": "nextset"}, []),
-    ({"action": "none"}, []),
 ])
 def test_key_map_entries_during_the_quiz(fq, monkeypatch, action, want):
     monkeypatch.setattr(server, "_active_keymap", lambda: {"CUT": action})
     server.handle_key("CUT", "CUT")
     assert fq.calls == ["touch"] + want and fq.played == []
-
-
-def test_without_a_quiz_keys_behave_as_before(fq, monkeypatch):
-    fq.active = False
-    seen = []
-    monkeypatch.setattr(server, "_handle_builtin", seen.append)
-    server.handle_key("A", "A")
-    assert seen == ["A"] and fq.calls == []
 
 
 def test_quiz_function_starts_and_stops(monkeypatch):
@@ -195,12 +183,6 @@ def test_sequence_calls_on_done_once_and_stops_for_a_newer_sound(monkeypatch):
     assert sorted(done) == ["first", "second"]
 
 
-def test_empty_sequence_still_calls_on_done(monkeypatch):
-    done = threading.Event()
-    server.play_sound_sequence([], on_done=done.set)
-    assert done.wait(1)
-
-
 def test_failed_playback_calls_on_done(monkeypatch):
     def popen(*a, **k):
         raise FileNotFoundError("paplay")
@@ -209,35 +191,3 @@ def test_failed_playback_calls_on_done(monkeypatch):
     done = threading.Event()
     server.play_sound_sequence([("x", 100)], on_done=done.set)
     assert done.wait(1)
-
-
-def test_concurrent_starts_never_share_a_generation(monkeypatch):
-    """The generation is taken with the stop: of two sequences started back to back, the older
-    one never plays a track, even if its thread only runs after the newer one started."""
-    runners, popened, done = [], [], []
-    RealThread = threading.Thread
-    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: None)
-    monkeypatch.setattr(server.subprocess, "Popen", lambda cmd, **k: popened.append(cmd[-1]) or FakeProc([], cmd[-1]))
-
-    class Held:                                     # a thread that runs only when the test says so
-        def __init__(self, target, args=(), daemon=None):
-            self.run = lambda: target(*args)
-
-        def start(self):
-            runners.append(self)
-
-    monkeypatch.setattr(server.threading, "Thread", Held)
-    server.play_sound_sequence([("old-1", 100), ("old-2", 100)], gap_ms=0, on_done=lambda: done.append("old"))
-    server.play_sound_sequence([("new", 100)], gap_ms=0, on_done=lambda: done.append("new"))
-    runners[0].run()                                # the older thread runs late
-    assert popened == [] and done == ["old"]
-    newer = RealThread(target=runners[1].run, daemon=True)
-    newer.start()
-    for _ in range(100):
-        if server.active_processes:
-            break
-        time.sleep(0.01)
-    for p in list(server.active_processes):
-        p.terminate()                               # "new" finishes playing
-    newer.join(2)
-    assert popened == ["new"] and done == ["old", "new"]

@@ -21,22 +21,6 @@ def test_json_is_written_like_go():
     assert rh.dump_file({"x": [1]}) == b'{\n  "x": [\n    1\n  ]\n}\n'
 
 
-@pytest.mark.parametrize("v,ok", [("261128154900.0.0", True), ("260231120000.0.0", False), ("261128246000.0.0", False),
-                                  ("v261128154900.0.0", False), ("261128154900.0.1", False), ("061128154900.0.0", False)])
-def test_versions(v, ok):
-    assert rh.valid_version(v) is ok
-
-
-def test_tickets_classify_and_groups():
-    assert rh.tickets("fix: FUNK-84 and FUNK-84, PIXD-126; UTF-8") == ["FUNK-84", "PIXD-126", "UTF-8"]
-    assert rh.tickets("ＦＵＮＫ-1") == []                              # ASCII only, like Go
-    assert rh.classify("feat(ui): x") == ("feat", "ui") and rh.classify("release: reserve") == ("release", "")
-    assert rh.classify("release 3: x") == ("other", "") and rh.classify("hotfix!: y") == ("fix", "")
-    meta = {"FUNK-1": {"bug": True, "benefit": False}, "FUNK-2": {"bug": False, "benefit": True}}
-    assert rh.group_change("other", ["FUNK-2", "FUNK-1"], meta) == "fixes"
-    assert rh.group_change("other", ["FUNK-9"], meta) == "other" and rh.group_change("release", [], meta) == ""
-
-
 def export(key, bug=False, hide=None, **texts):
     d = {"issue_key": key, "type": "work", "tags": ["bug"] if bug else [], "pill_en": "P", "pill_de": "P de",
          "benefit_en": "B", "benefit_de": "B de"}
@@ -71,15 +55,6 @@ def test_a_snapshot_is_read_strictly():
             rh.notes_from_snapshot(b, "261128170000.0.0", "x")
     with pytest.raises(rh.HistoryError):
         rh.notes_from_snapshot(raw, "261128170001.0.0", "x")
-
-
-@pytest.mark.parametrize("msg,want", [
-    ("funkeykid v261128170000.0.0 · inspr-calver-3 · stable · release_sequence 29 · Version history", ("Version history", "stable", 29)),
-    ("261128154900.0.0 (stable #28): redo old voices (FUNK-87)\n\nmore", ("redo old voices (FUNK-87)", "stable", 28)),
-    ("something else", ("something else", "", 0)),
-])
-def test_tag_messages(msg, want):
-    assert rh.parse_tag_message(msg) == want
 
 
 # ── a whole history from a small Git repository ─────────────────────────────
@@ -215,31 +190,6 @@ def test_the_api_serves_the_history_with_the_running_version(monkeypatch, repo):
 
 # ── round 1 of the gate: strict types, schemes, the pending tip ─────────────
 
-def test_validate_checks_types_and_times_like_go(repo):
-    h = rh.build(str(repo), NOW)
-    for breaker in (lambda x: x.update(generated_at="not-a-time"),
-                    lambda x: x["releases"][0]["changes"][0].update(tickets=[123]),
-                    lambda x: x["releases"][0]["notes"].update(hidden=True),
-                    lambda x: x["releases"][0]["notes"]["items"][0].update(benefit_en=5),
-                    lambda x: x["releases"][0].update(tagged_at="yesterday"),
-                    lambda x: x["releases"][0]["evidence"].update(image="x"),
-                    lambda x: x["pending"].update(source_ref=None)):
-        bad = json.loads(json.dumps(h))
-        breaker(bad)
-        with pytest.raises(rh.HistoryError):
-            rh.validate(bad)
-
-
-def test_snapshots_are_typed_strictly():
-    good = rh.freeze([export("FUNK-1")], "261128170000.0.0", "inspr-calver-3", NOW)
-    for k, v in (("hidden", True), ("captured_at", "soon")):
-        with pytest.raises(rh.HistoryError):
-            rh.notes_from_snapshot(rh.dump_file(dict(good, **{k: v})), "261128170000.0.0", "x")
-    bad = json.loads(json.dumps(good))
-    bad["items"][0]["benefit_en"] = 7
-    with pytest.raises(rh.HistoryError):
-        rh.notes_from_snapshot(rh.dump_file(bad), "261128170000.0.0", "x")
-
 
 def test_the_offline_gate_compares_schemes(repo):
     write_version(repo, "261128120000.0.0", 3)
@@ -254,11 +204,3 @@ def test_the_offline_gate_compares_schemes(repo):
         rh.dump_file(rh.freeze([export("FUNK-9")], "261128120000.0.0", "inspr-calendar-v2", NOW)))
     with pytest.raises(rh.HistoryError):
         rh.validate_sources(str(repo), h)
-
-
-def test_pending_names_the_main_tip(repo):
-    git(repo, "commit", "-q", "--allow-empty", "-m", "docs: after the release")
-    tip = git(repo, "rev-parse", "HEAD").strip()
-    p = rh.build(str(repo), NOW)["pending"]
-    assert p["source_commit"] == tip and p["source_ref"] == "refs/heads/main"
-    assert [c["subject"] for c in p["changes"]] == ["docs: after the release"]

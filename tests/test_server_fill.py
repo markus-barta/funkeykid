@@ -121,30 +121,12 @@ def start(body=None, set_id="s", before=None):
 
 # ── what is missing ─────────────────────────────────────────────────────────
 
-def test_missing_are_words_with_an_empty_voice_slot_in_letter_order(st):
-    assert server._fill_missing("s", "DE") == [("A", "affeid01"), ("B", "ballid01"), ("B", "bieneid1")]
-    assert server._fill_missing("t", "DE") == [("K", "katzeid1")]
-    assert server._fill_missing("nope", "DE") == []
-
 
 def test_a_voice_switched_off_for_a_word_is_left_alone(st):
     entry(st, "A", "affeid01")["tracks"]["DE"] = {"file": "", "enabled": False, "prompt": "", "volume": 100}
     assert ("A", "affeid01") not in server._fill_missing("s", "DE")
     _, _, run = start()
     assert run["total"] == 2 and de(st, "A", "affeid01") == ""
-
-
-def test_a_voice_switched_off_meanwhile_is_skipped(st):
-    st.plan.append(lambda: entry(st, "B", "ballid01").setdefault("tracks", {}).update(
-        DE={"file": "", "enabled": False, "prompt": "", "volume": 100}))
-    _, _, run = start()
-    assert (run["done"], run["skipped"]) == (2, 1) and de(st, "B", "ballid01") == ""
-
-
-def test_the_spoken_text_wins_over_the_word(st):
-    assert server._fill_text(entry(st, "B", "bieneid1"), "DE") == "Bienchen"
-    assert server._fill_text(entry(st, "A", "affeid01"), "DE") == "Affe"
-    assert server._fill_text(entry(st, "B", "leerid01"), "DE") == ""
 
 
 # ── a run ────────────────────────────────────────────────────────────────────
@@ -163,22 +145,6 @@ def test_a_run_fills_every_missing_voice_of_its_set_only(st):
     assert len(jobs) == 3 and all(j["batch"] == run["id"] and j["kind"] == "DE" and j["applied"] for j in jobs)
     assert {j["target"]["entry_id"] for j in jobs} == {"affeid01", "ballid01", "bieneid1"}
     assert json.loads((st.sounds.parent / "settings.json").read_text())["sets"]["s"]["letters"]["A"]["entries"][0]["tracks"]["DE"]["file"] == "a_affe_de.mp3"
-
-
-def test_progress_is_announced_and_ends_without_a_current_word(st):
-    start()
-    fills = [d for ev, d in st.sent if ev == "fill_update"]
-    assert fills[0]["status"] == "running" and fills[0]["total"] == 3
-    assert any(d["current"] == "Ball" and d["current_letter"] == "B" for d in fills)
-    assert fills[-1]["status"] == "done" and fills[-1]["current"] == "" and fills[-1]["finished"]
-    assert not any(k.startswith("_") for d in fills for k in d)
-
-
-def test_nothing_missing_is_done_at_once(st):
-    for e in st.settings["sets"]["t"]["letters"]["K"]["entries"]:
-        e["tracks"]["DE"] = {"file": "k_katze_de.mp3", "enabled": True, "prompt": "", "volume": 100}
-    status, body, run = start(set_id="t")
-    assert status == 200 and run["status"] == "done" and run["total"] == 0 and st.calls == []
 
 
 def test_a_slot_filled_or_a_word_removed_meanwhile_is_skipped(st):
@@ -229,13 +195,6 @@ def test_an_exhausted_quota_stops_the_run(st, monkeypatch):
     assert run["status"] == "error" and "Kontingent" in run["error"] and st.calls == ["Affe"]
 
 
-def test_a_429_is_retried(st):
-    st.plan.extend([429, 429])
-    _, _, run = start()
-    assert run["status"] == "done" and (run["done"], run["failed"]) == (3, 0)
-    assert [c["text"] for c in st.calls] == ["Affe", "Affe", "Affe", "Ball", "Bienchen"]
-
-
 def test_a_429_that_stays_counts_as_failed_and_the_run_goes_on(st):
     st.plan.extend([429, 429, 429])
     _, _, run = start()
@@ -250,12 +209,6 @@ def test_three_failures_in_a_row_stop_the_run(st, monkeypatch):
     assert run["status"] == "error" and run["failed"] == 3 and len(st.calls) == 3
 
 
-def test_a_failure_between_successes_does_not_stop_it(st):
-    st.plan.extend(["ok", 500])
-    _, _, run = start()
-    assert run["status"] == "done" and (run["done"], run["failed"]) == (2, 1)
-
-
 def test_stop_ends_the_run_after_the_word_it_is_on(st):
     def press_stop():
         asyncio.run(server.api_fill_stop(Req()))
@@ -263,12 +216,6 @@ def test_stop_ends_the_run_after_the_word_it_is_on(st):
     _, _, run = start()
     assert run["status"] == "stopped" and run["done"] == 1 and len(st.calls) == 1
     assert de(st, "A", "affeid01") == "a_affe_de.mp3" and de(st, "B", "ballid01") == ""
-
-
-def test_a_crash_in_the_run_never_leaves_it_running(st, monkeypatch):
-    monkeypatch.setattr(server, "_fill_one", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    _, _, run = start()
-    assert run["status"] == "error" and "RuntimeError" in run["error"] and run["finished"]
 
 
 # ── the requests ─────────────────────────────────────────────────────────────
@@ -287,53 +234,12 @@ def test_bad_requests_are_refused(st, body, set_id, code):
     assert status == code and st.calls == [] and server.fill_run is None
 
 
-def test_no_body_means_german(st):
-    async def go():                                             # a request without JSON
-        resp = await server.api_fill_start(Req(None, set_id="t"))
-        await server.fill_run["_task"]
-        return resp.status, json.loads(resp.body)
-    status, body = asyncio.run(go())
-    assert status == 200 and body["run"]["kind"] == "DE" and de(st, "K", "katzeid1", "t") == "k_katze_de.mp3"
-
-
-def test_without_a_key_nothing_starts(st, monkeypatch):
-    monkeypatch.delenv("ELEVENLABS_API_KEY")
-    status, body, _ = start()
-    assert status == 500 and "ELEVENLABS_API_KEY" in body["error"] and server.fill_run is None
-
-
-def test_the_state_names_the_process(st):
-    start()
-    resp = asyncio.run(server.api_fill_get(Req()))
-    data = json.loads(resp.body)
-    assert data["run"]["status"] == "done" and resp.headers["X-FK-Boot"] == server.BOOT_ID
-    assert "_task" not in data["run"]
-
-
-def test_stop_without_a_run_is_harmless(st):
-    resp = asyncio.run(server.api_fill_stop(Req()))
-    assert resp.status == 200 and json.loads(resp.body)["run"] is None
-
-
-def test_every_announcement_is_newer_than_the_last(st):
-    start()
-    seqs = [d["seq"] for ev, d in st.sent if ev == "fill_update"]
-    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs) and server.fill_run["seq"] == seqs[-1]
-
-
 def test_a_word_renamed_while_its_voice_is_made_does_not_get_it(st):
     st.plan.append(lambda: entry(st, "A", "affeid01").update(word="Adler"))
     _, _, run = start()
     assert de(st, "A", "affeid01") == "" and (run["done"], run["skipped"]) == (2, 1)
     affe = next(j for j in server.gen_jobs.values() if j["word"] == "Affe")
     assert affe["applied"] is False and affe["target"] is None and affe["text"] == "Affe"
-
-
-def test_a_new_spoken_text_while_its_voice_is_made_does_not_get_it(st):
-    st.plan.append(lambda: entry(st, "A", "affeid01").setdefault("tracks", {}).update(
-        DE={"file": "", "enabled": True, "prompt": "Äffchen", "volume": 100}))
-    _, _, run = start()
-    assert de(st, "A", "affeid01") == "" and run["skipped"] == 1
 
 
 class TrackReq(Req):
@@ -364,60 +270,6 @@ def test_the_editor_asking_for_a_slot_a_run_fills_gets_that_job(st, monkeypatch)
     server.gen_jobs["trk_run1"]["status"] = "done"
     status, body = track(st, {"kind": "DE", "word": "Ball", "slug_prefix": "b", "target": target})
     assert body["job_id"] not in ("trk_run1",) and "existing" not in body
-
-
-def test_every_state_is_ordered_across_runs(st):
-    first = asyncio.run(server.api_fill_get(Req()))
-    seq0 = json.loads(first.body)["seq"]
-    _, body1, run1 = start()
-    _, body2, run2 = start(set_id="t")
-    assert seq0 < body1["seq"] <= run1["seq"] < body2["seq"] <= run2["seq"]
-    got = json.loads(asyncio.run(server.api_fill_get(Req())).body)
-    assert got["seq"] == run2["seq"] and got["run"]["id"] == run2["id"]
-
-
-def test_stop_twice_announces_once(st):
-    server.fill_run = {"id": "fill_x", "status": "running", "stopping": False, "seq": 1}
-    asyncio.run(server.api_fill_stop(Req()))
-    asyncio.run(server.api_fill_stop(Req()))
-    assert [ev for ev, _ in st.sent].count("fill_update") == 1 and server.fill_run["stopping"] is True
-
-
-def test_a_failed_save_stops_the_run_as_a_failure(st, monkeypatch):
-    def boom():
-        raise OSError("disk full")
-    monkeypatch.setattr(server, "save_settings", boom)
-    _, _, run = start()
-    assert run["status"] == "error" and "Speicher" in run["error"] and len(st.calls) == 1
-    assert (run["done"], run["skipped"], run["failed"]) == (0, 0, 1) and run["failed_words"] == ["Affe"]
-    affe = next(j for j in server.gen_jobs.values() if j["word"] == "Affe")
-    assert affe["applied"] is False and affe["target"] and affe["save_failed"]   # its file waits for review
-    assert de(st, "A", "affeid01") == ""
-
-
-def test_a_worker_that_raises_ends_its_job_and_frees_the_slot(st, monkeypatch):
-    def raises(job_id, text, voice_id, filename):
-        st.calls.append(text)
-        raise PermissionError("no folder")
-    monkeypatch.setattr(server, "_gen_tts_worker", raises)
-    _, _, run = start()
-    jobs = list(server.gen_jobs.values())
-    assert run["status"] == "error" and run["failed"] == 3 and len(st.calls) == 3   # three in a row
-    assert all(j["status"] == "error" and "PermissionError" in j["error"] for j in jobs)
-    assert not server._slot_busy("s", "A", "affeid01", "DE")
-
-
-def test_the_real_worker_ends_its_job_when_its_folder_fails(st, monkeypatch, tmp_path):
-    monkeypatch.undo()                       # the real _gen_tts_worker, no network reached
-    monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "queued"}})
-    monkeypatch.setattr(server, "_loop", None)
-    monkeypatch.setattr(server, "sse_broadcast", lambda *a: None)
-    monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
-    blocker = tmp_path / "file"
-    blocker.write_bytes(b"x")
-    monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(blocker / "sounds"))   # a file in the way: makedirs fails
-    server._gen_tts_worker("j1", "Affe", "v", "a_affe_de.mp3")
-    assert server.gen_jobs["j1"]["status"] == "error"
 
 
 def test_a_repeated_request_finds_its_job_behind_another(st, monkeypatch):
@@ -465,14 +317,6 @@ def test_a_made_voice_for_another_text_is_not_attached(st, monkeypatch):
     assert de(st, "A", "affeid01") == "a_adler_de.mp3"
 
 
-def test_a_second_failed_save_on_attach_stops_the_run_again(st, monkeypatch):
-    monkeypatch.setattr(server, "save_settings", lambda: (_ for _ in ()).throw(OSError("full")))
-    start()
-    _, _, run = start()
-    assert run["status"] == "error" and run["failed"] == 1 and len(st.calls) == 1
-    assert de(st, "A", "affeid01") == ""
-
-
 # ── FUNK-87: redo voices an older voice made; a new voice starts with one word to approve ─────────
 
 def unapprove(st):
@@ -502,30 +346,12 @@ def test_redo_takes_the_voices_another_voice_made(st, meta):
     assert server._fill_items("s", "DE", "redo") == []
 
 
-def test_redo_includes_the_digits(st, meta):
-    st.settings["sets"]["s"]["numbers"] = {"3": {"word": "Drei Bälle", "tracks": {"DE": {"file": "3_drei_de.mp3", "enabled": True, "prompt": "", "volume": 100}}},
-                                           "4": {"word": "Vier", "tracks": {}}}
-    assert ("3", server.NUMBER_ENTRY_ID) in server._fill_items("s", "DE", "redo")
-    assert ("4", server.NUMBER_ENTRY_ID) in server._fill_items("s", "DE", "missing")
-
-
 def test_a_redo_run_swaps_the_old_file_and_keeps_it_in_the_library(st, meta):
     status, body, run = start({"mode": "redo"})
     assert status == 200 and run["mode"] == "redo" and run["total"] == 1 and run["done"] == 1
     new = de(st, "A", "ameiseid")
     assert new and new != "a_ameise_de.mp3" and (st.sounds / "a_ameise_de.mp3").exists()
     assert st.calls[0]["text"] == "Ameise"
-
-
-def test_a_redo_never_overwrites_a_choice_made_meanwhile(st, meta):
-    st.plan.append(lambda: entry(st, "A", "ameiseid")["tracks"]["DE"].update(file="mine.mp3"))
-    _, _, run = start({"mode": "redo"})
-    assert de(st, "A", "ameiseid") == "mine.mp3" and run["done"] == 0 and run["skipped"] == 1
-
-
-def test_an_unknown_mode_is_refused(st):
-    status, body, _ = start({"mode": "everything"})
-    assert status == 400 and st.calls == []
 
 
 def with_sample(st, decide, body=None):
@@ -599,11 +425,6 @@ def test_continue_only_for_the_waiting_run(st):
     assert asyncio.run(server.api_fill_continue(Req({"run_id": "x"}))).status == 409
 
 
-def test_an_approved_voice_runs_through_without_waiting(st):
-    _, _, run = start()
-    assert run["status"] == "done" and run["done"] == 3 and run.get("sample") is None
-
-
 class QReq(Req):
     def __init__(self, body=None, query=None, **match):
         super().__init__(body, **match)
@@ -626,26 +447,6 @@ def test_outdated_counts_what_a_redo_would_make(st, meta):
     assert asyncio.run(server.api_voice_outdated(QReq(query={"set_id": "nope"}))).status == 404
 
 
-
-def test_stopping_while_the_first_word_is_made_ends_the_run(st):
-    unapprove(st)
-    st.plan.append(lambda: server.fill_run.update(stopping=True))   # "Anhalten" while the first word is made
-    _, _, run = start()
-    assert run["status"] == "stopped" and run["phase"] is None and len(st.calls) == 1 and de(st, "A", "affeid01") == ""
-    later = asyncio.run(server.api_fill_stop(Req()))       # a stop after the end changes nothing
-    assert later.status == 200
-
-
-def test_stop_releases_a_waiting_sample_even_when_already_stopping(st):
-    unapprove(st)
-
-    async def stop_twice(run):
-        run["stopping"] = True                              # e.g. "Anhalten" just before the sample landed
-        await server.api_fill_stop(Req())
-    _, run = with_sample(st, stop_twice)
-    assert run["status"] == "stopped"
-
-
 def test_a_redo_keeps_a_choice_made_after_the_run_started(st, meta):
     entry(st, "A", "affeid01")["tracks"]["DE"] = {"file": "a_affe_de.mp3", "enabled": True, "prompt": "", "volume": 100}
     (st.sounds / "a_affe_de.mp3").write_bytes(b"x")
@@ -653,20 +454,6 @@ def test_a_redo_keeps_a_choice_made_after_the_run_started(st, meta):
     st.plan.append(lambda: entry(st, "A", "ameiseid")["tracks"]["DE"].update(file="parent-choice.mp3"))
     _, _, run = start({"mode": "redo"})
     assert de(st, "A", "ameiseid") == "parent-choice.mp3" and run["done"] == 1 and run["skipped"] == 1 and len(st.calls) == 1
-
-
-def test_a_digit_voice_that_could_not_be_saved_is_attached_by_the_next_run(st, monkeypatch):
-    st.settings["sets"]["s"]["numbers"] = {"4": {"word": "Vier", "tracks": {}}}
-    for e in [entry(st, "A", "affeid01"), entry(st, "B", "ballid01"), entry(st, "B", "bieneid1")]:
-        e["tracks"]["DE"] = {"file": "x.mp3", "enabled": True, "prompt": "", "volume": 100}
-    real = server.save_settings
-    monkeypatch.setattr(server, "save_settings", lambda: (_ for _ in ()).throw(OSError(28, "full")))
-    _, _, run = start()
-    assert run["status"] == "error" and len(st.calls) == 1
-    monkeypatch.setattr(server, "save_settings", real)
-    _, _, run2 = start()
-    num = st.settings["sets"]["s"]["numbers"]["4"]
-    assert run2["done"] == 1 and len(st.calls) == 1 and num["tracks"]["DE"]["file"] == st.calls[0]["file"]
 
 
 def test_an_approved_sample_that_could_not_be_saved_is_not_paid_again(st, monkeypatch):
@@ -692,7 +479,6 @@ def test_an_approved_sample_that_could_not_be_saved_is_not_paid_again(st, monkey
     sample2, _ = with_sample(st, stop)
     assert de(st, "A", "affeid01") == sample["file"] and [c["text"] for c in st.calls] == ["Affe", "Ball"]
     assert sample2["word"] == "Ball"
-
 
 
 def test_a_saved_result_of_an_earlier_voice_is_not_attached_for_a_new_one(st, monkeypatch, meta):

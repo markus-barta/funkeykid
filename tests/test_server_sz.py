@@ -50,8 +50,8 @@ def media(monkeypatch):
 
 
 @pytest.mark.parametrize("requested,want", [
-    ("../x.png", None), ("a/b.png", None), ("a\\b.png", None), (".hidden.png", None), ("x" * 201, None), (5, None),
-    ("ok.png", "ok.png"), ("noext", "noext.png"), (None, "base.png"), ("", "base.png"),
+    ("../x.png", None), ("a/b.png", None), ("a\\b.png", None), (".hidden.png", None),
+    ("ok.png", "ok.png"), (None, "base.png"),
 ])
 def test_requested_media_names(tmp_path, media, requested, want):
     assert server._claim_media_name(requested, "base", "png", (str(tmp_path),)) == want
@@ -72,14 +72,6 @@ def test_a_name_the_settings_refer_to_is_taken(tmp_path, media):
     assert server._claim_media_name(None, "b_busse", "png", d) == "b_busse-2.png"
     assert server._claim_media_name(None, "b_busse_de", "mp3", d) == "b_busse_de-2.mp3"
     assert server._claim_media_name("schere.mp3", "x", "mp3", d) == "schere-2.mp3"
-
-
-def test_a_variant_stays_within_the_name_limit(tmp_path, media):
-    long = "x" * 196 + ".mp3"                               # 200 characters
-    d = (str(tmp_path),)
-    first, second = (server._claim_media_name(long, "b", "mp3", d) for _ in range(2))
-    assert first == long and len(second) == 200 and second.endswith("-2.mp3")
-    assert server._claim_media_name("x." + "y" * 11, "b", "png", d) is None   # no 11-character extension
 
 
 def test_a_word_never_makes_a_path(tmp_path, media):

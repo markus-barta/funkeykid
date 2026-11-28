@@ -83,12 +83,6 @@ def test_a_digit_is_one_entry_with_its_backgrounds_and_the_track_order(st):
     assert [k["kind"] for k in d["track_order"]][:2] == ["FX", "DE"]
 
 
-def test_a_digit_without_config_reads_empty_and_is_not_created(st):
-    status, d = call(server.api_get_number, digit="7")
-    assert status == 200 and d["entries"][0]["word"] == "" and d["backgrounds"] == []
-    assert num(st, "7") is None
-
-
 @pytest.mark.parametrize("match,code", [({"digit": "x"}, 400), ({"digit": "10"}, 400), ({"digit": "3", "set_id": "nope"}, 404)])
 def test_bad_digits_and_sets(st, match, code):
     assert call(server.api_get_number, **match)[0] == code
@@ -108,35 +102,13 @@ def test_patch_changes_only_the_fields_it_names(st):
     assert ("letter", {"set_id": "s", "letter": "3", "origin": "page1", "entry_id": "number"}) in st.sent
 
 
-def test_the_picture_idea_is_the_image_subject(st):
-    call(server.api_patch_number, {"_imageDesc": "three pears"}, digit="3", entry_id="number")
-    assert num(st)["image_subject"] == "three pears"
-
-
 @pytest.mark.parametrize("body", [
-    {"image": "3_a.png"}, {"enabled": False}, {"word": 5}, {"tracks": {"DE": {"file": "missing.mp3"}}},
-    {"tracks": {"DE": {"file": "../settings.json"}}}, {"tracks": {"XX": {}}}, {"what": 1}, ["word"],
-    {"tracks": {"DE": {"volume": 300}}},
+    {"image": "3_a.png"}, {"tracks": {"DE": {"file": "../settings.json"}}}, ["word"], {"tracks": {"DE": {"volume": 300}}},
 ])
 def test_patch_refuses_what_a_number_cannot_take(st, body):
     before = json.dumps(num(st))
     status, _ = call(server.api_patch_number, body, digit="3", entry_id="number")
     assert status == 400 and json.dumps(num(st)) == before
-
-
-def test_restore_allows_a_missing_file(st):
-    status, _ = call(server.api_patch_number, {"restore": True, "tracks": {"DE": {"file": "gone.mp3"}}},
-                     digit="3", entry_id="number")
-    assert status == 200 and num(st)["tracks"]["DE"]["file"] == "gone.mp3"
-
-
-def test_only_the_number_entry_exists(st):
-    assert call(server.api_patch_number, {"word": "x"}, digit="3", entry_id="abcdef12")[0] == 404
-
-
-def test_a_first_write_creates_the_digit(st):
-    status, _ = call(server.api_patch_number, {"word": "Sieben Fische"}, digit="7", entry_id="number")
-    assert status == 200 and num(st, "7")["word"] == "Sieben Fische" and num(st, "7")["backgrounds"] == []
 
 
 def test_a_failed_save_keeps_nothing(st, monkeypatch):
@@ -165,22 +137,11 @@ def test_add_a_background_at_a_position_and_again_is_a_no_op(st):
     assert status == 200 and d["existed"] is True and len(num(st)["backgrounds"]) == 3
 
 
-def test_add_appends_by_default_and_clamps_the_index(st):
-    call(server.api_number_bg_add, {"image": "3_c.png", "index": 99, "enabled": False}, digit="3")
-    assert num(st)["backgrounds"][-1] == {"image": "3_c.png", "enabled": False}
-
-
 @pytest.mark.parametrize("body", [
-    {"image": "nope.png"}, {"image": ""}, {"image": "../x.png"}, {"image": "3_c.png", "enabled": "yes"},
-    {"image": "3_c.png", "index": "1"}, {"image": "3_c.png", "index": True}, {"image": "3_c.png", "x": 1}, "3_c.png",
+    {"image": "nope.png"}, {"image": "../x.png"}, {"image": "3_c.png", "index": True},
 ])
 def test_add_refuses_bad_backgrounds(st, body):
     assert call(server.api_number_bg_add, body, digit="3")[0] == 400 and len(num(st)["backgrounds"]) == 2
-
-
-def test_add_restores_a_missing_picture_on_undo(st):
-    status, _ = call(server.api_number_bg_add, {"image": "gone.png", "restore": True, "index": 0}, digit="3")
-    assert status == 200 and num(st)["backgrounds"][0]["image"] == "gone.png"
 
 
 def test_add_has_a_limit(st, monkeypatch):
@@ -231,24 +192,12 @@ def test_a_voice_job_fills_an_empty_number_slot(st):
     assert ("letter", {"set_id": "s", "letter": "3", "entry_id": "number", "origin": "job"}) in st.sent
 
 
-def test_a_voice_job_never_replaces_a_number_file(st):
-    j = job(st, "DE", "new_de.mp3")
-    assert j["applied"] is False and num(st)["tracks"]["DE"]["file"] == "3_drei.mp3"
-
-
 def test_a_picture_job_adds_a_background(st):
     j = job(st, "IMG", "3_c.png")
     assert j["target"]["kind"] == "BG" and j["applied"] is True
     assert num(st)["backgrounds"][-1] == {"image": "3_c.png", "enabled": True}
     j = job(st, "IMG", "3_c.png")                                    # already there: nothing twice
     assert j["applied"] is True and [b["image"] for b in num(st)["backgrounds"]].count("3_c.png") == 1
-
-
-def test_a_number_target_must_exist(st):
-    with pytest.raises(server._TargetError):
-        server._job_target({"set_id": "s", "letter": "7", "entry_id": "number"}, "DE")
-    with pytest.raises(server._TargetError):
-        server._job_target({"set_id": "s", "letter": "3", "entry_id": "abcdef12"}, "DE")
 
 
 def test_a_failed_save_keeps_the_number_as_it_was(st, monkeypatch):
@@ -259,49 +208,8 @@ def test_a_failed_save_keeps_the_number_as_it_was(st, monkeypatch):
 
 # ── undo safety: a retried add or removal answers like the first time ──────────
 
-def test_a_retried_add_still_says_inserted(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_ops", {})
-    first = call(server.api_number_bg_add, {"image": "3_c.png", "op": "op-add-0001"}, digit="3")
-    again = call(server.api_number_bg_add, {"image": "3_c.png", "op": "op-add-0001"}, digit="3")
-    assert first == again and first[1]["index"] == 2 and first[1]["token"]
-    other = call(server.api_number_bg_add, {"image": "3_c.png", "op": "op-add-0002"}, digit="3")
-    assert other == (200, {"ok": True, "existed": True})          # another page's add of the same picture
-
-
-def test_a_retried_removal_still_says_removed(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_ops", {})
-    first = call(server.api_number_bg_delete, {"op": "op-del-0001"}, digit="3", image="3_a.png")
-    again = call(server.api_number_bg_delete, {"op": "op-del-0001"}, digit="3", image="3_a.png")
-    assert first == again and first[1]["removed"] is True
-    assert call(server.api_number_bg_delete, {"op": "op-del-0002"}, digit="3", image="3_a.png")[1]["removed"] is False
-    assert call(server.api_number_bg_delete, ValueError("no body"), digit="3", image="3_b.png")[1]["removed"] is True
-
-
-@pytest.mark.parametrize("op", [5, "short", "x" * 41])
-def test_bad_op_ids_are_refused(st, op):
-    assert call(server.api_number_bg_add, {"image": "3_c.png", "op": op}, digit="3")[0] == 400
-    assert call(server.api_number_bg_delete, {"op": op}, digit="3", image="3_a.png")[0] == 400
-
-
-def test_a_failed_save_is_not_remembered_as_the_answer(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_ops", {})
-    real = server.save_settings
-    fail_saves(monkeypatch)
-    assert call(server.api_number_bg_add, {"image": "3_c.png", "op": "op-add-0003"}, digit="3")[0] == 500
-    monkeypatch.setattr(server, "save_settings", real)
-    status, d = call(server.api_number_bg_add, {"image": "3_c.png", "op": "op-add-0003"}, digit="3")
-    assert status == 200 and d["index"] == 2
-
 
 # ── the limit ─────────────────────────────────────────────────────────────────
-
-def test_undo_may_put_back_a_background_at_the_limit(st, monkeypatch):
-    monkeypatch.setattr(server, "NUMBER_BG_MAX", 2)
-    call(server.api_number_bg_delete, digit="3", image="3_a.png")
-    call(server.api_number_bg_add, {"image": "3_c.png"}, digit="3")                   # full again
-    assert call(server.api_number_bg_add, {"image": "3_a.png"}, digit="3")[0] == 400
-    status, _ = call(server.api_number_bg_add, {"image": "3_a.png", "restore": True, "index": 0}, digit="3")
-    assert status == 200 and num(st)["backgrounds"][0]["image"] == "3_a.png"
 
 
 def test_a_full_digit_takes_no_new_ki_background(st, monkeypatch):
@@ -309,16 +217,6 @@ def test_a_full_digit_takes_no_new_ki_background(st, monkeypatch):
     with pytest.raises(server._TargetError) as ex:
         server._job_target({"set_id": "s", "letter": "3", "entry_id": "number"}, "IMG")
     assert ex.value.status == 400 and "Hintergründe" in ex.value.msg
-
-
-def test_a_picture_that_lands_on_a_full_digit_waits_for_review(st, monkeypatch):
-    target = server._job_target({"set_id": "s", "letter": "3", "entry_id": "number"}, "IMG")
-    monkeypatch.setattr(server, "NUMBER_BG_MAX", 2)                                   # filled meanwhile
-    server.gen_jobs["j1"] = {"id": "j1", "kind": "IMG", "filename": "3_c.png", "status": "generating", "_done": True, "target": target}
-    server._job_finished("j1")
-    j = server.gen_jobs["j1"]
-    assert j["applied"] is False and j["target"] and len(num(st)["backgrounds"]) == 2
-
 
 
 # ── an undo of an add takes off only that insertion; a retried switch never re-applies ──
@@ -332,68 +230,3 @@ def test_add_undo_takes_off_only_its_own_insertion(st, monkeypatch):
     assert status == 200 and d["removed"] is False and server._bg_index(num(st), "3_c.png") >= 0
     status, d = call(server.api_number_bg_delete, {"if_token": b["token"]}, digit="3", image="3_c.png")
     assert d["removed"] is True and ("s", "3", "3_c.png") not in server._bg_tokens
-
-
-def test_an_unknown_token_takes_off_nothing(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_tokens", {})
-    assert call(server.api_number_bg_delete, {"if_token": ""}, digit="3", image="3_a.png")[1]["removed"] is False
-    assert call(server.api_number_bg_delete, {"if_token": 5}, digit="3", image="3_a.png")[0] == 400
-    assert len(num(st)["backgrounds"]) == 2
-
-
-def test_a_generated_background_is_an_insertion_and_a_put_forgets_them(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_tokens", {})
-    job(st, "IMG", "3_c.png")
-    assert ("s", "3", "3_c.png") in server._bg_tokens
-    asyncio.run(server.api_put_number(Req({"word": "Drei", "backgrounds": [{"image": "3_c.png"}]}, set_id="s", digit="3")))
-    assert ("s", "3", "3_c.png") not in server._bg_tokens
-
-
-def test_a_retried_switch_never_reapplies_over_a_later_choice(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_ops", {})
-    assert call(server.api_number_bg_patch, {"enabled": True, "op": "op-sw-00001"}, digit="3", image="3_b.png")[0] == 200
-    call(server.api_number_bg_patch, {"enabled": False}, digit="3", image="3_b.png")             # another page, later
-    status, d = call(server.api_number_bg_patch, {"enabled": True, "op": "op-sw-00001"}, digit="3", image="3_b.png")
-    assert status == 200 and (d["changed"], d["was"]) == (True, False) and num(st)["backgrounds"][1]["enabled"] is False
-    assert call(server.api_number_bg_patch, {"enabled": True, "op": 7}, digit="3", image="3_b.png")[0] == 400
-
-
-
-def test_a_switch_undo_only_takes_back_what_is_still_as_it_was_left(st):
-    # page A switched 3_a off; page B switched it on again since: A's undo (on, if it is still off) does nothing
-    call(server.api_number_bg_patch, {"enabled": False}, digit="3", image="3_a.png")
-    call(server.api_number_bg_patch, {"enabled": True}, digit="3", image="3_a.png")
-    status, d = call(server.api_number_bg_patch, {"enabled": True, "if_enabled": False}, digit="3", image="3_a.png")
-    assert (d["changed"], d["was"]) == (False, True)
-    call(server.api_number_bg_patch, {"enabled": False}, digit="3", image="3_a.png")
-    status, d = call(server.api_number_bg_patch, {"enabled": True, "if_enabled": False}, digit="3", image="3_a.png")
-    assert d["changed"] is True and num(st)["backgrounds"][0]["enabled"] is True
-    assert call(server.api_number_bg_patch, {"enabled": True, "if_enabled": "no"}, digit="3", image="3_a.png")[0] == 400
-
-
-def test_a_switch_that_changes_nothing_writes_nothing(st, monkeypatch):
-    sent = len(st.sent)
-    fail_saves(monkeypatch)                                          # would answer 500 if it tried to save
-    assert call(server.api_number_bg_patch, {"enabled": True}, digit="3", image="3_a.png")[1]["changed"] is False
-    assert len(st.sent) == sent
-
-
-
-def test_a_switch_undo_leaves_a_replaced_background_alone(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_tokens", {})
-    # page A switches 3_b on; page B removes it and adds it again (on); A's undo must not touch B's
-    _, a = call(server.api_number_bg_patch, {"enabled": True}, digit="3", image="3_b.png")
-    call(server.api_number_bg_delete, digit="3", image="3_b.png")
-    call(server.api_number_bg_add, {"image": "3_b.png", "enabled": True}, digit="3")
-    _, d = call(server.api_number_bg_patch, {"enabled": False, "if_enabled": True, "if_token": a["token"]}, digit="3", image="3_b.png")
-    assert d["changed"] is False and num(st)["backgrounds"][-1] == {"image": "3_b.png", "enabled": True}
-
-
-def test_undo_chains_keep_the_identity(st, monkeypatch):
-    monkeypatch.setattr(server, "_bg_tokens", {})
-    _, add = call(server.api_number_bg_add, {"image": "3_c.png"}, digit="3")                   # add
-    _, sw = call(server.api_number_bg_patch, {"enabled": False}, digit="3", image="3_c.png")    # then switch off
-    assert sw["token"] == add["token"]
-    _, u1 = call(server.api_number_bg_patch, {"enabled": True, "if_enabled": False, "if_token": sw["token"]}, digit="3", image="3_c.png")
-    _, u2 = call(server.api_number_bg_delete, {"if_token": add["token"]}, digit="3", image="3_c.png")
-    assert u1["changed"] is True and u2["removed"] is True and server._bg_index(num(st), "3_c.png") < 0

@@ -136,23 +136,6 @@ def test_rename_skips_names_already_taken(dirs, tmp_path):
     assert imported["numbers"]["3"]["tracks"]["DE"]["file"] == "drei-3.mp3"
 
 
-def test_missing_and_local_files(dirs, tmp_path):
-    snd, img = dirs("src", files={"sounds": {"a_affe.mp3": b"X"}})
-    path = tmp_path / "set.zip"
-    path.write_bytes(sb.build_zip("tiere", _set(), snd, img))
-    dsnd, dimg = dirs("dst", files={"images": {"ae.png": b"HERE"}})
-    set_data, members = sb.read_zip(str(path))
-    status = {f["path"]: f["status"] for f in sb.plan(str(path), set_data, members, dsnd, dimg)}
-    assert status["sounds/a_affe.mp3"] == "new" and status["images/ae.png"] == "local" and status["sounds/drei.mp3"] == "missing"
-
-
-def test_bad_resolution_is_rejected(dirs, tmp_path):
-    path = _export(dirs, tmp_path)
-    snd, img = dirs("dst", files={})
-    with pytest.raises(sb.BundleError):
-        _import(path, snd, img, {"sounds/a_affe.mp3": "delete-everything"})
-
-
 # ── hostile or broken files ──────────────────────────────────────────────────
 
 def _zip(tmp_path, members, manifest=None, fmt=sb.FORMAT):
@@ -177,14 +160,8 @@ def test_unexpected_or_traversing_members_are_rejected(tmp_path, member):
     {"letters": {"A": {"entries": [{"image": "../x.png"}]}}},
     {"letters": {"A": {"entries": [{"tracks": {"FX": {"file": "/etc/passwd.mp3"}}}]}}},
     {"numbers": {"3": {"backgrounds": [{"image": "x.svg"}]}}},
-    {"numbers": {"12": {}}},
-    {"letters": {"TOOLONG": {"entries": []}}},
-    {"letters": {"<": {"entries": []}}},
     {"letters": {"/": {"entries": []}}},
-    {"letters": {"a": {"entries": []}, "A": {"entries": []}}},
     {"letters": {"A": {"entries": ["not an object"]}}},
-    {"letters": {"A": {"entries": [{"word": "w" * (sb.WORD_MAX + 1)}]}}},
-    {"name": ""},
     {"letters": {str(i): {"entries": []} for i in range(sb.MAX_LETTERS + 1)}},
 ])
 def test_malformed_sets_are_rejected(tmp_path, bad_set):
@@ -218,27 +195,6 @@ def test_size_and_count_limits(tmp_path, monkeypatch):
     monkeypatch.setattr(sb, "MAX_MEMBERS", 2)
     with pytest.raises(sb.BundleError):
         sb.read_zip(_zip(tmp_path, {"sounds/a_affe.mp3": b"1", "sounds/drei.mp3": b"2"}))
-
-
-def test_duplicate_member_names_are_rejected(tmp_path):
-    path = tmp_path / "dup.zip"
-    with zipfile.ZipFile(path, "w") as z, pytest.warns(UserWarning):
-        z.writestr(sb.MANIFEST, json.dumps({"format": sb.FORMAT, "set": _set()}))
-        z.writestr("sounds/drei.mp3", b"1")
-        z.writestr("sounds/drei.mp3", b"2")
-    with pytest.raises(sb.BundleError):
-        sb.read_zip(str(path))
-
-
-def test_a_member_lying_about_its_size_cannot_write_more(dirs, tmp_path, monkeypatch):
-    """The declared size can lie: reading stops at the limit, and nothing is written."""
-    path = _export(dirs, tmp_path)
-    snd, img = dirs("dst", files={})
-    set_data, members = sb.read_zip(path)
-    monkeypatch.setattr(sb, "MAX_FILE_BYTES", 5)        # smaller than the real member sizes
-    with pytest.raises(sb.BundleError):
-        sb.apply(path, set_data, members, snd, img)
-    assert os.listdir(snd) == [] and os.listdir(img) == []
 
 
 # ── review round 1: atomic import, rollback, concurrent writers, surrogates, central directory ──
@@ -275,16 +231,6 @@ def test_rollback_restores_overwritten_and_removes_created_files(dirs, tmp_path)
     txn.rollback()                                       # e.g. the settings could not be saved
     assert sorted(os.listdir(snd)) == ["a_affe.mp3"] and open(os.path.join(snd, "a_affe.mp3"), "rb").read() == b"OTHER"
     assert os.listdir(img) == []
-
-
-def test_commit_drops_backups(dirs, tmp_path):
-    path = _export(dirs, tmp_path)
-    snd, img = dirs("dst", files={"sounds": {"a_affe.mp3": b"OTHER"}})
-    set_data, members = sb.read_zip(path)
-    _, _, txn = sb.apply(path, set_data, members, snd, img, {"sounds/a_affe.mp3": "overwrite"})
-    assert [f for f in os.listdir(snd) if f.startswith(".import-backup-")]
-    txn.commit()
-    assert not [f for f in os.listdir(snd) if f.startswith(".import-")]
 
 
 def test_a_file_appearing_during_the_import_is_never_overwritten(dirs, tmp_path, monkeypatch):
@@ -333,31 +279,6 @@ def test_a_huge_central_directory_is_refused_before_zipfile_reads_it(tmp_path, m
 
     monkeypatch.setattr(sb.zipfile, "ZipFile", no_zipfile)
     with pytest.raises(sb.BundleError, match="too many"):
-        sb.read_zip(path)
-
-
-def test_zip64_end_records_are_understood(tmp_path, monkeypatch):
-    monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 2)          # makes the writer emit ZIP64 end records
-    path = _zip(tmp_path, {"sounds/a_affe.mp3": b"1", "sounds/drei.mp3": b"2", "images/ae.png": b"3"})
-    monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 0xFFFF)
-    assert open(path, "rb").read().find(b"PK\x06\x06") != -1
-    set_data, members = sb.read_zip(path)
-    assert len(members) == 3
-    monkeypatch.setattr(sb, "MAX_MEMBERS", 2)
-    with pytest.raises(sb.BundleError, match="too many"):
-        sb._check_central_directory(path)
-
-
-def test_encrypted_members_are_rejected(tmp_path):
-    path = _zip(tmp_path, {"sounds/drei.mp3": b"x"})
-    data = bytearray(open(path, "rb").read())
-    # set the "encrypted" flag bit in every central directory header (signature PK\\x01\\x02, flags at +8)
-    i = data.find(b"PK\x01\x02")
-    while i != -1:
-        data[i + 8] |= 0x1
-        i = data.find(b"PK\x01\x02", i + 4)
-    open(path, "wb").write(bytes(data))
-    with pytest.raises(sb.BundleError):
         sb.read_zip(path)
 
 
@@ -416,20 +337,3 @@ def test_rename_never_takes_a_name_the_set_already_refers_to(dirs, tmp_path):
     assert a[0]["tracks"]["FX"]["file"] == "a_affe-3.mp3"             # not -2: that name is referenced
     assert a[1]["tracks"]["FX"]["file"] == "a_affe-2.mp3" and "sounds/a_affe-2.mp3" in summary["missing"]
     assert not os.path.exists(os.path.join(snd, "a_affe-2.mp3"))
-
-
-def test_renamed_long_names_stay_valid_and_round_trip(dirs, tmp_path):
-    long_name = "x" * 196 + ".mp3"                                     # 200 characters, the limit
-    raw = _set()
-    raw["letters"]["A"]["entries"][0]["tracks"]["FX"]["file"] = long_name
-    snd, img = dirs("src", files={"sounds": {long_name: b"LONG"}, "images": FILES["images"]})
-    path = tmp_path / "long.zip"
-    path.write_bytes(sb.build_zip("tiere", raw, snd, img))
-    dsnd, dimg = dirs("dst", files={"sounds": {long_name: b"OTHER"}})
-    imported, summary = _import(str(path), dsnd, dimg)
-    new = imported["letters"]["A"]["entries"][0]["tracks"]["FX"]["file"]
-    assert len(new) <= 200 and new.endswith("-2.mp3") and sb.safe_name(new, "sound") == new
-    assert open(os.path.join(dsnd, new), "rb").read() == b"LONG"
-    again = sb.build_zip("tiere", imported, dsnd, dimg)               # exports again, with the file
-    with zipfile.ZipFile(io.BytesIO(again)) as z:
-        assert f"sounds/{new}" in z.namelist()

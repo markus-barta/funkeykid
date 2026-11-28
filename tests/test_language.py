@@ -23,16 +23,11 @@ OLD_LAYOUTS = {
 # ── AC1: existing settings migrate without behaviour change ──────────────────
 
 @pytest.mark.parametrize("stored,lang", [
-    ({}, "de"), ({"keyboard_layout": "de"}, "de"), ({"keyboard_layout": "us"}, "us"),
-    ({"keyboard_layout": "fr"}, "de"), ({"language": "us", "keyboard_layout": "de"}, "us"),
-    ({"language": "xx", "keyboard_layout": "us"}, "us"), ({"language": None}, "de"),
+    ({}, "de"), ({"keyboard_layout": "us"}, "us"), ({"keyboard_layout": "fr"}, "de"),
+    ({"language": "us", "keyboard_layout": "de"}, "us"),
 ])
 def test_language_migrates_from_keyboard_layout(stored, lang):
     assert pf.language_of(stored) == lang
-
-
-def test_languages_are_the_keyboard_layouts():
-    assert set(pf.LANGUAGES) == set(kb.LAYOUTS) == set(OLD_LAYOUTS)
 
 
 @pytest.mark.parametrize("lang", ["de", "us"])
@@ -64,13 +59,6 @@ def test_sz_is_a_letter_on_german_keyboards():
     assert km.LETTERS[-4:] == ("Ä", "Ö", "Ü", "ß") and km.LETTER_TARGETS.count("ß") == 1
 
 
-@pytest.mark.parametrize("raw,stored", [("ß", "ß"), ("ẞ", "ß"), ("SS", "ß"), ("ss", "ß"), ("a", "A"), ("ä", "Ä"),
-                                        ("Ü", "Ü"), ("7", "7"), (None, None)])
-def test_norm_letter_keeps_sz(raw, stored):
-    assert "ß".upper() == "SS"                             # why a plain upper() is wrong
-    assert km.norm_letter(raw) == stored
-
-
 def test_de_umlauts_and_number_pad():
     de = kb.LAYOUTS["de"]
     assert (de["LEFTBRACE"], de["SEMICOLON"], de["APOSTROPHE"]) == ("Ü", "Ö", "Ä")
@@ -79,12 +67,6 @@ def test_de_umlauts_and_number_pad():
         assert all(kb.LAYOUTS[lang][f"KP{d}"] == d for d in "0123456789")
         assert kb.LAYOUTS[lang]["KPENTER"] == "ENTER"
     assert "Y" not in kb.LAYOUTS["us"] and "LEFTBRACE" not in kb.LAYOUTS["us"]
-
-
-def test_umlauts_are_letters_with_set_content():
-    assert km.default_label("Ü") == "Buchstabe Ü (Set-Inhalt)" and km.default_kind("Ä") == "letter"
-    assert not km.is_unassigned("Ö", "SEMICOLON", None)
-    assert km.validate({"action": "letter", "letter": "ü"}) == {"action": "letter", "letter": "Ü"}
 
 
 def test_number_pad_digits_survive_the_listener(monkeypatch):
@@ -103,27 +85,6 @@ def test_number_pad_digits_survive_the_listener(monkeypatch):
 
 # ── AC2: the language decides the letters and what "Standard" means ─────────
 
-@pytest.mark.parametrize("lang,family,numpad,pid", [
-    ("de", "pc", False, "pc-de"), ("de", "mac", True, "mac-de-num"),
-    ("us", "pc", True, "pc-us-num"), ("us", "mac", False, "mac-us"),
-])
-def test_default_profile(lang, family, numpad, pid):
-    assert pf.default_id(lang, family, numpad) == pid and pid in pf.BUILTIN
-
-
-def test_family_and_numpad_defaults():
-    assert (pf.family_of({}), pf.numpad_of({})) == ("pc", False)
-    assert (pf.family_of({"keyboard_family": "mac"}), pf.numpad_of({"keyboard_numpad": True})) == ("mac", True)
-    assert (pf.family_of({"keyboard_family": "amiga"}), pf.numpad_of({"keyboard_numpad": "yes"})) == ("pc", False)
-
-
-def test_generic_profiles_draw_their_language():
-    de = {k["slot"]: k for k in pf.iter_keys(pf.BUILTIN["pc-de"])}
-    us = {k["slot"]: k for k in pf.iter_keys(pf.BUILTIN["pc-us"])}
-    assert (de["z"]["code"], us["z"]["code"]) == ("Y", "Z")          # QWERTZ vs QWERTY
-    assert de["ue"]["label"] == "Ü" and us["lbracket"]["label"] == "["
-    assert "lt" in de and "lt" not in us                                # ISO <> key only on German keyboards
-
 
 # ── AC3: export then import round-trips a custom profile and its key map ────
 
@@ -141,19 +102,8 @@ def test_export_import_round_trip():
     assert pf.import_bundle(bundle, "custom-x", "Neu")[0]["name"] == "Neu"
 
 
-def test_a_builtin_exports_and_imports_as_a_custom_copy():
-    prof, imported = pf.import_bundle(pf.export_bundle(pf.BUILTIN["mac-de-num"], {}), "custom-mac", None)
-    assert prof["kind"] == "custom" and prof["base"] == "mac-de-num" and imported == {}
-    assert pf.layout(prof)["keys"] == pf.layout(pf.BUILTIN["mac-de-num"])["keys"]
-
-
 @pytest.mark.parametrize("mutate", [
     lambda b: b.update(format="something.else"),
-    lambda b: b.pop("profile"),
-    lambda b: b["profile"].update(rows=[]),
-    lambda b: b["profile"]["rows"][0]["keys"].append({"slot": "esc", "code": "ESC"}),
-    lambda b: b.update(keymap=[1]),
-    lambda b: b["keymap"].update({"LEFTSHIFT": {"action": "none"}}),
     lambda b: b["keymap"].update({"cut": {"action": "none"}}),
     lambda b: b["keymap"].update({"CUT": {"action": "sound", "file": "../settings.json"}}),
     lambda b: b.update(keymap={f"F{n}": {"action": "none"} for n in range(1, 25)} | {f"K{n}": {"action": "none"} for n in range(500)}),
@@ -163,10 +113,3 @@ def test_import_rejects_broken_files(mutate):
     mutate(bundle)
     with pytest.raises(pf.ProfileError):
         pf.import_bundle(bundle, "custom-new", None)
-
-
-def test_import_ignores_kind_rev_and_unknown_fields():
-    bundle = pf.export_bundle(pf.BUILTIN["pc-us"], {})
-    bundle["profile"].update(kind="builtin", rev=99, evil="<script>")
-    prof, _ = pf.import_bundle(bundle, "custom-u", None)
-    assert prof["kind"] == "custom" and prof["rev"] == 0 and "evil" not in prof

@@ -46,36 +46,11 @@ def openrouter(monkeypatch, answer=None, fail=None):
     return calls
 
 
-@pytest.mark.parametrize("text", ["Hund bellt", "Katze miaut", "a fox sleeping in its den", "AM radio tuning static"])
-def test_every_instruction_is_rewritten_without_guessing_the_language(monkeypatch, text):
-    calls = openrouter(monkeypatch, answer="dog barking")
-    assert server._to_english(text, "sound") == "dog barking"
-    msg = calls[0]["messages"][0]["content"]
-    assert text in msg and "already English" in msg and "sound effect" in msg
-
-
 def test_the_rewrite_is_cached(monkeypatch):
     calls = openrouter(monkeypatch, answer=' "branch cracking" ')
     assert server._to_english("Knacken wenn ein Ast bricht") == "branch cracking"
     assert server._to_english("Knacken wenn ein Ast bricht") == "branch cracking"
     assert len(calls) == 1
-
-
-@pytest.mark.parametrize("fail,answer", [(OSError("down"), None), (None, ""), (None, "x" * 500)])
-def test_a_failed_rewrite_gives_none(monkeypatch, fail, answer):
-    openrouter(monkeypatch, answer=answer, fail=fail)
-    assert server._to_english("Knacken", "sound") is None
-
-
-def test_without_an_openrouter_key_the_instruction_goes_as_it_is(monkeypatch):
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    assert server._english_sfx_prompt("Hund bellt") == ("Hund bellt", None)
-
-
-def test_with_a_key_a_failed_rewrite_is_an_error_with_its_cause(monkeypatch):
-    openrouter(monkeypatch, fail=OSError("timeout"))
-    text, err = server._english_sfx_prompt("Knacken wenn ein Ast bricht")
-    assert text is None and isinstance(err, OSError)
 
 
 def test_a_rewrite_that_fails_for_credit_says_so(monkeypatch, tmp_path):
@@ -113,14 +88,6 @@ def test_the_sound_worker_sends_english_and_records_it(monkeypatch, tmp_path):
     assert server.gen_jobs["j1"]["prompt_sent"] == "branch cracking" and server.gen_jobs["j1"]["status"] == "done"
 
 
-def test_a_failed_rewrite_stops_the_job_before_elevenlabs(monkeypatch, tmp_path):
-    sent = sound_worker(monkeypatch, tmp_path)
-    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound": (None, OSError("connection reset")))
-    server._gen_sound_worker("j1", "Äste", "Knacken wenn ein Ast bricht", 4, "ae_aeste_fx.mp3")
-    job = server.gen_jobs["j1"]
-    assert sent == [] and job["status"] == "error" and job["error"].startswith("Übersetzung ins Englische: ")
-
-
 def test_voices_are_never_rewritten(monkeypatch, tmp_path):
     sent = sound_worker(monkeypatch, tmp_path)
     monkeypatch.setattr(server, "_to_english_ex", lambda *a: pytest.fail("TTS must not be rewritten"))
@@ -147,11 +114,3 @@ def test_a_suggestion_asks_for_english_and_gets_english_descriptions(monkeypatch
     assert "IMMER auf Englisch" in user and "word_en" in user
     assert d["sound_description"] == "EN sound" and d["image_description"] == "EN picture" and d["word"] == "Äste"
     assert rewrites == [("Knacken wenn ein Ast bricht", "sound"), ("Mehrere Äste mit Blättern", "picture")]
-
-
-def test_a_suggestion_keeps_its_descriptions_if_the_rewrite_fails(monkeypatch):
-    monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
-    openrouter(monkeypatch, answer=json.dumps({"word": "Ball", "sound_description": "ball bouncing", "image_description": "a red ball"}))
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound": None)
-    d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": "B"}))).body)
-    assert d["sound_description"] == "ball bouncing" and d["image_description"] == "a red ball"

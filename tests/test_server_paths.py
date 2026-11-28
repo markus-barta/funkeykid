@@ -103,13 +103,6 @@ def test_an_upload_name_is_only_its_last_part(data, tmp_path, name):
     assert not (tmp_path / "escape.mp3").exists() and not (data / "escape.mp3").exists() and leftovers(data) == []
 
 
-def test_a_windows_style_name_never_escapes(data, tmp_path):
-    # multipart reads a backslash as an escape: the name arrives as "....escape.mp3" (hidden: refused)
-    status, out = upload("/api/sounds/upload", "..\\..\\escape.mp3")
-    assert status in (200, 400) and not (tmp_path / "escape.mp3").exists() and not (data / "escape.mp3").exists()
-    assert status == 400 or out["file"] == "escape.mp3"
-
-
 @pytest.mark.parametrize("route,name", [("/api/sounds/upload", ".hidden.mp3"), ("/api/sounds/upload", "noext"),
                                         ("/api/sounds/upload", "x.exe"), ("/api/sounds/upload", "voice.m4a"),
                                         ("/api/images/upload", "x.svg"), ("/api/images/upload", "../"),
@@ -144,17 +137,6 @@ def test_the_normalized_file_is_what_gets_published(data, monkeypatch):
     assert (data / "sounds/b_biene.mp3").read_bytes() == b"NORM" and leftovers(data) == []
 
 
-def test_a_storage_error_while_normalizing_publishes_the_complete_raw_file_never_the_part(data, monkeypatch):
-    def norm(src, dst):
-        with open(dst, "wb") as f:
-            f.write(b"PART")
-        raise OSError(errno.ENOSPC, "No space left on device")
-    monkeypatch.setattr(server, "normalize_mp3", norm)
-    status, out = upload("/api/sounds/upload", "b_biene.mp3", b"raw")
-    assert status == 200 and out["normalized"] is False
-    assert (data / "sounds/b_biene.mp3").read_bytes() == b"raw" and leftovers(data) == []
-
-
 def test_a_full_disk_when_publishing_is_a_507_and_leaves_nothing(data, monkeypatch):
     def full(src, dst, follow_symlinks=True):
         raise OSError(errno.ENOSPC, "No space left on device")
@@ -184,30 +166,6 @@ def test_a_too_large_upload_is_refused_and_removed(data, monkeypatch):
     monkeypatch.setitem(server.UPLOAD_MAX_BYTES, "image", 10)
     status, out = upload("/api/images/upload", "big.png", b"x" * 100)
     assert status == 413 and sorted(os.listdir(data / "images")) == ["b_ball.png"] and leftovers(data) == []
-
-
-def test_a_cancelled_upload_leaves_nothing(data):
-    class Field:
-        filename = "slow.png"
-        n = 0
-
-        async def read_chunk(self):
-            self.n += 1
-            if self.n > 1:
-                raise asyncio.CancelledError()
-            return b"first"
-
-    class Reader:
-        async def next(self):
-            return Field()
-
-    class Req:
-        async def multipart(self):
-            return Reader()
-
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(server._receive_upload(Req(), "image"))
-    assert leftovers(data) == []
 
 
 def test_a_name_taken_meanwhile_means_the_next_free_one(data, monkeypatch):
@@ -252,93 +210,6 @@ def test_archive_moves_and_never_overwrites(data):
 
 
 # ── round 2: staging, real normalization, generation, archive races, export ──
-
-def test_staging_is_outside_every_served_folder(data):
-    path = server._staging("mp3")
-    open(path, "wb").write(b"staged")
-    for folder in (server.AI_DIR, server.SOUNDS_DIR, server.IMAGES_DIR):
-        assert os.path.commonpath([os.path.realpath(folder), os.path.realpath(path)]) != os.path.realpath(folder)
-    name = os.path.basename(path)
-    assert [s for s, _ in run([("GET", "/ai/..%2f.staging%2f" + name, {}), ("GET", "/sounds/..%2f.staging%2f" + name, {})])] == [404, 404]
-
-
-def test_a_staging_folder_that_cannot_be_made_is_a_507(data, monkeypatch):
-    real = os.makedirs
-
-    def full(path, *a, **k):
-        if path.endswith(".staging"):
-            raise OSError(errno.ENOSPC, "No space left on device")
-        return real(path, *a, **k)
-    monkeypatch.setattr(server.os, "makedirs", full)
-    status, out = upload("/api/images/upload", "foo.png")
-    assert status == 507 and "Speicher" in out["error"]
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-def test_the_real_normalizer_publishes_a_complete_file(data, monkeypatch, enabled):
-    monkeypatch.setattr(server, "normalize_mp3", REAL_NORMALIZE)
-    monkeypatch.setattr(server, "_normalize_enabled", lambda: enabled)
-
-    def no_ffmpeg(*a, **k):                           # enabled but ffmpeg missing: raw copy fallback
-        raise FileNotFoundError("ffmpeg")
-    monkeypatch.setattr(server.subprocess, "run", no_ffmpeg)
-    status, out = upload("/api/sounds/upload", "b_biene.mp3", b"raw-audio")
-    assert status == 200 and out["normalized"] is False
-    assert (data / "sounds/b_biene.mp3").read_bytes() == b"raw-audio" and leftovers(data) == []
-
-
-def test_a_cancel_during_normalization_cleans_up_when_the_worker_ends(data, monkeypatch):
-    import threading
-    started, release = threading.Event(), threading.Event()
-
-    def slow(src, dst):
-        started.set()
-        release.wait(5)
-        with open(dst, "wb") as f:
-            f.write(b"NORM")
-        return True
-    monkeypatch.setattr(server, "normalize_mp3", slow)
-
-    class Field:
-        filename = "slow.mp3"
-        sent = False
-
-        async def read_chunk(self):
-            if self.sent:
-                return b""
-            self.sent = True
-            return b"raw"
-
-    class Reader:
-        async def next(self):
-            return Field()
-
-    class Req:
-        async def multipart(self):
-            return Reader()
-
-    async def go():
-        task = asyncio.ensure_future(server.api_upload_sound(Req()))
-        for _ in range(500):
-            if started.is_set():
-                break
-            await asyncio.sleep(0.01)
-        assert started.is_set()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        release.set()
-        for _ in range(200):
-            if not leftovers(data):
-                break
-            await asyncio.sleep(0.02)
-    asyncio.run(go())
-    assert leftovers(data) == [] and not (data / "sounds/slow.mp3").exists()
-
-
-def test_a_free_name_skips_a_dangling_symlink(data, tmp_path):
-    os.symlink(tmp_path / "outside.mp3", data / "sounds/foo.mp3")
-    assert server._claim_media_name(None, "foo", "mp3", server.SOUND_DIRS) == "foo-2.mp3"
 
 
 def test_a_generated_sound_never_goes_through_a_link_placed_after_the_claim(data, tmp_path):

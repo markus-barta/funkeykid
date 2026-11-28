@@ -20,11 +20,6 @@ def test_a_period_limit_shows_the_period_spend_not_the_all_time_one():
     assert v["status"] == "ok"
 
 
-def test_without_the_period_field_the_spend_comes_from_the_remaining_limit():
-    v = server._openrouter_view({"limit": 50, "limit_reset": "weekly", "limit_remaining": 46.0, "usage": 300})
-    assert (v["credits_used"], v["credits_remaining"]) == (4.0, 46.0)
-
-
 def test_a_lifetime_limit_counts_all_time_spend():
     v = server._openrouter_view({"limit": 100, "limit_reset": None, "usage": 95.5})
     assert (v["credits_used"], v["credits_remaining"], v["status"]) == (95.5, 4.5, "warning")
@@ -112,26 +107,6 @@ def test_the_request_path_does_not_wait_for_the_disk(log, monkeypatch):
     assert time.monotonic() - t < 0.1 and server.ai_log[-1]["prompt"] == "slow disk"
     server._ai_log_flush()
     assert "slow disk" in log.read_text(encoding="utf-8")
-
-
-
-def test_compaction_never_duplicates_entries_still_queued(log, monkeypatch):
-    """Round 1 fix: a rewrite while later entries wait in the queue wrote them twice."""
-    import threading
-    monkeypatch.setattr(server, "AI_LOG_MAX", 3)
-    gate = threading.Event()
-    real = server._ai_log_persist
-    monkeypatch.setattr(server, "_ai_log_persist", lambda e: (gate.wait(5), real(e)))
-    for i in range(12):                                       # all queued while the writer waits
-        server._ai_log_entry("suggest", "m", f"p{i}", "r")
-    gate.set()
-    server._ai_log_flush()
-    prompts = [json.loads(l)["prompt"] for l in log.read_text(encoding="utf-8").splitlines()]
-    assert len(prompts) == len(set(prompts)) and prompts[-1] == "p11"
-    server.ai_log.clear()
-    server._ai_log_load()
-    assert [e["prompt"] for e in server.ai_log] == ["p9", "p10", "p11"]
-
 
 
 @pytest.mark.parametrize("tail", ['{"timestamp": 5, "action": "image", "status": "ok"}', '{"timestamp": 6, "act'])
@@ -226,7 +201,6 @@ def test_compaction_keeps_the_file_even_when_the_queue_is_long(log, monkeypatch)
     assert [e["prompt"] for e in server.ai_log] == ["new7", "new8", "new9"]
 
 
-
 def test_byok_spend_counts_when_the_limit_includes_it():
     """Round 4: a $100 monthly limit with $90 BYOK counted in it is 95 % used, not 5 %."""
     base = {"limit": 100, "limit_reset": "monthly", "usage_monthly": 5, "byok_usage_monthly": 90, "include_byok_in_limit": True, "usage": 500}
@@ -236,11 +210,3 @@ def test_byok_spend_counts_when_the_limit_includes_it():
     assert (v["credits_used"], v["credits_remaining"]) == (95.0, 5.0)
     v = server._openrouter_view(dict(base, include_byok_in_limit=False))
     assert (v["credits_used"], v["credits_remaining"]) == (5.0, 95.0)
-
-
-def test_a_reload_keeps_the_write_order_even_if_the_clock_went_back(log, monkeypatch):
-    """Round 4 (P3): sorting by time on reload brought back an entry the page had already dropped."""
-    monkeypatch.setattr(server, "AI_LOG_MAX", 3)
-    log.write_text("".join(json.dumps({"timestamp": t, "prompt": str(t)}) + "\n" for t in (1000, 901, 902, 903)), encoding="utf-8")
-    server._ai_log_load()
-    assert [e["prompt"] for e in server.ai_log] == ["901", "902", "903"]

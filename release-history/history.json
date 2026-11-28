@@ -3,13 +3,74 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-28T17:01:51Z",
+  "generated_at": "2026-11-28T19:02:53Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261128170149.0.0.json",
+        "source": "release-notes/261128190251.0.0.json",
+        "snapshot_sha256": "6c43cb92761de58505f34a69fef47813d76d807072aa7a61928c396de5788cd6",
+        "captured_at": "2026-11-28T19:02:51Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-90",
+            "pill_en": "AI costs and log",
+            "pill_de": "Klare KI-Kosten und Protokoll",
+            "benefit_en": "The AI page shows what this period cost against its limit, and keeps the list of AI requests after an update, so you can see what ran and what failed.",
+            "benefit_de": "Die KI-Seite zeigt, was dieser Zeitraum gekostet hat und was vom Limit übrig ist, und behält die Liste der KI-Anfragen nach einem Update, damit du siehst, was lief und was scheiterte.",
+            "group": "fixes"
+          },
+          {
+            "key": "FUNK-91",
+            "pill_en": "Leaner test suite",
+            "pill_de": "Schlankere Testsammlung",
+            "benefit_en": "The tests check what really matters and need half the upkeep, so changes ship sooner without losing the safety net.",
+            "benefit_de": "Die Tests prüfen, was wirklich zählt, und brauchen halb so viel Pflege, damit Änderungen schneller live gehen, ohne das Sicherheitsnetz zu verlieren.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Leaner test suite · AI costs and log",
+        "intro": ""
+      },
+      "version": "261128190251.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 31,
+      "state": "reserved",
+      "reserved_at": "2026-11-28T19:02:51Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Leaner test suite · AI costs and log",
+      "tickets": [
+        "FUNK-90",
+        "FUNK-91"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261128170149.0.0:release-notes/261128170149.0.0.json",
         "snapshot_sha256": "76c5c30f0485b70f77f3a237c0a8545ae933feef4aaac73517bc6ad5e98c9202",
         "captured_at": "2026-11-28T17:01:49Z",
         "release_revision": 0,
@@ -31,30 +92,50 @@
         "intro": ""
       },
       "version": "261128170149.0.0",
-      "tag": "",
+      "tag": "v261128170149.0.0",
       "release_channel": "stable",
       "release_sequence": 30,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-28T17:01:49Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-28T17:03:46Z",
       "published_at": null,
       "headline": "Wrong-voice warning",
       "tickets": [
         "FUNK-89"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "54b07d787b31c0601a385245111b5b17d82f3d8c",
+          "subject": "feat: warn before making voices with a voice that is not native (FUNK-89) (#34)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-89"
+          ],
+          "at": "2026-11-28T18:03:39+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-89",
+              "pill_en": "Wrong-voice warning",
+              "pill_de": "Warnung bei falscher Stimme",
+              "benefit_en": "Before many voices are made, the app warns if the chosen voice does not speak that language natively, so no credits go to an English accent again.",
+              "benefit_de": "Bevor viele Stimmen entstehen, warnt die App, wenn die gewählte Stimme die Sprache nicht als Muttersprache spricht, damit kein Guthaben mehr an einen englischen Akzent geht.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "54b07d787b31c0601a385245111b5b17d82f3d8c",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/54b07d787b31c0601a385245111b5b17d82f3d8c",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -2230,7 +2311,7 @@
     }
   ],
   "pending": {
-    "base_version": "261128170149.0.0",
+    "base_version": "261128190251.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

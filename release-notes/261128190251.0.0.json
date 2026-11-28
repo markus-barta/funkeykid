@@ -1,0 +1,29 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261128190251.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-28T19:02:51Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-90",
+      "pill_en": "AI costs and log",
+      "pill_de": "Klare KI-Kosten und Protokoll",
+      "benefit_en": "The AI page shows what this period cost against its limit, and keeps the list of AI requests after an update, so you can see what ran and what failed.",
+      "benefit_de": "Die KI-Seite zeigt, was dieser Zeitraum gekostet hat und was vom Limit übrig ist, und behält die Liste der KI-Anfragen nach einem Update, damit du siehst, was lief und was scheiterte.",
+      "group": "fixes"
+    },
+    {
+      "key": "FUNK-91",
+      "pill_en": "Leaner test suite",
+      "pill_de": "Schlankere Testsammlung",
+      "benefit_en": "The tests check what really matters and need half the upkeep, so changes ship sooner without losing the safety net.",
+      "benefit_de": "Die Tests prüfen, was wirklich zählt, und brauchen halb so viel Pflege, damit Änderungen schneller live gehen, ohne das Sicherheitsnetz zu verlieren.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

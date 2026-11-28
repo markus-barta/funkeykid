@@ -1,11 +1,15 @@
 """funkeykid v2 — aiohttp web server + keyboard handler with sets."""
 import asyncio
+import atexit
 import errno
 import json
+import math
 import os
 import subprocess
+import queue
 import random
 import shutil
+import signal
 import re
 import tempfile
 import threading
@@ -388,9 +392,18 @@ def _register_job(job):
     for j in sorted(done, key=lambda j: j.get("finished") or j.get("started") or 0)[:max(0, len(done) - GEN_JOBS_KEEP)]:
         gen_jobs.pop(j["id"], None)
     return job
-# AI request/response log (circular buffer, last 50)
+# AI request/response log: the newest AI_LOG_MAX entries, kept in DATA_DIR/ai-log.jsonl so a restart or a
+# roll does not empty "KI-Anfragen & Antworten" (FUNK-90). Prompts and short answers only, never keys.
 ai_log = []
-AI_LOG_MAX = 50
+AI_LOG_MAX = 200
+AI_LOG_PATH = os.path.join(DATA_DIR, "ai-log.jsonl")
+_ai_log_lock = threading.Lock()          # guards the in-memory list only: entries come from the loop and workers
+_ai_log_lines = 0                        # lines in the file (writer thread only); rewritten to the newest at 2 × MAX
+_ai_log_queue = queue.Queue(maxsize=1000)  # entries for the one writer thread: no disk I/O on the request path
+_ai_log_writer = None
+_ai_log_writer_lock = threading.Lock()
+_ai_log_tail_checked = False             # writer: the file's last byte was checked (a crash can leave no newline)
+_ai_log_saved = []                       # writer: the newest entries already in the file (compaction source)
 
 
 def load_settings():
@@ -3868,19 +3881,166 @@ def _get_suggest_prompt():
     return settings.get("ai_prompts", {}).get("suggest", FALLBACK_SUGGEST_PROMPT)
 
 
+_AI_LOG_KEYS = ("timestamp", "action", "model", "prompt", "response", "status")
+
+
+def _ai_log_text(v):
+    """A string that is valid UTF-8 (a lone surrogate becomes "?"), at most 500 characters."""
+    v = v if isinstance(v, str) else "" if v is None else str(v)
+    return v[:500].encode("utf-8", "replace").decode("utf-8")
+
+
+def _ai_log_clean(e):
+    """One stored entry as the page expects it, or None (FUNK-90: a broken line is skipped, never an error)."""
+    try:
+        if not isinstance(e, dict) or isinstance(e.get("timestamp"), bool) or not isinstance(e.get("timestamp"), (int, float)):
+            return None
+        ts = float(e["timestamp"])                        # a huge integer raises OverflowError: skipped below
+        if not math.isfinite(ts):
+            return None
+        out = {"timestamp": ts}
+        for k in _AI_LOG_KEYS[1:]:
+            out[k] = _ai_log_text(e.get(k))
+        return out
+    except Exception:
+        return None
+
+
+def _ai_log_load(path=None):
+    """The newest AI_LOG_MAX entries from the file (at start). Never raises: the log is only diagnostics."""
+    global _ai_log_lines
+    path = path or AI_LOG_PATH
+    entries, lines = [], 0
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                lines += 1
+                try:
+                    e = _ai_log_clean(json.loads(line))
+                except Exception:
+                    e = None
+                if e:
+                    entries.append(e)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"[ai-log] not read: {e}", flush=True)
+    # file order is write order (as the queue and compaction keep it): never re-sorted by a clock that may jump
+    with _ai_log_lock:
+        ai_log[:] = entries[-AI_LOG_MAX:]
+    _ai_log_saved[:] = entries[-AI_LOG_MAX:]
+    _ai_log_lines = lines
+
+
+def _ai_log_needs_newline():
+    """True if the file ends without a newline (an append the process did not finish)."""
+    try:
+        with open(AI_LOG_PATH, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                return False
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) != b"\n"
+    except FileNotFoundError:
+        return False
+
+
+def _ai_log_persist(entry):
+    """Writer thread: append one entry; past 2 × AI_LOG_MAX lines, rewrite the file to the newest entries."""
+    global _ai_log_lines, _ai_log_tail_checked
+    try:
+        if _ai_log_lines >= 2 * AI_LOG_MAX:
+            # what the file already holds plus this entry, never the page's list: entries still queued append
+            # themselves, and a long queue can never empty the file
+            newest = (_ai_log_saved + [entry])[-AI_LOG_MAX:]
+            payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in newest).encode("utf-8", "replace")
+            atomicwrite.replace(AI_LOG_PATH, payload)
+            _ai_log_lines = len(newest)
+            _ai_log_tail_checked = True
+        else:
+            line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", "replace")
+            if not _ai_log_tail_checked:                  # never glue an entry onto an unfinished last line
+                if _ai_log_needs_newline():
+                    line = b"\n" + line
+                _ai_log_tail_checked = True
+            with open(AI_LOG_PATH, "ab") as f:
+                f.write(line)
+            _ai_log_lines += 1
+        _ai_log_saved.append(entry)
+        del _ai_log_saved[:-AI_LOG_MAX]
+    except Exception as e:                                # never takes the writer down
+        _ai_log_tail_checked = False                      # a partial write: check the end again next time
+        print(f"[ai-log] not written: {e}", flush=True)
+
+
+def _ai_log_write_loop():
+    while True:
+        entry = _ai_log_queue.get()
+        try:
+            _ai_log_persist(entry)
+        finally:
+            _ai_log_queue.task_done()
+
+
+def _ai_log_start_writer():
+    global _ai_log_writer
+    if _ai_log_writer is None:
+        with _ai_log_writer_lock:
+            if _ai_log_writer is None:
+                _ai_log_writer = threading.Thread(target=_ai_log_write_loop, name="ai-log-writer", daemon=True)
+                _ai_log_writer.start()
+
+
+def _ai_log_flush(timeout=None):
+    """Wait until every queued entry is on disk, at most timeout seconds. True if everything was written."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    with _ai_log_queue.all_tasks_done:
+        while _ai_log_queue.unfinished_tasks:
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                return False
+            _ai_log_queue.all_tasks_done.wait(left)
+    return True
+
+
+def _on_sigterm():
+    """docker stop sends SIGTERM. As the container's PID 1 without a handler the process ignored it until Docker's
+    SIGKILL 10 s later, losing queued AI log entries. Now it writes them (at most 2 s) and ends (FUNK-90).
+    This runs as an event-loop callback (loop.add_signal_handler), never inside an interrupted frame, so it cannot
+    wait for a lock that frame holds; os._exit ends PID 1 too, where a default-action signal would be ignored."""
+    print("[funkeykid] SIGTERM: writing the AI log, then stopping", flush=True)
+    if not _ai_log_flush(2.0):
+        print("[ai-log] not everything written before the stop", flush=True)
+    os._exit(128 + signal.SIGTERM)
+
+
+def _watch_sigterm(loop):
+    try:
+        loop.add_signal_handler(signal.SIGTERM, _on_sigterm)
+    except (NotImplementedError, RuntimeError, ValueError) as e:      # e.g. not the main thread
+        print(f"[funkeykid] no SIGTERM handler: {e}", flush=True)
+
+
 def _ai_log_entry(action, model, prompt_sent, response_text, status="ok"):
-    """Log an AI request/response for the debug tab."""
-    entry = {
-        "timestamp": time.time(),
-        "action": action,
-        "model": model,
-        "prompt": prompt_sent[:500],
-        "response": response_text[:500] if response_text else "",
-        "status": status,
-    }
-    ai_log.append(entry)
-    if len(ai_log) > AI_LOG_MAX:
-        ai_log.pop(0)
+    """Log an AI request/response for the KI & Dienste page (kept across restarts, FUNK-90).
+    Never raises and never touches the disk here: workers call it before their own error handling."""
+    try:
+        entry = _ai_log_clean({"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
+                               "response": response_text or "", "status": status})
+        if entry is None:
+            return
+        _ai_log_start_writer()
+        with _ai_log_lock:                                # one order for the list and the writer's queue
+            ai_log.append(entry)
+            if len(ai_log) > AI_LOG_MAX:
+                del ai_log[:len(ai_log) - AI_LOG_MAX]
+            try:
+                _ai_log_queue.put_nowait(entry)
+            except queue.Full:                            # the disk is stuck: the page still has the entry
+                print("[ai-log] writer behind: entry kept in memory only", flush=True)
+    except Exception as e:
+        print(f"[ai-log] entry dropped: {e}", flush=True)
+        return
     sse_broadcast("ai_log", entry)
 
 
@@ -5451,28 +5611,7 @@ async def api_integrations_status(request):
                 headers={"Authorization": f"Bearer {api_key}"})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 d = json.load(resp)
-            data = d.get("data", {})
-            limit = data.get("limit")
-            usage = data.get("usage", 0)
-            remaining = data.get("limit_remaining")
-            if limit is None:
-                # Unlimited key (pay-as-you-go with balance)
-                return {
-                    "status": "ok",
-                    "credits_used": round(usage, 4),
-                    "credits_limit": None,
-                    "credits_remaining": round(remaining, 4) if remaining is not None else None,
-                    "label": data.get("label", ""),
-                }
-            remaining = limit - usage if remaining is None else remaining
-            status = "warning" if (limit > 0 and remaining / limit < 0.10) else "ok"
-            return {
-                "status": status,
-                "credits_used": round(usage, 4),
-                "credits_limit": round(limit, 4),
-                "credits_remaining": round(remaining, 4),
-                "label": data.get("label", ""),
-            }
+            return _openrouter_view(d.get("data", {}))
         except Exception as e:
             return {"status": "error", "error": str(e)}
 
@@ -5481,6 +5620,41 @@ async def api_integrations_status(request):
         loop.run_in_executor(None, _check_openrouter),
     )
     return web.json_response({"elevenlabs": el, "openrouter": orr})
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _openrouter_view(data):
+    """OpenRouter's GET /api/v1/key data as the KI page shows it (FUNK-90). usage is the key's ALL-TIME spend;
+    a limit applies per limit_reset period (daily/weekly/monthly, UTC; weekly = Monday–Sunday) or for ever (null),
+    and limit_remaining belongs to that period. So what is used is limit - limit_remaining (OpenRouter's own count,
+    BYOK included when it counts), else usage_<period> plus byok_usage_<period> if include_byok_in_limit; never the
+    all-time usage against a period limit, which once showed "$622.96 verwendet von $100.00"."""
+    data = data if isinstance(data, dict) else {}
+    usage, limit, remaining = _num(data.get("usage")) or 0.0, _num(data.get("limit")), _num(data.get("limit_remaining"))
+    reset = data.get("limit_reset") if data.get("limit_reset") in ("daily", "weekly", "monthly") else None
+    r4 = lambda v: round(v, 4) if v is not None else None
+    view = {"status": "ok", "label": str(data.get("label") or ""), "credits_total": r4(usage),
+            "today": r4(_num(data.get("usage_daily"))), "week": r4(_num(data.get("usage_weekly"))),
+            "month": r4(_num(data.get("usage_monthly"))), "limit_reset": reset,
+            "credits_limit": None, "credits_remaining": None, "credits_used": r4(usage)}
+    if limit is None:                                   # no limit on the key: pay as you go
+        return view
+    if remaining is not None:
+        used = limit - remaining                        # OpenRouter's own count against the limit (BYOK included if it counts)
+    else:
+        suffix = "_" + reset if reset else ""           # a lifetime limit counts all-time spend
+        used = _num(data.get("usage" + suffix))
+        if used is None:
+            used = 0.0
+        if data.get("include_byok_in_limit") is True:
+            used += _num(data.get("byok_usage" + suffix)) or 0.0
+        remaining = limit - used
+    view.update(credits_limit=r4(limit), credits_remaining=r4(max(0.0, remaining)), credits_used=r4(max(0.0, used)),
+                status="warning" if limit > 0 and remaining / limit < 0.10 else "ok")
+    return view
 
 
 async def api_get_blacklist(request):
@@ -5904,6 +6078,9 @@ def main():
     except OSError as e:
         print(f"[quiz] jingles not written: {e}", flush=True)
     atomicwrite.purge_temp_files(SETTINGS_PATH)   # FUNK-67: a temp file a crash left before its rename
+    atomicwrite.purge_temp_files(AI_LOG_PATH)
+    _ai_log_load()                           # FUNK-90: the KI page keeps its requests across restarts
+    atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
 
     settings = load_settings()
     _load_favorites()
@@ -5962,6 +6139,7 @@ def main():
     async def start_app():
         global _loop
         _loop = asyncio.get_event_loop()
+        _watch_sigterm(_loop)                # FUNK-90: write the AI log, then stop (also as container PID 1)
         runner = web.AppRunner(app)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", PORT)

@@ -2244,26 +2244,27 @@
                 <div class="flex justify-between" x-show="integrations.openrouter.label">
                   <span>Key: <span class="font-semibold" x-text="integrations.openrouter.label"></span></span>
                 </div>
-                <div class="flex justify-between">
-                  <span>Credits</span>
-                  <span x-show="typeof integrations.openrouter.credits_remaining === 'number'"><span class="font-semibold" x-text="'$' + integrations.openrouter.credits_remaining?.toFixed(2)"></span> verbleibend</span>
-                  <span x-show="typeof integrations.openrouter.credits_remaining !== 'number' && typeof integrations.openrouter.credits_used === 'number'"><span class="font-semibold" x-text="'$' + integrations.openrouter.credits_used?.toFixed(2)"></span> verbraucht</span>
-                </div>
+                <!-- FUNK-90: the limit's period, its spend and what is left belong together; all-time spend apart -->
                 <template x-if="integrations.openrouter.credits_limit">
-                  <div>
+                  <div class="space-y-1.5">
+                    <div class="flex justify-between">
+                      <span x-text="orPeriodLabel()"></span>
+                      <span><span class="font-semibold" x-text="usd(integrations.openrouter.credits_remaining)"></span> übrig</span>
+                    </div>
                     <progress class="progress progress-sm w-full"
                       :class="integrations.openrouter.status === 'warning' ? 'progress-warning' : 'progress-success'"
                       :value="integrations.openrouter.credits_used"
                       :max="integrations.openrouter.credits_limit"></progress>
-                    <div class="flex justify-between opacity-40 mt-0.5">
-                      <span x-text="'$' + integrations.openrouter.credits_used?.toFixed(2) + ' verwendet'"></span>
-                      <span x-text="'von $' + integrations.openrouter.credits_limit?.toFixed(2)"></span>
+                    <div class="flex justify-between opacity-40">
+                      <span x-text="usd(integrations.openrouter.credits_used) + ' verbraucht'"></span>
+                      <span x-text="'Limit ' + usd(integrations.openrouter.credits_limit)"></span>
                     </div>
                   </div>
                 </template>
                 <template x-if="!integrations.openrouter.credits_limit">
-                  <div class="opacity-40">Pay-as-you-go (kein Limit)</div>
+                  <div class="opacity-50">Kein Limit am Key: es wird vom Guthaben bezahlt.</div>
                 </template>
+                <div class="flex flex-wrap gap-x-3 gap-y-0.5 opacity-60" x-show="orSpendLine()" x-text="orSpendLine()"></div>
               </div>
             </template>
           </div>
@@ -2275,7 +2276,10 @@
       <div class="card bg-base-100 shadow">
         <div class="card-body p-4">
           <div class="flex items-center justify-between mb-3">
-            <h2 class="card-title text-sm">KI-Anfragen & Antworten</h2>
+            <div>
+              <h2 class="card-title text-sm">KI-Anfragen & Antworten</h2>
+              <p class="ui-hint" style="margin:2px 0 0" x-show="aiLogEntries.length" x-text="aiLogSummary()"></p>
+            </div>
             <button class="btn btn-xs btn-ghost" @click="loadAiLog()">Aktualisieren</button>
           </div>
           <div class="overflow-y-auto max-h-70vh space-y-2">
@@ -2283,11 +2287,11 @@
               <div class="rounded bg-base-200 p-2 text-xs">
                 <div class="flex items-center gap-2 mb-1">
                   <span class="badge badge-xs"
-                        :class="log.status === 'ok' ? 'badge-success' : log.status === 'error' ? 'badge-error' : log.status === 'rejected' ? 'badge-warning' : 'badge-info'"
-                        x-text="log.status"></span>
-                  <span class="font-semibold" x-text="log.action"></span>
+                        :class="log.status === 'ok' ? 'badge-success' : (log.status === 'error' || log.status === 'parse_error') ? 'badge-error' : log.status === 'rejected' ? 'badge-warning' : 'badge-info'"
+                        x-text="aiStatusLabel(log.status)" :title="log.status"></span>
+                  <span class="font-semibold" x-text="aiActionLabel(log.action)" :title="log.action"></span>
                   <span class="opacity-40" x-text="log.model"></span>
-                  <span class="opacity-30 ml-auto" x-text="new Date(log.timestamp * 1000).toLocaleTimeString('de')"></span>
+                  <span class="opacity-30 ml-auto" x-text="aiLogTime(log.timestamp)" :title="new Date(log.timestamp * 1000).toLocaleString('de-AT')"></span>
                 </div>
                 <details>
                   <summary class="cursor-pointer opacity-50 hover:opacity-80">Prompt & Antwort anzeigen</summary>
@@ -5730,7 +5734,7 @@ function funkeykid() {
       es.addEventListener('ai_log', (e) => {
         const d = JSON.parse(e.data);
         this.aiLogEntries.unshift(d);
-        if (this.aiLogEntries.length > 50) this.aiLogEntries.pop();
+        if (this.aiLogEntries.length > 200) this.aiLogEntries.pop();      // FUNK-90: as many as the server keeps
       });
       es.addEventListener('normalize_progress', (e) => {
         const d = JSON.parse(e.data);
@@ -5833,6 +5837,39 @@ function funkeykid() {
       }
     },
 
+    // ══ KI & Dienste (FUNK-90) ══
+    usd(v) { return typeof v === 'number' ? '$' + v.toFixed(2) : '–'; },
+    orPeriodLabel() {
+      return { daily: 'Heute (Limit pro Tag, UTC)', weekly: 'Diese Woche (Limit Mo–So, UTC)', monthly: 'Diesen Monat (Limit pro Monat, UTC)' }[this.integrations.openrouter?.limit_reset]
+        || 'Limit ohne Zurücksetzen';
+    },
+    orSpendLine() {
+      const o = this.integrations.openrouter || {}, parts = [];
+      if (typeof o.today === 'number') parts.push('Heute ' + this.usd(o.today));
+      if (typeof o.week === 'number') parts.push('diese Woche ' + this.usd(o.week));
+      if (typeof o.month === 'number') parts.push('diesen Monat ' + this.usd(o.month));
+      if (typeof o.credits_total === 'number') parts.push('insgesamt ' + this.usd(o.credits_total));
+      if (parts.length > 1) parts.push('Tage, Wochen und Monate nach UTC (bei uns ab 1 bzw. 2 Uhr)');
+      return parts.join(' · ');
+    },
+    aiStatusLabel(s) {
+      return { ok: 'OK', error: 'Fehler', rejected: 'Verworfen', sending: 'Gesendet', parse_error: 'Unlesbar' }[s] || s || '?';
+    },
+    aiActionLabel(a) {
+      return { suggest: 'Wortvorschlag', image: 'Bild', sound: 'Geräusch', tts: 'Stimme', 'tts-test': 'Stimmprobe', translate: 'Übersetzung' }[a] || a || '?';
+    },
+    aiLogTime(ts) {
+      const d = new Date(ts * 1000), now = new Date();
+      const t = d.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return d.toDateString() === now.toDateString() ? t : d.toLocaleDateString('de-AT', { day: 'numeric', month: 'numeric' }) + ' ' + t;
+    },
+    aiLogSummary() {
+      const day = new Date().toDateString(), today = this.aiLogEntries.filter(e => new Date(e.timestamp * 1000).toDateString() === day);
+      const bad = today.filter(e => e.status === 'error' || e.status === 'parse_error').length;
+      const oldest = this.aiLogEntries[this.aiLogEntries.length - 1];
+      return `Heute ${today.length} Einträge` + (bad ? `, davon ${bad} Fehler` : '') +
+        ` · die letzten ${this.aiLogEntries.length} seit ${oldest ? this.aiLogTime(oldest.timestamp) : '–'}, auch nach einem Neustart`;
+    },
     async loadAiLog() {
       try { this.aiLogEntries = (await fetch('/api/ai-log').then(r => r.json())).reverse(); } catch {}
     },

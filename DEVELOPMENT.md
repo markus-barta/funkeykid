@@ -586,6 +586,9 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
   - `DATA_DIR/ai-costs.json`, per UTC day (OpenRouter's periods are UTC) → provider → purpose → `n`, `usd`, `chars`, `seconds`. It keeps the current and the previous month.
   - Updated in memory under a lock (`_costs_rev` counts changes). The AI log's writer thread saves it atomically after every queue item while it has unsaved changes, so a dropped `_COSTS_SAVE` marker (full queue) loses nothing. SIGTERM and exit save it after draining the log.
   - Read at start (`_costs_load`); unknown or broken parts are dropped, and an unreadable file is kept as `.broken`.
+  - `tracking_since` (FUNK-97): when counting began (epoch, UTC), never pruned.
+    - Set and saved on the first start of a version that has it; a FUNK-52 file without it gets the start of its earliest day. A restart never moves it forward.
+    - The summary's `coverage` says per period whether it was counted fully, partially or not at all. The page shows a period counted not at all as "–" with "nicht erfasst" (never $0), and a partial one with "ab …" (local time, like the "gezählt seit …" line).
 - **API:**
   - `GET /api/ai-costs`: today, this month and last month, OpenRouter by purpose and ElevenLabs characters/sounds, plus `over_cap`.
   - `PUT /api/ai-costs/config`: `daily_cap_usd` (a warning, not a block) and `elevenlabs_usd_per_1k_chars` (an optional estimate, the standard per-character price). Values must be over 0 and at most 10,000; `null` removes one. Stored in `settings["ai_costs"]`; not writable through `PUT /api/settings`. If the save fails, memory follows what `settings.json` holds (a save can fail after the file was replaced), and the 500 carries the current summary.
@@ -593,6 +596,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
   - The "Kosten" card on KI & Dienste, with both settings.
   - Each log row shows its call's cost ($ or characters).
   - Over the daily limit, a red line on the card and a "!" on KI & Dienste (sidebar and phone bar).
+  - On phones (≤ 560 px) the table fits without sideways scrolling; the call counts go under the amounts.
   - Every recorded call broadcasts `ai_costs` (some paid calls write no log line); the page reloads 1 s after the last one, on SSE reconnect, when it becomes visible again, and at the next UTC midnight.
 - **Tests:** `tests/conftest.py` points the AI log and the ledger at a temporary folder for every test, so tests that mock the providers never write a real installation's history.
 

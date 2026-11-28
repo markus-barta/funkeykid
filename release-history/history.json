@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-28T22:54:00Z",
+  "generated_at": "2026-11-28T23:17:07Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261128225357.0.0.json",
+        "source": "release-notes/261128231705.0.0.json",
+        "snapshot_sha256": "c0c8b65f6ef32532b8fe517da9c1ef6c8c9c4baf8c45e0f6141694fb3bf6252a",
+        "captured_at": "2026-11-28T23:17:05Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-97",
+            "pill_en": "Honest cost periods",
+            "pill_de": "Ehrliche Kostenzeiträume",
+            "benefit_en": "The cost overview no longer shows $0 for days and months before the counting began; it says they were not recorded and from when it counts.",
+            "benefit_de": "Die Kostenübersicht zeigt für Tage und Monate vor Beginn der Zählung nicht mehr $0 an, sondern dass sie nicht erfasst wurden und ab wann gezählt wird.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Honest cost periods",
+        "intro": ""
+      },
+      "version": "261128231705.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 37,
+      "state": "reserved",
+      "reserved_at": "2026-11-28T23:17:05Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Honest cost periods",
+      "tickets": [
+        "FUNK-97"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261128225357.0.0:release-notes/261128225357.0.0.json",
         "snapshot_sha256": "3a2295e1c3b6c96adeb88b907584f07dba21f62ad9da441ced3fe4b157e34480",
         "captured_at": "2026-11-28T22:53:57Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261128225357.0.0",
-      "tag": "",
+      "tag": "v261128225357.0.0",
       "release_channel": "stable",
       "release_sequence": 36,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-28T22:53:57Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-28T22:55:27Z",
       "published_at": null,
       "headline": "AI costs visible",
       "tickets": [
         "FUNK-52"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "782fd642b5cb21fcbcf544fa488a17824e1fb63d",
+          "subject": "feat: KI \u0026 Dienste shows what the AI calls cost, per day and month (FUNK-52) (#41)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-52"
+          ],
+          "at": "2026-11-28T23:55:12+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-52",
+              "pill_en": "AI costs visible",
+              "pill_de": "KI-Kosten im Blick",
+              "benefit_en": "The KI \u0026 Dienste page shows what the AI requests cost today, this month and last month, and each request in the log shows its own cost. An optional daily limit warns when OpenRouter spending gets too high.",
+              "benefit_de": "Die Seite KI \u0026 Dienste zeigt, was die KI-Anfragen heute, diesen Monat und letzten Monat gekostet haben, und jede Anfrage im Protokoll zeigt ihren eigenen Preis. Ein optionales Tageslimit warnt, wenn die Ausgaben bei OpenRouter zu hoch werden.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "782fd642b5cb21fcbcf544fa488a17824e1fb63d",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/782fd642b5cb21fcbcf544fa488a17824e1fb63d",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -2690,7 +2762,7 @@
     }
   ],
   "pending": {
-    "base_version": "261128225357.0.0",
+    "base_version": "261128231705.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

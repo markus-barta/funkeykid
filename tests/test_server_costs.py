@@ -33,7 +33,7 @@ class Req:
 def ledger(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "AI_COSTS_PATH", str(tmp_path / "ai-costs.json"))
     monkeypatch.setattr(server, "AI_LOG_PATH", str(tmp_path / "ai-log.jsonl"))
-    monkeypatch.setattr(server, "_costs", {"days": {}})
+    monkeypatch.setattr(server, "_costs", {"days": {}, "since": None})
     monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
     monkeypatch.setattr(server, "ai_log", [])
     monkeypatch.setattr(server, "_ai_log_lines", 0)
@@ -68,7 +68,7 @@ def test_calls_add_up_per_day_month_and_purpose(ledger, monkeypatch):
     assert s["today"]["openrouter"]["by"]["suggest"] == {"usd": 0.0005, "n": 2}
     assert s["month"]["openrouter"]["usd"] == 0.0406 and s["month"]["elevenlabs"]["chars"] == 120
     assert s["prev_month"]["elevenlabs"]["sfx_n"] == 1 and s["prev_month"]["elevenlabs"]["sfx_seconds"] == 4.0
-    assert s["since"] == "2026-10-15" and "2026-09-30" not in server._costs["days"]
+    assert min(server._costs["days"]) == "2026-10-15" and "2026-09-30" not in server._costs["days"]      # pruned
     assert s["over_cap"] is False and s["month"]["elevenlabs"]["est_usd"] is None
 
 
@@ -269,3 +269,73 @@ def test_a_sound_estimate_needs_every_sounds_figure(ledger):
     server._cost_record("elevenlabs", "sfx", seconds=4, units=None)
     el = server._costs_summary()["today"]["elevenlabs"]
     assert (el["sfx_n"], el["sfx_units_n"], el["sfx_est_usd"]) == (2, 1, None)
+
+
+
+# ── FUNK-97: periods before counting began are "nicht erfasst", never $0 ─────
+
+def test_the_first_start_stores_when_counting_began_and_a_restart_keeps_it(ledger, monkeypatch):
+    monkeypatch.setattr(server.time, "time", lambda: ts("2026-11-29", 0) + 60)
+    server._costs_load()
+    saved = json.loads(ledger.read_text())
+    assert saved["tracking_since"] == ts("2026-11-29", 0) + 60 and saved["days"] == {}
+    mtime = ledger.stat().st_mtime_ns
+    monkeypatch.setattr(server.time, "time", lambda: ts("2026-12-03"))
+    server._costs_load()                                         # a restart days later
+    assert server._costs["since"] == ts("2026-11-29", 0) + 60 and ledger.stat().st_mtime_ns == mtime
+
+
+@pytest.mark.parametrize("stored", [None, "x", -5, True, 1e12])
+def test_a_funk52_file_without_a_start_counts_from_its_first_day(ledger, monkeypatch, stored):
+    monkeypatch.setattr(server.time, "time", lambda: ts("2026-11-30"))
+    body = {"version": 1, "days": {"2026-11-28": {"openrouter": {"image": {"n": 1, "usd": 0.04}}}}}
+    if stored is not None:
+        body["tracking_since"] = stored
+    ledger.write_text(json.dumps(body))
+    server._costs_load()
+    assert server._costs["since"] == ts("2026-11-28", 0)
+    assert json.loads(ledger.read_text())["tracking_since"] == ts("2026-11-28", 0)
+
+
+@pytest.mark.parametrize("since,now,want", [
+    (ts("2026-11-28", 23), ts("2026-11-29"), {"today": "full", "month": "partial", "prev_month": "none"}),
+    (ts("2026-11-29", 0) + 60, ts("2026-11-29"), {"today": "partial", "month": "partial", "prev_month": "none"}),
+    (ts("2026-11-01", 0), ts("2026-11-29"), {"today": "full", "month": "full", "prev_month": "none"}),
+    (ts("2026-10-15"), ts("2026-11-29"), {"today": "full", "month": "full", "prev_month": "partial"}),
+    (ts("2026-12-31", 6), ts("2026-12-31", 12), {"today": "partial", "month": "partial", "prev_month": "none"}),
+    (ts("2026-12-02"), ts("2027-01-01"), {"today": "full", "month": "full", "prev_month": "partial"}),
+    (None, ts("2026-11-29"), {"today": "none", "month": "none", "prev_month": "none"}),
+])
+def test_each_column_says_whether_it_was_counted(ledger, since, now, want):
+    server._costs["since"] = since
+    s = server._costs_summary(now)
+    assert s["coverage"] == want
+    assert s["since_ts"] == since and s["since"] == (server._cost_day(since) if since else None)
+
+
+
+def test_a_date_that_is_no_date_is_dropped_not_a_crash(ledger, monkeypatch):
+    """Review: "2026-00-01" matches the pattern; the start derived from it crashed the server's start."""
+    monkeypatch.setattr(server.time, "time", lambda: ts("2026-11-30"))
+    ledger.write_text(json.dumps({"days": {"2026-00-01": {"openrouter": {"image": {"n": 1}}},
+                                           "2026-02-30": {"openrouter": {"image": {"n": 1}}},
+                                           "2026-11-29": {"openrouter": {"image": {"n": 1, "usd": 0.04}}}}}))
+    server._costs_load()
+    assert list(server._costs["days"]) == ["2026-11-29"] and server._costs["since"] == ts("2026-11-29", 0)
+
+
+def test_a_stored_start_is_kept_exactly_even_if_the_clock_is_behind(ledger, monkeypatch):
+    start = ts("2026-12-01", 0) + 10
+    ledger.write_text(json.dumps({"version": 1, "tracking_since": start, "days": {}}))
+    mtime = ledger.stat().st_mtime_ns
+    monkeypatch.setattr(server.time, "time", lambda: start - 20)      # a restart while the clock is 20 s behind
+    server._costs_load()
+    assert server._costs["since"] == start and ledger.stat().st_mtime_ns == mtime
+
+
+def test_recorded_spending_is_shown_even_after_a_clock_correction(ledger, monkeypatch):
+    server._costs["since"] = ts("2026-12-01", 0) + 10
+    server._cost_record("openrouter", "image", usd=0.04, ts=ts("2026-11-30", 23) + 3590)   # the clock went back
+    s = server._costs_summary(ts("2026-11-30", 23) + 3595)
+    assert s["today"]["openrouter"]["usd"] == 0.04 and s["coverage"]["today"] == "partial"
+    assert s["coverage"]["month"] == "partial"

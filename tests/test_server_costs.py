@@ -1,0 +1,271 @@
+"""FUNK-52: what funkeykid's own AI calls cost, per UTC day, for this month and the last."""
+import asyncio
+import calendar
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+
+pytest.importorskip("aiohttp")
+import server  # noqa: E402
+
+
+def ts(day, hour=12):
+    """A UTC timestamp for "YYYY-MM-DD"."""
+    y, m, d = (int(x) for x in day.split("-"))
+    return calendar.timegm((y, m, d, hour, 0, 0))
+
+
+class Req:
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+@pytest.fixture
+def ledger(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "AI_COSTS_PATH", str(tmp_path / "ai-costs.json"))
+    monkeypatch.setattr(server, "AI_LOG_PATH", str(tmp_path / "ai-log.jsonl"))
+    monkeypatch.setattr(server, "_costs", {"days": {}})
+    monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
+    monkeypatch.setattr(server, "ai_log", [])
+    monkeypatch.setattr(server, "_ai_log_lines", 0)
+    monkeypatch.setattr(server, "_ai_log_saved", [])
+    monkeypatch.setattr(server, "settings", {})
+    monkeypatch.setattr(server, "save_settings", lambda: None)
+    yield tmp_path / "ai-costs.json"
+    server._ai_log_flush(5)                  # queued writes finish before the real paths come back
+
+
+@pytest.mark.parametrize("d,want", [({"usage": {"cost": 0.0012}}, 0.0012), ({"usage": {"cost": 0}}, 0),
+                                    ({"usage": {"cost": True}}, None), ({"usage": {"cost": -1}}, None),
+                                    ({"usage": {"cost": "0.1"}}, None), ({"usage": None}, None), ({}, None), (None, None)])
+def test_openrouters_own_cost_is_read_strictly(d, want):
+    assert server._or_cost(d) == want
+
+
+def test_calls_add_up_per_day_month_and_purpose(ledger, monkeypatch):
+    now = ts("2026-11-28")
+    monkeypatch.setattr(server.time, "time", lambda: now)
+    server._cost_record("openrouter", "image", usd=0.04, ts=ts("2026-11-28"))
+    server._cost_record("openrouter", "suggest", usd=0.0005, ts=ts("2026-11-28"))
+    server._cost_record("openrouter", "suggest", usd=None, ts=ts("2026-11-28"))       # a call without a stated cost still counts
+    server._cost_record("openrouter", "translate", usd=0.0001, ts=ts("2026-11-02"))
+    server._cost_record("elevenlabs", "tts", chars=120, ts=ts("2026-11-28"))
+    server._cost_record("elevenlabs", "sfx", seconds=4, ts=ts("2026-10-15"))
+    server._cost_record("openrouter", "image", usd=1.0, ts=ts("2026-09-30"))           # before last month: pruned
+    server._cost_record("openrouter", "nonsense", usd=9.0)                            # unknown purpose: ignored
+    s = server._costs_summary(now)
+    assert (s["today_label"], s["month_label"], s["prev_label"]) == ("2026-11-28", "2026-11", "2026-10")
+    assert s["today"]["openrouter"]["usd"] == 0.0405 and s["today"]["openrouter"]["n"] == 3
+    assert s["today"]["openrouter"]["by"]["suggest"] == {"usd": 0.0005, "n": 2}
+    assert s["month"]["openrouter"]["usd"] == 0.0406 and s["month"]["elevenlabs"]["chars"] == 120
+    assert s["prev_month"]["elevenlabs"]["sfx_n"] == 1 and s["prev_month"]["elevenlabs"]["sfx_seconds"] == 4.0
+    assert s["since"] == "2026-10-15" and "2026-09-30" not in server._costs["days"]
+    assert s["over_cap"] is False and s["month"]["elevenlabs"]["est_usd"] is None
+
+
+def test_the_ledger_is_saved_by_the_writer_and_read_back(ledger):
+    server._cost_record("openrouter", "image", usd=0.04)
+    server._cost_record("elevenlabs", "tts", chars=33)
+    assert server._ai_log_flush(5)
+    saved = json.loads(ledger.read_text(encoding="utf-8"))
+    day = server._cost_day()
+    assert saved["days"][day]["openrouter"]["image"] == {"n": 1, "usd": 0.04}
+    server._costs["days"] = {}
+    server._costs_load()
+    assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 33}
+
+
+def test_a_broken_ledger_is_kept_aside_and_bad_parts_are_dropped(ledger):
+    ledger.write_text("{not json", encoding="utf-8")
+    server._costs_load()
+    assert server._costs["days"] == {} and (ledger.parent / "ai-costs.json.broken").exists()
+    day = server._cost_day()
+    ledger.write_text(json.dumps({"days": {day: {"openrouter": {"image": {"n": 2, "usd": 0.1}, "bogus": {"n": 1}},
+                                                  "other": {"x": {"n": 1}},
+                                                  "elevenlabs": {"tts": {"n": True, "chars": 5}, "sfx": {"n": 1, "seconds": "x"}}},
+                                            "yesterday": {}}}), encoding="utf-8")
+    server._costs_load()
+    assert server._costs["days"] == {day: {"openrouter": {"image": {"n": 2, "usd": 0.1}}, "elevenlabs": {"sfx": {"n": 1}}}}
+
+
+def test_the_daily_limit_warns_and_the_rate_estimates(ledger):
+    r = asyncio.run(server.api_put_ai_costs_config(Req({"daily_cap_usd": 0.05, "elevenlabs_usd_per_1k_chars": 0.3})))
+    assert r.status == 200 and server.settings["ai_costs"] == {"daily_cap_usd": 0.05, "elevenlabs_usd_per_1k_chars": 0.3}
+    server._cost_record("openrouter", "image", usd=0.06)
+    server._cost_record("elevenlabs", "tts", chars=2000)
+    s = server._costs_summary()
+    assert s["over_cap"] is True and s["today"]["elevenlabs"]["est_usd"] == 0.6
+    r = asyncio.run(server.api_put_ai_costs_config(Req({"daily_cap_usd": None})))
+    assert r.status == 200 and "daily_cap_usd" not in server.settings["ai_costs"] and server._costs_summary()["over_cap"] is False
+
+
+@pytest.mark.parametrize("body", [{"daily_cap_usd": -1}, {"daily_cap_usd": 0}, {"daily_cap_usd": "5"}, {"daily_cap_usd": True},
+                                  {"daily_cap_usd": 1e9}, {"other": 1}, [], ValueError("no json")])
+def test_bad_config_changes_nothing(ledger, body):
+    server.settings["ai_costs"] = {"daily_cap_usd": 2.0}
+    r = asyncio.run(server.api_put_ai_costs_config(Req(body)))
+    assert r.status == 400 and server.settings["ai_costs"] == {"daily_cap_usd": 2.0}
+
+
+def test_a_failed_save_keeps_the_old_config(ledger, monkeypatch):
+    def boom():
+        raise OSError("disk full")
+    monkeypatch.setattr(server, "save_settings", boom)
+    r = asyncio.run(server.api_put_ai_costs_config(Req({"daily_cap_usd": 3})))
+    assert r.status == 500 and "ai_costs" not in server.settings
+    server.settings["ai_costs"] = {"daily_cap_usd": 2.0}
+    asyncio.run(server.api_put_ai_costs_config(Req({"daily_cap_usd": 3})))
+    assert server.settings["ai_costs"] == {"daily_cap_usd": 2.0}
+
+
+class FakeResp:
+    def __init__(self, body):
+        self._b = body if isinstance(body, bytes) else json.dumps(body).encode()
+
+    def read(self, *a):
+        return self._b
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_a_voice_counts_its_characters(ledger, monkeypatch):
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp(b"\x00" * 2000))
+    server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
+    day = server._cost_day()
+    assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 9.0, "units_n": 1}
+
+
+def test_a_translation_counts_openrouters_cost_and_logs_it(ledger, monkeypatch):
+    import urllib.request
+    monkeypatch.setenv("OPENROUTER_API_KEY", "lab-dummy")
+    monkeypatch.setattr(server, "_en_cache", {})
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp(
+        {"choices": [{"message": {"content": "barking dog"}}], "usage": {"cost": 0.00021}}))
+    out, err = server._to_english_ex("bellender Hund", "sound")
+    assert (out, err) == ("barking dog", None)
+    day = server._cost_day()
+    assert server._costs["days"][day]["openrouter"]["translate"] == {"n": 1, "usd": 0.00021}
+    assert server.ai_log[-1]["cost_usd"] == 0.00021 and server.ai_log[-1]["action"] == "translate"
+
+
+
+def test_a_dropped_save_marker_still_reaches_the_disk(ledger, monkeypatch):
+    """Round 1: with a full queue the marker was dropped and nothing saved the ledger."""
+    import queue as q
+    class Full(q.Queue):
+        def put_nowait(self, x):
+            raise q.Full
+    monkeypatch.setattr(server, "_ai_log_queue", Full())
+    monkeypatch.setattr(server, "_ai_log_writer", object())           # no writer thread for the fake queue
+    server._cost_record("openrouter", "image", usd=0.3)
+    assert not ledger.exists()
+    server._costs_persist()                                             # what the writer does after any item, and SIGTERM/exit
+    assert json.loads(ledger.read_text())["days"][server._cost_day()]["openrouter"]["image"]["usd"] == 0.3
+    mtime = ledger.stat().st_mtime_ns
+    server._costs_persist()                                             # nothing new: not rewritten
+    assert ledger.stat().st_mtime_ns == mtime
+
+
+def test_a_save_that_fails_after_the_file_was_replaced_leaves_memory_as_on_disk(ledger, monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setattr(server, "SETTINGS_PATH", str(settings_file))
+    server.settings["ai_costs"] = {"daily_cap_usd": 2.0}
+    def replaced_then_failed():
+        settings_file.write_text(json.dumps(server.settings))            # the new file is in place …
+        raise OSError("fsync of the directory failed")                  # … but the save reports an error
+    monkeypatch.setattr(server, "save_settings", replaced_then_failed)
+    r = asyncio.run(server.api_put_ai_costs_config(Req({"daily_cap_usd": None})))
+    assert r.status == 500 and "daily_cap_usd" not in server.settings["ai_costs"]      # memory follows the file
+    def failed_before():
+        raise OSError("disk full")
+    settings_file.write_text(json.dumps({"ai_costs": {"daily_cap_usd": 5.0}}))
+    server.settings["ai_costs"] = {"daily_cap_usd": 5.0}
+    monkeypatch.setattr(server, "save_settings", failed_before)
+    r = asyncio.run(server.api_put_ai_costs_config(Req({"daily_cap_usd": 1})))
+    assert r.status == 500 and server.settings["ai_costs"] == {"daily_cap_usd": 5.0}
+
+
+def test_flash_characters_count_half_for_the_estimate(ledger, monkeypatch):
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp(b"\x00" * 2000))
+    server.settings["ai_costs"] = {"elevenlabs_usd_per_1k_chars": 0.3}
+    server._tts_bytes("x" * 1000, {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
+    server._tts_bytes("y" * 1000, {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
+    t = server._costs_summary()["today"]["elevenlabs"]
+    assert (t["chars"], t["units"], t["est_usd"]) == (2000, 1500.0, 0.45)
+
+
+def test_every_record_tells_open_pages(ledger, monkeypatch):
+    sent = []
+    monkeypatch.setattr(server, "sse_broadcast", lambda ev, data: sent.append(ev))
+    server._cost_record("openrouter", "translate", usd=0.00002)
+    assert sent == ["ai_costs"]
+
+
+
+class BreakingResp(FakeResp):
+    """A charged answer whose body breaks off while downloading."""
+    def __init__(self, headers=None):
+        super().__init__(b"")
+        self.headers = headers or {}
+
+    def read(self, *a):
+        import http.client
+        raise http.client.IncompleteRead(b"partial")
+
+
+def test_a_voice_whose_download_breaks_off_is_still_counted(ledger, monkeypatch):
+    """Round 2: the charge was recorded only after the whole body had arrived."""
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: BreakingResp())
+    with pytest.raises(Exception):
+        server._tts_bytes("Bär", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
+    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 3, "units": 3.0, "units_n": 1}
+
+
+def test_elevenlabs_own_figure_is_used_when_it_sends_one(ledger, monkeypatch):
+    import urllib.request
+    class WithHeader(FakeResp):
+        def __init__(self):
+            super().__init__(b"\x00" * 2000)
+            self.headers = {"character-cost": "7"}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: WithHeader())
+    server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
+    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 7.0, "units_n": 1}
+    assert server._el_units(type("R", (), {"headers": {"character-cost": "x"}})(), 4.5) == 4.5
+
+
+def test_a_rejected_request_is_not_counted(ledger, monkeypatch):
+    import urllib.error
+    import urllib.request
+    def refuse(req, timeout=None):
+        raise urllib.error.HTTPError("https://api.elevenlabs.io", 402, "Payment Required", {}, None)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(urllib.error.HTTPError):
+        server._tts_bytes("Bär", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
+    assert server._costs["days"] == {}
+
+
+
+def test_a_sound_estimate_needs_every_sounds_figure(ledger):
+    """Round 4: one sound with ElevenLabs' figure and one without must not show as "2× ≈ $0.06"."""
+    server.settings["ai_costs"] = {"elevenlabs_usd_per_1k_chars": 0.3}
+    server._cost_record("elevenlabs", "sfx", seconds=4, units=200)
+    assert server._costs_summary()["today"]["elevenlabs"]["sfx_est_usd"] == 0.06
+    server._cost_record("elevenlabs", "sfx", seconds=4, units=None)
+    el = server._costs_summary()["today"]["elevenlabs"]
+    assert (el["sfx_n"], el["sfx_units_n"], el["sfx_est_usd"]) == (2, 1, None)

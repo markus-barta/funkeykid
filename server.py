@@ -3901,6 +3901,11 @@ def _ai_log_clean(e):
         out = {"timestamp": ts}
         for k in _AI_LOG_KEYS[1:]:
             out[k] = _ai_log_text(e.get(k))
+        usd, chars = _cost_num(e.get("cost_usd")), _cost_num(e.get("chars"))    # FUNK-52: what this call cost
+        if usd is not None:
+            out["cost_usd"] = round(float(usd), 6)
+        if chars is not None:
+            out["chars"] = int(chars)
         return out
     except Exception:
         return None
@@ -3977,7 +3982,9 @@ def _ai_log_write_loop():
     while True:
         entry = _ai_log_queue.get()
         try:
-            _ai_log_persist(entry)
+            if entry is not _COSTS_SAVE:
+                _ai_log_persist(entry)
+            _costs_persist()                              # FUNK-52: the ledger, whenever it has unsaved changes
         finally:
             _ai_log_queue.task_done()
 
@@ -4011,6 +4018,7 @@ def _on_sigterm():
     print("[funkeykid] SIGTERM: writing the AI log, then stopping", flush=True)
     if not _ai_log_flush(2.0):
         print("[ai-log] not everything written before the stop", flush=True)
+    _costs_persist()                         # FUNK-52: even if a save marker was dropped
     os._exit(128 + signal.SIGTERM)
 
 
@@ -4021,12 +4029,266 @@ def _watch_sigterm(loop):
         print(f"[funkeykid] no SIGTERM handler: {e}", flush=True)
 
 
-def _ai_log_entry(action, model, prompt_sent, response_text, status="ok"):
+# ── AI costs (FUNK-52) ────────────────────────────────────────────────────────
+# What funkeykid's own AI calls cost, per UTC day (OpenRouter's periods are UTC too), for the current and
+# the previous month, in DATA_DIR/ai-costs.json. OpenRouter states every call's charge in the response
+# (usage.cost, always included); ElevenLabs states no per-call cost, so its characters (speech) and
+# sounds are counted, and its own monthly counter (the subscription) stays the authority for that bill.
+AI_COSTS_PATH = os.path.join(DATA_DIR, "ai-costs.json")
+_costs_lock = threading.Lock()
+_costs = {"days": {}}                    # "YYYY-MM-DD" → provider → action → {"n", "usd"?, "chars"?, "seconds"?}
+_COST_KINDS = {"openrouter": ("image", "suggest", "translate"), "elevenlabs": ("tts", "sfx")}
+_COSTS_SAVE = object()                   # marker in the AI log writer's queue
+_costs_rev = 0                           # bumped by every record; the writer saves while it differs from _costs_saved_rev
+_costs_saved_rev = 0
+_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_COST_SETTING_MAX = 10000.0
+
+
+def _cost_num(v):
+    """A finite, non-negative number (not a bool), else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        return v if math.isfinite(v) and v >= 0 else None
+    except OverflowError:
+        return None
+
+
+def _or_cost(d):
+    """OpenRouter's own charge for one call: usage.cost of its response, or None."""
+    try:
+        return _cost_num(((d or {}).get("usage") or {}).get("cost"))
+    except AttributeError:
+        return None
+
+
+def _el_units(resp, fallback):
+    """ElevenLabs' own billing figure for a response (the `character-cost` header its SDK examples read; its
+    unit is not documented), else the fallback estimate."""
+    try:
+        h = resp.headers.get("character-cost") if getattr(resp, "headers", None) is not None else None
+        h = str(h).strip() if h is not None else ""
+        return int(h) if h.isdigit() else fallback
+    except Exception:
+        return fallback
+
+
+def _cost_day(ts=None):
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() if ts is None else ts))
+
+
+def _month_before(month):
+    y, m = int(month[:4]), int(month[5:7])
+    return f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
+
+
+def _costs_prune_locked(today):
+    keep_from = _month_before(today[:7]) + "-01"
+    for day in [d for d in _costs["days"] if d < keep_from]:
+        del _costs["days"][day]
+
+
+def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=None, ts=None):
+    """Count one paid call. Never raises and never touches the disk here (the writer thread saves).
+    units: ElevenLabs billing units (characters, Flash models at half: its documented price)."""
+    global _costs_rev
+    try:
+        if action not in _COST_KINDS.get(provider, ()):
+            return
+        day = _cost_day(ts)
+        with _costs_lock:
+            a = _costs["days"].setdefault(day, {}).setdefault(provider, {}).setdefault(action, {"n": 0})
+            a["n"] += 1
+            if _cost_num(usd) is not None:
+                a["usd"] = round(a.get("usd", 0.0) + float(usd), 6)
+            if _cost_num(chars) is not None:
+                a["chars"] = a.get("chars", 0) + int(chars)
+            if _cost_num(units) is not None:
+                a["units"] = round(a.get("units", 0.0) + float(units), 1)
+                a["units_n"] = a.get("units_n", 0) + 1        # calls whose units are known (an estimate needs all)
+            if _cost_num(seconds) is not None:
+                a["seconds"] = round(a.get("seconds", 0.0) + float(seconds), 2)
+            _costs_prune_locked(_cost_day())
+            _costs_rev += 1
+        _ai_log_start_writer()
+        try:
+            _ai_log_queue.put_nowait(_COSTS_SAVE)
+        except queue.Full:                    # still saved: the writer checks the revision after every item
+            pass
+        sse_broadcast("ai_costs", {})        # open pages reload (some paid calls write no log line)
+    except Exception as e:
+        print(f"[ai-costs] not counted: {e}", flush=True)
+
+
+_costs_write_lock = threading.Lock()     # the writer thread, SIGTERM and exit may save; one at a time, newest wins
+
+
+def _costs_persist():
+    """The whole ledger, atomically, if it has changes not yet on disk. Never raises."""
+    global _costs_saved_rev
+    with _costs_write_lock:
+        try:
+            with _costs_lock:
+                rev = _costs_rev
+                if rev == _costs_saved_rev:
+                    return
+                payload = (json.dumps({"version": 1, "days": _costs["days"]}, sort_keys=True) + "\n").encode("utf-8")
+            atomicwrite.replace(AI_COSTS_PATH, payload)
+            _costs_saved_rev = rev
+        except Exception as e:
+            print(f"[ai-costs] not written: {e}", flush=True)
+
+
+def _costs_load(path=None):
+    """The ledger at start: unknown or broken parts are dropped; an unreadable file is kept aside."""
+    path = path or AI_COSTS_PATH
+    raw = None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"[ai-costs] unreadable, kept as {path}.broken: {e}", flush=True)
+        try:
+            os.replace(path, path + ".broken")
+        except OSError:
+            pass
+    days = {}
+    src = raw.get("days") if isinstance(raw, dict) else None
+    for day, provs in (src.items() if isinstance(src, dict) else ()):
+        if not (isinstance(day, str) and _DAY_RE.match(day)) or not isinstance(provs, dict):
+            continue
+        for prov, acts in provs.items():
+            if prov not in _COST_KINDS or not isinstance(acts, dict):
+                continue
+            for act, v in acts.items():
+                if act not in _COST_KINDS[prov] or not isinstance(v, dict):
+                    continue
+                n = v.get("n")
+                if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+                    continue
+                rec = {"n": n}
+                for k in ("usd", "chars", "units", "units_n", "seconds"):
+                    x = _cost_num(v.get(k))
+                    if x is not None:
+                        rec[k] = int(x) if k in ("chars", "units_n") else float(x)
+                days.setdefault(day, {}).setdefault(prov, {})[act] = rec
+    with _costs_lock:
+        _costs["days"] = days
+        _costs_prune_locked(_cost_day())
+
+
+def _costs_config():
+    c = settings.get("ai_costs") if isinstance(settings.get("ai_costs"), dict) else {}
+    def val(k):
+        v = _cost_num(c.get(k))
+        return float(v) if v is not None and 0 < v <= _COST_SETTING_MAX else None
+    return {"daily_cap_usd": val("daily_cap_usd"), "elevenlabs_usd_per_1k_chars": val("elevenlabs_usd_per_1k_chars")}
+
+
+def _costs_summary(now=None):
+    """Today, this month and last month (UTC), per provider and purpose; the optional limit and rate."""
+    today = _cost_day(now)
+    month = today[:7]
+    prev = _month_before(month)
+    with _costs_lock:
+        days = json.loads(json.dumps(_costs["days"]))
+    def agg(pick):
+        o = {"openrouter": {"usd": 0.0, "n": 0, "by": {a: {"usd": 0.0, "n": 0} for a in _COST_KINDS["openrouter"]}},
+             "elevenlabs": {"chars": 0, "units": 0.0, "tts_n": 0, "sfx_n": 0, "sfx_seconds": 0.0, "sfx_units": 0.0, "sfx_units_n": 0}}
+        for day, provs in days.items():
+            if not pick(day):
+                continue
+            for act, v in (provs.get("openrouter") or {}).items():
+                o["openrouter"]["by"][act]["usd"] += v.get("usd", 0.0)
+                o["openrouter"]["by"][act]["n"] += v.get("n", 0)
+                o["openrouter"]["usd"] += v.get("usd", 0.0)
+                o["openrouter"]["n"] += v.get("n", 0)
+            el = provs.get("elevenlabs") or {}
+            o["elevenlabs"]["chars"] += (el.get("tts") or {}).get("chars", 0)
+            o["elevenlabs"]["units"] += (el.get("tts") or {}).get("units", (el.get("tts") or {}).get("chars", 0))
+            o["elevenlabs"]["sfx_units"] += (el.get("sfx") or {}).get("units", 0)       # only if ElevenLabs stated it
+            o["elevenlabs"]["sfx_units_n"] += (el.get("sfx") or {}).get("units_n", 0)
+            o["elevenlabs"]["tts_n"] += (el.get("tts") or {}).get("n", 0)
+            o["elevenlabs"]["sfx_n"] += (el.get("sfx") or {}).get("n", 0)
+            o["elevenlabs"]["sfx_seconds"] += (el.get("sfx") or {}).get("seconds", 0.0)
+        o["openrouter"]["usd"] = round(o["openrouter"]["usd"], 6)        # a translation costs ~$0.00002
+        for a in o["openrouter"]["by"].values():
+            a["usd"] = round(a["usd"], 6)
+        o["elevenlabs"]["sfx_seconds"] = round(o["elevenlabs"]["sfx_seconds"], 1)
+        o["elevenlabs"]["units"] = round(o["elevenlabs"]["units"], 1)
+        o["elevenlabs"]["sfx_units"] = round(o["elevenlabs"]["sfx_units"], 1)
+        return o
+    cfg = _costs_config()
+    res = {"today_label": today, "month_label": month, "prev_label": prev, "since": min(days) if days else None,
+           "today": agg(lambda d: d == today), "month": agg(lambda d: d.startswith(month + "-")),
+           "prev_month": agg(lambda d: d.startswith(prev + "-")), **cfg}
+    rate = cfg["elevenlabs_usd_per_1k_chars"]
+    for k in ("today", "month", "prev_month"):
+        el = res[k]["elevenlabs"]                 # voices and sounds estimated separately (each shown on its own row)
+        el["est_usd"] = round(el["units"] / 1000 * rate, 4) if rate else None
+        complete = el["sfx_n"] > 0 and el["sfx_units_n"] == el["sfx_n"]     # never a partial total (round 4)
+        el["sfx_est_usd"] = round(el["sfx_units"] / 1000 * rate, 4) if rate and complete else None
+    cap = cfg["daily_cap_usd"]
+    res["over_cap"] = cap is not None and res["today"]["openrouter"]["usd"] >= cap
+    return res
+
+
+async def api_ai_costs(request):
+    return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
+
+
+_UNSET = object()
+
+
+async def api_put_ai_costs_config(request):
+    """The optional OpenRouter daily limit (a warning) and the optional ElevenLabs price per 1,000 characters."""
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "kein JSON"}, status=400)
+    if not isinstance(data, dict) or not set(data) <= {"daily_cap_usd", "elevenlabs_usd_per_1k_chars"}:
+        return web.json_response({"error": "nur daily_cap_usd und elevenlabs_usd_per_1k_chars"}, status=400)
+    old = settings.get("ai_costs", _UNSET)
+    cfg = dict(old) if isinstance(old, dict) else {}
+    for k, v in data.items():
+        if v is None:
+            cfg.pop(k, None)
+        elif _cost_num(v) is not None and 0 < v <= _COST_SETTING_MAX:
+            cfg[k] = float(v)
+        else:
+            return web.json_response({"error": f"{k}: eine Zahl über 0 (höchstens {int(_COST_SETTING_MAX)}) oder leer"}, status=400)
+    with _settings_write_lock:
+        settings["ai_costs"] = cfg
+        try:
+            save_settings()
+        except Exception as e:
+            # a save can fail after settings.json was already replaced (e.g. the directory fsync):
+            # memory then follows the file, so a restart never brings up a different limit than shown
+            on_disk = _UNSET
+            try:
+                with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
+                    on_disk = json.load(f).get("ai_costs", _UNSET)
+            except Exception:
+                on_disk = old                     # unreadable: assume the old file is still in place
+            if on_disk is _UNSET:
+                settings.pop("ai_costs", None)
+            else:
+                settings["ai_costs"] = on_disk
+            sse_broadcast("ai_costs", {})
+            return web.json_response({"error": f"nicht sicher gespeichert: {e}", "costs": _costs_summary()}, status=500)
+    sse_broadcast("ai_costs", {})
+    return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
+
+
+def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None):
     """Log an AI request/response for the KI & Dienste page (kept across restarts, FUNK-90).
     Never raises and never touches the disk here: workers call it before their own error handling."""
     try:
         entry = _ai_log_clean({"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
-                               "response": response_text or "", "status": status})
+                               "response": response_text or "", "status": status, "cost_usd": cost_usd, "chars": chars})
         if entry is None:
             return
         _ai_log_start_writer()
@@ -4108,12 +4370,12 @@ def _provider_error(provider, exc):
     return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, str(exc)[:300]
 
 
-def _job_failed(job_id, provider, exc, action, model, prompt):
+def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
     """Mark a generation job failed with the parent-facing reason, and log the provider's words."""
     msg, code, detail = _provider_error(provider, exc)
     gen_jobs[job_id].update({"status": "error", "error": msg, "error_code": code,
                              "error_detail": detail, "finished": time.time()})
-    _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error")
+    _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
 
 
 class _TargetError(Exception):
@@ -4328,6 +4590,7 @@ def _to_english_ex(text, what="sound"):
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     if not api_key:
         return None, ValueError("OPENROUTER_API_KEY nicht gesetzt")
+    cost = None                                                    # FUNK-52: known once OpenRouter answered
     kind = "a sound effect (for a sound-effect generator)" if what == "sound" else "a picture (for an image generator)"
     prompt = (f"Rewrite this description of {kind} as short, concrete English. If it is already English, "
               f"return it unchanged. Answer with the text only, no quotes, no explanation.\n\n{text.strip()}")
@@ -4338,9 +4601,11 @@ def _to_english_ex(text, what="sound"):
                                      headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=20) as resp:
             d = json.load(resp)
+        cost = _or_cost(d)
+        _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
         out = (d["choices"][0]["message"]["content"] or "").strip().strip('"').strip("„“").strip()
     except Exception as e:
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, f"failed: {type(e).__name__}", "error")
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, f"failed: {type(e).__name__}", "error", cost_usd=cost)
         return None, e
     if not out or len(out) > 400:
         return None, ValueError("keine brauchbare Übersetzung erhalten")
@@ -4348,7 +4613,7 @@ def _to_english_ex(text, what="sound"):
         _en_cache.pop(next(iter(_en_cache)))
     _en_cache[key] = out
     if out != text.strip():
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok")
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok", cost_usd=cost)
     return out, None
 
 
@@ -4383,6 +4648,8 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename):
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
             data=payload, headers={"xi-api-key": api_key, "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=30) as resp:
+            # FUNK-52: charged once the answer starts; counted before the body, which may break off
+            _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
             audio_data = resp.read()
         if len(audio_data) < 1000:
             raise ValueError("Generierung fehlgeschlagen (zu klein)")
@@ -4426,6 +4693,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
     os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
     model = model or settings.get("ai_prompts", {}).get("image_model", "google/gemini-3-pro-image-preview")
     _ai_log_entry("image", model, prompt, None, "sending")
+    cost = None                                                    # FUNK-52: known once OpenRouter answered
     try:
         payload = json.dumps({
             "model": model,
@@ -4435,6 +4703,8 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
             data=payload, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=90) as resp:
             d = json.load(resp)
+        cost = _or_cost(d)
+        _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
         images = d["choices"][0]["message"].get("images", [])
         if not images:
             raise ValueError("Keine Bilddaten erhalten")
@@ -4467,9 +4737,9 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
             _remove_quiet(small)
         gen_jobs[job_id].update({"_done": True, "size": len(img_data), "path": f"/images/{filename}",
                                  "finished": time.time()})
-        _ai_log_entry("image", model, prompt, f"OK: {len(img_data)}b → {filename}", "ok")
+        _ai_log_entry("image", model, prompt, f"OK: {len(img_data)}b → {filename}", "ok", cost_usd=cost)
     except Exception as e:
-        _job_failed(job_id, "openrouter", e, "image", model, prompt)
+        _job_failed(job_id, "openrouter", e, "image", model, prompt, cost_usd=cost)
     _job_finished(job_id)
 
 
@@ -4518,6 +4788,10 @@ def _tts_bytes(text, profile, timeout=30):
     """MP3 bytes for text in the profile's voice (blocking)."""
     import urllib.request
     with urllib.request.urlopen(_tts_request(text, profile), timeout=timeout) as resp:
+        # FUNK-52: billed by characters once the answer starts (counted before the body, which may break off);
+        # ElevenLabs' own figure if it sends one, else Flash models at half price (documented)
+        est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)
+        _cost_record("elevenlabs", "tts", chars=len(text), units=_el_units(resp, est))
         audio = resp.read()
     if len(audio) < 1000:
         raise ValueError("TTS-Ausgabe zu klein")
@@ -4580,7 +4854,7 @@ def _gen_tts_worker(job_id, text, voice, filename):
                                  "normalized": normed, "finished": time.time()})
         _ai_log_entry("tts", label, text,
                       f"OK: {len(audio_data)}b → {filename}" + (" (normalized)" if normed else ""),
-                      "ok")
+                      "ok", chars=len(text))
     except Exception as e:
         _job_failed(job_id, "elevenlabs", e, "tts", label, text)
     _job_finished(job_id)
@@ -4879,7 +5153,7 @@ async def _voice_test_make(name, text, profile, lang):
         msg, code, detail = _provider_error("elevenlabs", e)
         _ai_log_entry("tts-test", label, text, f"{code or ''} {detail or e}".strip(), "error")
         return msg, code
-    _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok")
+    _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text))
     return None
 
 
@@ -5508,6 +5782,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
     wrong_letter = 0
     excluded_norm = {_suggested_word(w).lower() for w in all_excluded} - {""}
     for attempt in range(3):
+        cost = None                                                # FUNK-52: this attempt's charge, once known
         try:
             payload = json.dumps({
                 "model": model,
@@ -5524,11 +5799,13 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 d = json.load(resp)
+            cost = _or_cost(d)
+            _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
             content = d["choices"][0]["message"]["content"]
             json_match = re.search(r'\{[^}]+\}', content)
             if not json_match:
-                _ai_log_entry("suggest", model, user_msg, content[:200], "parse_error")
+                _ai_log_entry("suggest", model, user_msg, content[:200], "parse_error", cost_usd=cost)
                 continue
 
             suggestion = json.loads(json_match.group())
@@ -5536,18 +5813,18 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             suggestion["word"] = suggested_word
 
             if suggested_word.lower() in excluded_norm:     # FUNK-84: stored words compared the same way
-                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected")
+                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost)
                 corrections.append(f"NICHT „{suggested_word}“: das ist verboten. Schlage ein anderes Wort vor.")
                 continue  # auto-retry
             if not _fits_letter(suggested_word, letter):
                 wrong_letter += 1
-                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word} (Buchstabe {letter})", "rejected")
+                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word} (Buchstabe {letter})", "rejected", cost_usd=cost)
                 first = (suggested_word.strip()[:1] or "?").upper()
                 corrections.append(f"NICHT „{suggested_word}“: es enthält kein ß." if letter == "ß" else
                                    f"NICHT „{suggested_word}“: es beginnt mit {first}, nicht mit {letter}.")
                 continue  # auto-retry
 
-            _ai_log_entry("suggest", model, user_msg, f"OK: {suggested_word} (attempt {attempt+1})", "ok")
+            _ai_log_entry("suggest", model, user_msg, f"OK: {suggested_word} (attempt {attempt+1})", "ok", cost_usd=cost)
             # FUNK-83: both descriptions as short English (unchanged if they already are); kept if that fails
             loop = asyncio.get_running_loop()
             for field, what in (("sound_description", "sound"), ("image_description", "picture")):
@@ -5559,7 +5836,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
 
         except Exception as e:
             msg, code, detail = _provider_error("openrouter", e)
-            _ai_log_entry("suggest", model, user_msg, f"{code or ''} {detail or e}".strip(), "error")
+            _ai_log_entry("suggest", model, user_msg, f"{code or ''} {detail or e}".strip(), "error", cost_usd=cost)
             return web.json_response({"error": msg, "error_code": code, "error_detail": detail}, status=502)
 
     # All 3 attempts returned excluded words or words for another letter: say so instead of showing one
@@ -6051,6 +6328,8 @@ def create_app():
     app.router.add_put("/api/blacklist/{letter}", api_put_blacklist)
     app.router.add_get("/api/jobs", api_get_jobs)
     app.router.add_get("/api/ai-log", lambda r: web.json_response(ai_log))
+    app.router.add_get("/api/ai-costs", api_ai_costs)                            # FUNK-52
+    app.router.add_put("/api/ai-costs/config", api_put_ai_costs_config)
     app.router.add_get("/api/integrations/status", api_integrations_status)
     app.router.add_get("/api/favorites", lambda r: web.json_response(favorites))
     app.router.add_post("/api/archive", api_archive_file)
@@ -6080,6 +6359,9 @@ def main():
     atomicwrite.purge_temp_files(SETTINGS_PATH)   # FUNK-67: a temp file a crash left before its rename
     atomicwrite.purge_temp_files(AI_LOG_PATH)
     _ai_log_load()                           # FUNK-90: the KI page keeps its requests across restarts
+    atomicwrite.purge_temp_files(AI_COSTS_PATH)
+    _costs_load()                            # FUNK-52: what the AI calls cost, per day
+    atexit.register(_costs_persist)          # FUNK-52 (atexit runs in reverse: after the log is drained)
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
 
     settings = load_settings()

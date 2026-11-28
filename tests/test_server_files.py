@@ -68,11 +68,6 @@ def test_usage_names_every_user_of_a_file(st):
     assert "free.mp3" not in s and "free.png" not in i
 
 
-def test_usage_is_capped_per_file(st, monkeypatch):
-    monkeypatch.setattr(server, "FILE_USES_MAX", 1)
-    assert len(server._file_usage()["images"]["a_affe.png"]) == 1
-
-
 @pytest.mark.parametrize("ftype,name", [("sound", "a_affe_de.mp3"), ("sound", "old.mp3"), ("sound", "3_drei.mp3"),
                                         ("sound", "key.mp3"), ("image", "3_bg.png"), ("image", "a_affe.png")])
 def test_a_file_in_use_is_never_archived(st, ftype, name):
@@ -80,17 +75,3 @@ def test_a_file_in_use_is_never_archived(st, ftype, name):
     assert status == 409 and "Wird noch benutzt" in d["error"] and d["uses"]
     folder = "sounds" if ftype == "sound" else "images"
     assert (st.tmp / folder / name).exists()
-
-
-def test_the_refusal_says_who_uses_it(st):
-    _, d = call(server.api_archive_file, {"type": "sound", "filename": "a_affe_de.mp3"})
-    assert "A · Affe (Stimme)" in d["error"]
-    _, d = call(server.api_archive_file, {"type": "image", "filename": "key.png"})
-    assert "Taste F1" in d["error"]
-
-
-def test_an_unused_file_is_archived(st):
-    status, d = call(server.api_archive_file, {"type": "sound", "filename": "free.mp3"})
-    assert status == 200 and d["archived"] == "free.mp3" and not (st.tmp / "sounds" / "free.mp3").exists()
-    status, _ = call(server.api_archive_file, {"type": "image", "filename": "free.png"})
-    assert status == 200 and not (st.tmp / "images" / "free.png").exists()

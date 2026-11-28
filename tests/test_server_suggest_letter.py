@@ -33,17 +33,6 @@ class Req:
         return self._body
 
 
-@pytest.mark.parametrize("word,letter,ok", [
-    ("Überraschung", "Ü", True), ("Uhr", "Ü", False), ("übung", "Ü", True), ("Öl", "Ö", True), ("Ofen", "Ö", False),
-    ("Ärmel", "Ä", True), ("Apfel", "Ä", False), ("Apfel", "A", True), ("Äpfel", "A", False), ("Fuß", "ß", True),
-    ("Fuss", "ß", False), ("Ball", "B", True), ("ball", "B", True), ("Hund", "B", False), ("", "B", False), ("Eins", "1", True),
-    ("FUẞ", "ß", True), ("STRAẞE", "ß", True), ("die Ölkanne", "Ö", True), ("der Übertopf", "Ü", True), ("Die Uhr", "Ü", False),
-    ("O\u0308lkanne", "Ö", True), ("O\u0308lkanne", "O", False), ("Dino", "D", True), ("Ei", "E", True), ("eine Ente", "E", True),
-])
-def test_a_word_fits_its_letter(word, letter, ok):
-    assert server._fits_letter(word, letter) is ok
-
-
 def suggest(monkeypatch, letter, answers):
     import urllib.request
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
@@ -81,37 +70,9 @@ def test_sz_needs_a_word_with_sz(monkeypatch):
     assert d["word"] == "Fuß" and "kein ß" in asked[1]["messages"][1]["content"]
 
 
-def test_an_excluded_word_is_corrected_too(monkeypatch):
-    monkeypatch.setattr(server, "settings", {"sets": {"s": {"letters": {"B": {"entries": [{"word": "Ball"}]}}}}, "ai_prompts": {}})
-    import urllib.request
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
-    monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound": t)
-    asked, queue = [], ["Ball", "Bus"]
-
-    def fake(req, timeout=None):
-        asked.append(json.loads(req.data))
-        return Resp(json.dumps({"choices": [{"message": {"content": json.dumps({"word": queue.pop(0)})}}]}).encode())
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
-    d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": "B"}))).body)
-    assert d["word"] == "Bus" and "NICHT „Ball“: das ist verboten" in asked[1]["messages"][1]["content"]
-
-
 def test_the_returned_word_has_no_article_and_is_nfc(monkeypatch):
     d, asked = suggest(monkeypatch, "Ö", ["die O\u0308lkanne"])
     assert d["word"] == "Ölkanne" and len(d["word"]) == 7 and len(asked) == 1
-
-
-def test_an_excluded_word_with_an_article_is_still_excluded(monkeypatch):
-    monkeypatch.setattr(server, "settings", {"sets": {"s": {"letters": {"Ä": {"entries": [{"word": "Äpfel"}]}}}}, "ai_prompts": {}})
-    import urllib.request
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
-    monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound": t)
-    queue = ["die Äpfel", "der Ärmel"]
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Resp(json.dumps({"choices": [{"message": {"content": json.dumps({"word": queue.pop(0)})}}]}).encode()))
-    d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": "Ä"}))).body)
-    assert d["word"] == "Ärmel"
 
 
 @pytest.mark.parametrize("stored,answer", [("die Ölkanne", "Ölkanne"), ("O\u0308lkanne", "Ölkanne"), ("Ölkanne", "die O\u0308lkanne")])

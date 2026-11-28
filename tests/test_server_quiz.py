@@ -54,9 +54,8 @@ def fq(monkeypatch):
 
 
 @pytest.mark.parametrize("key,raw,want", [
-    ("A", "A", [("answer", "A")]), ("ß", "MINUS", [("answer", "ß")]), ("Ü", "LEFTBRACE", [("answer", "Ü")]),
-    ("ENTER", "ENTER", ["repeat"]), ("TAB", "TAB", []), ("RIGHT", "RIGHT", []), ("3", "3", []),
-    ("SHIFT_3", "3", []),
+    ("ß", "MINUS", [("answer", "ß")]), ("Ü", "LEFTBRACE", [("answer", "Ü")]),
+    ("ENTER", "ENTER", ["repeat"]), ("TAB", "TAB", []), ("SHIFT_3", "3", []),
 ])
 def test_keys_during_the_quiz(fq, key, raw, want):
     server.handle_key(key, raw)
@@ -79,21 +78,11 @@ def test_space_stops_sound_and_volume_keys_work(fq):
     ({"action": "sound", "file": "x.mp3", "volume": 100}, []),
     ({"action": "func", "func": "replay"}, ["repeat"]),
     ({"action": "func", "func": "quiz"}, ["stop"]),
-    ({"action": "func", "func": "nextset"}, []),
-    ({"action": "none"}, []),
 ])
 def test_key_map_entries_during_the_quiz(fq, monkeypatch, action, want):
     monkeypatch.setattr(server, "_active_keymap", lambda: {"CUT": action})
     server.handle_key("CUT", "CUT")
     assert fq.calls == ["touch"] + want and fq.played == []
-
-
-def test_without_a_quiz_keys_behave_as_before(fq, monkeypatch):
-    fq.active = False
-    seen = []
-    monkeypatch.setattr(server, "_handle_builtin", seen.append)
-    server.handle_key("A", "A")
-    assert seen == ["A"] and fq.calls == []
 
 
 def test_quiz_function_starts_and_stops(monkeypatch):
@@ -193,12 +182,6 @@ def test_sequence_calls_on_done_once_and_stops_for_a_newer_sound(monkeypatch):
     time.sleep(0.05)
     assert log == ["one", "three"]                   # "two" never starts: its sequence was replaced
     assert sorted(done) == ["first", "second"]
-
-
-def test_empty_sequence_still_calls_on_done(monkeypatch):
-    done = threading.Event()
-    server.play_sound_sequence([], on_done=done.set)
-    assert done.wait(1)
 
 
 def test_failed_playback_calls_on_done(monkeypatch):

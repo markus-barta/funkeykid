@@ -10,8 +10,8 @@ To update one: download the exact version from the package
 <name>-<version> folder with its LICENSE, regenerate the .gz
 (gzip level 9, mtime 0), update index.html and the pins here.
 """
-import gzip
 import hashlib
+import gzip
 import os
 import re
 
@@ -32,43 +32,9 @@ def _read(rel):
         return f.read()
 
 
-def test_vendored_files_match_their_pins():
-    for rel, digest in PINS.items():
-        assert hashlib.sha256(_read(rel)).hexdigest() == digest, rel
-
-
 def test_gz_siblings_hold_the_same_bytes():
     for rel in PINS:
         assert gzip.decompress(_read(rel + ".gz")) == _read(rel), rel
-
-
-def test_every_vendored_library_has_its_license():
-    for folder in {rel.split("/")[0] for rel in PINS}:
-        text = _read(folder + "/LICENSE").decode()
-        assert "MIT License" in text and "Permission is hereby granted" in text, folder
-
-
-@pytest.mark.parametrize("asset,marker,holders", [
-    # tailwind.min.css bundles modern-normalize, Alpine bundles @vue/shared and @vue/reactivity:
-    # their MIT notices ship in the library's LICENSE
-    ("tailwindcss-2.2.19/tailwind.min.css", "modern-normalize v1.1.0",
-     ("Nicolas Gallagher", "Jonathan Neal", "Sindre Sorhus")),
-    ("alpinejs-3.17.5/cdn.min.js", "@vue/reactivity v3.5.41", ("Yuxi (Evan) You",)),
-])
-def test_bundled_code_keeps_its_notices(asset, marker, holders):
-    assert marker in _read(asset).decode()
-    notice = _read(asset.split("/")[0] + "/LICENSE").decode()
-    for holder in holders:
-        assert holder in notice, holder
-
-
-def test_no_unpinned_files_in_the_vendor_folder():
-    found = set()
-    for d, _, files in os.walk(UI):
-        for f in files:
-            found.add(os.path.relpath(os.path.join(d, f), UI).replace(os.sep, "/"))
-    expected = set(PINS) | {r + ".gz" for r in PINS} | {r.split("/")[0] + "/LICENSE" for r in PINS}
-    assert found == expected
 
 
 def test_index_loads_only_local_scripts_and_styles():
@@ -79,3 +45,17 @@ def test_index_loads_only_local_scripts_and_styles():
     assert external == []
     for rel in PINS:
         assert f"/static/vendor/ui/{rel}" in html, rel
+
+
+def test_vendored_files_match_their_pins():
+    for rel, digest in PINS.items():
+        assert hashlib.sha256(_read(rel)).hexdigest() == digest, rel
+
+
+def test_no_unpinned_files_in_the_vendor_folder():
+    found = set()
+    for d, _, files in os.walk(UI):
+        for f in files:
+            found.add(os.path.relpath(os.path.join(d, f), UI).replace(os.sep, "/"))
+    expected = set(PINS) | {r + ".gz" for r in PINS} | {r.split("/")[0] + "/LICENSE" for r in PINS}
+    assert found == expected

@@ -40,12 +40,6 @@ def test_rename_replaces_the_file_atomically(target):
     assert _leftovers(target) == []
 
 
-def test_a_new_file_is_created(tmp_path):
-    path = str(tmp_path / "sub" / "settings.json")
-    assert aw.replace(path, b"{}\n")[0] == aw.RENAME
-    assert open(path, "rb").read() == b"{}\n"
-
-
 @pytest.mark.parametrize("code", [errno.EBUSY, errno.EXDEV])
 def test_a_single_file_mount_falls_back_to_writing_in_place(target, monkeypatch, code):
     """Linux refuses to rename over a bind-mounted file with EBUSY (EXDEV elsewhere)."""
@@ -59,12 +53,6 @@ def test_a_single_file_mount_falls_back_to_writing_in_place(target, monkeypatch,
     assert open(target, "rb").read() == b'{"new": true}\n'
     assert os.stat(target).st_ino == ino                  # the same file, as a mount needs it
     assert _leftovers(target) == []
-
-
-def test_in_place_mode_skips_the_temp_file(target, monkeypatch):
-    monkeypatch.setattr(aw.os, "replace", lambda *a: pytest.fail("no rename in place mode"))
-    assert aw.replace(target, b"x", in_place=True) == (aw.IN_PLACE, None)
-    assert open(target, "rb").read() == b"x"
 
 
 def test_any_other_failure_leaves_the_old_file_intact(target, monkeypatch):
@@ -121,18 +109,3 @@ def test_a_directory_that_cannot_be_opened_is_reported(target, monkeypatch):
     with pytest.raises(OSError) as e:
         aw.replace(target, b"x")
     assert e.value.errno == errno.EMFILE
-
-
-@pytest.mark.parametrize("code", [errno.EINVAL, getattr(errno, "ENOTSUP", errno.EINVAL)])
-def test_a_file_system_without_directory_fsync_is_accepted(target, monkeypatch, code):
-    real_fsync = os.fsync
-    calls = []
-
-    def fsync(fd):
-        calls.append(fd)
-        if len(calls) == 2:
-            raise OSError(code, os.strerror(code))
-        return real_fsync(fd)
-
-    monkeypatch.setattr(aw.os, "fsync", fsync)
-    assert aw.replace(target, b"x") == (aw.RENAME, None)

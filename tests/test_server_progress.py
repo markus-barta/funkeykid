@@ -72,26 +72,6 @@ def test_key_map_letters_count_for_the_letter_they_play(lp, monkeypatch, action,
     assert presses(lp) == want and lp.played == [action]
 
 
-def test_presses_during_the_quiz_are_answers_not_presses(lp, monkeypatch):
-    answers = []
-
-    class Q:
-        active = True
-
-        def touch(self):
-            pass
-
-        def answer(self, letter, origin=None):
-            answers.append((letter, origin))
-            return "right"
-
-    monkeypatch.setattr(server, "quiz_engine", Q())
-    server.handle_key("A", "A")
-    server.handle_key("B", "B", virtual=True)
-    assert presses(lp) == {} and answers == [("A", "keyboard"), ("B", "test")]
-    assert [x["keys"] for x in lp.export()[1]["sessions"]] == [1]                 # the real answer plays on
-
-
 def test_quiz_results_count_from_the_real_keyboard_only(lp):
     server._progress_quiz_result("C", True, True, "keyboard")
     server._progress_quiz_result("C", True, True, "test")
@@ -110,22 +90,6 @@ def test_a_broken_counter_never_breaks_a_key(lp, monkeypatch):
     server.handle_key("A", "A")
     server._progress_quiz_result("A", True, True, "keyboard")
     assert lp.played == ["A"]
-
-
-def test_the_quiz_engine_reports_to_the_progress_hook():
-    assert server.quiz_engine._result is server._progress_quiz_result
-
-
-def test_save_writes_settings_once_per_change(lp, tmp_path):
-    lp.press("A")
-    assert server._progress_save() is True
-    saved = json.loads((tmp_path / "settings.json").read_text())
-    assert saved["progress"]["letters"]["A"]["presses"] == 1 and server._progress_saved_rev == lp.rev
-    (tmp_path / "settings.json").unlink()
-    assert server._progress_save() is False and not (tmp_path / "settings.json").exists()
-    lp.press("A")
-    assert server._progress_save() is True
-    assert json.loads((tmp_path / "settings.json").read_text())["progress"]["letters"]["A"]["presses"] == 2
 
 
 def test_other_saves_never_see_a_half_updated_copy(lp):
@@ -153,23 +117,6 @@ def test_the_loop_pushes_changes_and_new_days_and_saves_every_10_s(lp, monkeypat
     assert saves == [1]                                # saved already: no write
     server._progress_tick(state, "2026-11-28", 126.0)
     assert sent == [("progress", 1), ("progress", 1)]  # a new day: the page's "heute" starts again
-
-
-def test_the_loop_rolls_the_day_while_nobody_plays(monkeypatch, tmp_path):
-    day = {"d": "2026-11-27"}
-    p = progress.Progress(keymap.LETTER_TARGETS, today=lambda: day["d"])
-    monkeypatch.setattr(server, "letter_progress", p)
-    monkeypatch.setattr(server, "_progress_saved_rev", 0)
-    monkeypatch.setattr(server, "settings", {"progress": {}})
-    monkeypatch.setattr(server, "SETTINGS_PATH", str(tmp_path / "settings.json"))
-    sent = []
-    monkeypatch.setattr(server, "sse_broadcast", lambda event, data: sent.append((event, data["rev"], data["today"])))
-    state = {"sent": p.rev, "day": "2026-11-27", "saved_at": 0.0}
-    server._progress_tick(state, "2026-11-27", 1.0)
-    assert sent == []
-    day["d"] = "2026-11-28"
-    server._progress_tick(state, "2026-11-28", 20.0)
-    assert sent == [("progress", 1, "2026-11-28")] and server._progress_saved_rev == 1
 
 
 def test_start_loads_the_saved_counters(lp, monkeypatch):

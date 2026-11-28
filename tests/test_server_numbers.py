@@ -230,3 +230,31 @@ def test_add_undo_takes_off_only_its_own_insertion(st, monkeypatch):
     assert status == 200 and d["removed"] is False and server._bg_index(num(st), "3_c.png") >= 0
     status, d = call(server.api_number_bg_delete, {"if_token": b["token"]}, digit="3", image="3_c.png")
     assert d["removed"] is True and ("s", "3", "3_c.png") not in server._bg_tokens
+
+
+def test_undo_may_put_back_a_background_at_the_limit(st, monkeypatch):
+    monkeypatch.setattr(server, "NUMBER_BG_MAX", 2)
+    call(server.api_number_bg_delete, digit="3", image="3_a.png")
+    call(server.api_number_bg_add, {"image": "3_c.png"}, digit="3")                   # full again
+    assert call(server.api_number_bg_add, {"image": "3_a.png"}, digit="3")[0] == 400
+    status, _ = call(server.api_number_bg_add, {"image": "3_a.png", "restore": True, "index": 0}, digit="3")
+    assert status == 200 and num(st)["backgrounds"][0]["image"] == "3_a.png"
+
+
+def test_a_retried_switch_never_reapplies_over_a_later_choice(st, monkeypatch):
+    monkeypatch.setattr(server, "_bg_ops", {})
+    assert call(server.api_number_bg_patch, {"enabled": True, "op": "op-sw-00001"}, digit="3", image="3_b.png")[0] == 200
+    call(server.api_number_bg_patch, {"enabled": False}, digit="3", image="3_b.png")             # another page, later
+    status, d = call(server.api_number_bg_patch, {"enabled": True, "op": "op-sw-00001"}, digit="3", image="3_b.png")
+    assert status == 200 and (d["changed"], d["was"]) == (True, False) and num(st)["backgrounds"][1]["enabled"] is False
+    assert call(server.api_number_bg_patch, {"enabled": True, "op": 7}, digit="3", image="3_b.png")[0] == 400
+
+
+def test_a_switch_undo_leaves_a_replaced_background_alone(st, monkeypatch):
+    monkeypatch.setattr(server, "_bg_tokens", {})
+    # page A switches 3_b on; page B removes it and adds it again (on); A's undo must not touch B's
+    _, a = call(server.api_number_bg_patch, {"enabled": True}, digit="3", image="3_b.png")
+    call(server.api_number_bg_delete, digit="3", image="3_b.png")
+    call(server.api_number_bg_add, {"image": "3_b.png", "enabled": True}, digit="3")
+    _, d = call(server.api_number_bg_patch, {"enabled": False, "if_enabled": True, "if_token": a["token"]}, digit="3", image="3_b.png")
+    assert d["changed"] is False and num(st)["backgrounds"][-1] == {"image": "3_b.png", "enabled": True}

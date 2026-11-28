@@ -92,3 +92,13 @@ def test_set_device_switches_and_is_idempotent():
     kl.set_device("Other Kid Board")
     _settle()
     assert restarts == ["Other Kid Board"]
+
+
+def test_prefix_requires_space_separator_and_empty_name_matches_nothing():
+    nodes = [
+        node("/dev/input/event12", "ACME BK03", ADAPTER, BT_UNIQ),
+        node("/dev/input/event30", "ACME BK030", ADAPTER, OTHER_UNIQ),
+    ]
+    assert paths(select_keyboard_nodes(nodes, "ACME BK03")) == ["/dev/input/event12"]
+    assert select_keyboard_nodes(nodes, "") == []
+    assert select_keyboard_nodes(nodes, None) == []

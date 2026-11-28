@@ -229,3 +229,27 @@ def test_the_view_says_whether_the_voice_is_native(env):
 def test_voice_language_labels_are_understood_or_ignored(env, label, native):
     asyncio.run(server.api_patch_voice_language(Req({"voice_id": "AccountVoice12345678", "voice_language": label}, {"code": "de"})))
     assert next(l for l in server._voice_language_view()["languages"] if l["code"] == "de")["native"] is native
+
+
+def test_english_tracks_use_the_english_profile(env):
+    p = server._profile_for_kind("EN")
+    assert p["voice_id"] == ADAM and p["lang"] == "en" and server._profile_for_kind("FX") is None
+
+
+def test_a_fill_run_takes_the_voice_as_it_is_at_each_word(env, monkeypatch):
+    import types
+    server.settings["sets"] = {"s": {"name": "S", "letters": {"A": {"entries": [
+        {"id": "e1", "word": "Affe", "tracks": {}}, {"id": "e2", "word": "Ast", "tracks": {}}]}}}}
+    used = []
+
+    async def one(run, letter, entry_id, word, text, profile, replace=None, hold=False):
+        used.append(profile["voice_id"])
+        if len(used) == 1:                  # the parent picks Lea while the first word is being made
+            server.settings["voice_languages"]["de"]["voice_id"] = LEA
+        return {"status": "done", "applied": True}
+    monkeypatch.setattr(server, "_fill_one", one)
+    monkeypatch.setattr(server, "_fill_broadcast", lambda run: None)
+    run = {"id": "r", "set_id": "s", "kind": "DE", "stopping": False, "status": "running", "total": 2, "done": 0, "skipped": 0,
+           "failed": 0, "failed_words": [], "current": "", "current_letter": "", "error": "", "seq": 0}
+    asyncio.run(server._fill_worker(run, [("A", "e1"), ("A", "e2")]))
+    assert used == [RACHEL, LEA]

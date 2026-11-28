@@ -489,3 +489,31 @@ def test_recover_needs_the_tickets_when_adopted(tmp_path):
     before = (repo / "version.json").read_text()
     res = _run(repo, _env_with_fake_gh(tmp_path), "reserve_version.py", "--recover")
     assert res.returncode != 0 and "required to recover" in res.stderr and (repo / "version.json").read_text() == before
+
+
+def _copy_bundle(tmp_path):
+    dst = tmp_path / "bundle"
+    shutil.copytree(vb.BUNDLE_DIR, dst)
+    return dst
+
+
+def test_bundle_rejects_symlinked_payload(tmp_path):
+    d = _copy_bundle(tmp_path)
+    real = tmp_path / "real-display.json"
+    shutil.copy(d / "display.json", real)
+    (d / "display.json").unlink()
+    os.symlink(real, d / "display.json")
+    with pytest.raises(vb.BundleError):
+        vb.verify(str(d))
+
+
+def test_bundle_rejects_wrong_pins(tmp_path):
+    d = _copy_bundle(tmp_path)
+    bad = dict(vb.PIN, revision="0" * 40)
+    with pytest.raises(vb.BundleError):
+        vb.verify(str(d), pin=bad)
+    manifest = json.loads((d / "manifest.json").read_text())
+    manifest["revision"] = "0" * 40
+    (d / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(vb.BundleError):
+        vb.verify(str(d))

@@ -80,3 +80,22 @@ def test_lone_surrogates_cannot_reach_settings():
         pf.edit_key(c, "cut", {"label": "\ud800"})
     with pytest.raises(pf.ProfileError):
         pf.rename(c, name="x\udfff")
+
+
+def test_revision_grows_with_every_edit():
+    """Review round 4: the UI installs a profile snapshot only if its rev is newer."""
+    c = pf.duplicate(pf.BUILTIN["acme-bk03"], "custom-k", "K")
+    assert c["rev"] == 0 and pf.render(c)["rev"] == 0 and pf.render(pf.BUILTIN["pc-de"])["rev"] == 0
+    c1 = pf.edit_key(c, "cut", {"label": "a"})
+    c2 = pf.rename(c1, name="K2")
+    assert (c1["rev"], c2["rev"]) == (1, 2)
+    assert pf.duplicate(c2, "custom-k2", "K3")["rev"] == 0
+    assert pf.validate(dict(c2, rev=True))["rev"] == 0 and pf.validate(dict(c2, rev=-1))["rev"] == 0
+
+
+def test_copy_name_fits_the_name_limit():
+    """Review FUNK-64: "<long name> (Kopie)" must still be a valid name."""
+    for prof in pf.BUILTIN.values():
+        name = pf.copy_name(prof["name"])
+        assert name.endswith(" (Kopie)") and len(name) <= pf.PROFILE_NAME_MAX
+        pf.duplicate(prof, "custom-c", name)

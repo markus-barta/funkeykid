@@ -204,3 +204,29 @@ def test_the_offline_gate_compares_schemes(repo):
         rh.dump_file(rh.freeze([export("FUNK-9")], "261128120000.0.0", "inspr-calendar-v2", NOW)))
     with pytest.raises(rh.HistoryError):
         rh.validate_sources(str(repo), h)
+
+
+def test_validate_checks_types_and_times_like_go(repo):
+    h = rh.build(str(repo), NOW)
+    for breaker in (lambda x: x.update(generated_at="not-a-time"),
+                    lambda x: x["releases"][0]["changes"][0].update(tickets=[123]),
+                    lambda x: x["releases"][0]["notes"].update(hidden=True),
+                    lambda x: x["releases"][0]["notes"]["items"][0].update(benefit_en=5),
+                    lambda x: x["releases"][0].update(tagged_at="yesterday"),
+                    lambda x: x["releases"][0]["evidence"].update(image="x"),
+                    lambda x: x["pending"].update(source_ref=None)):
+        bad = json.loads(json.dumps(h))
+        breaker(bad)
+        with pytest.raises(rh.HistoryError):
+            rh.validate(bad)
+
+
+def test_snapshots_are_typed_strictly():
+    good = rh.freeze([export("FUNK-1")], "261128170000.0.0", "inspr-calver-3", NOW)
+    for k, v in (("hidden", True), ("captured_at", "soon")):
+        with pytest.raises(rh.HistoryError):
+            rh.notes_from_snapshot(rh.dump_file(dict(good, **{k: v})), "261128170000.0.0", "x")
+    bad = json.loads(json.dumps(good))
+    bad["items"][0]["benefit_en"] = 7
+    with pytest.raises(rh.HistoryError):
+        rh.notes_from_snapshot(rh.dump_file(bad), "261128170000.0.0", "x")

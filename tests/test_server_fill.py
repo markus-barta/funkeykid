@@ -492,3 +492,17 @@ def test_a_saved_result_of_an_earlier_voice_is_not_attached_for_a_new_one(st, mo
     _, _, run2 = start({"mode": "redo"})
     assert len(st.calls) == 2 and st.calls[1]["voice"]["voice_id"] == "VoiceB1234567890ab"
     assert de(st, "A", "ameiseid") == st.calls[1]["file"]
+
+
+def test_a_digit_voice_that_could_not_be_saved_is_attached_by_the_next_run(st, monkeypatch):
+    st.settings["sets"]["s"]["numbers"] = {"4": {"word": "Vier", "tracks": {}}}
+    for e in [entry(st, "A", "affeid01"), entry(st, "B", "ballid01"), entry(st, "B", "bieneid1")]:
+        e["tracks"]["DE"] = {"file": "x.mp3", "enabled": True, "prompt": "", "volume": 100}
+    real = server.save_settings
+    monkeypatch.setattr(server, "save_settings", lambda: (_ for _ in ()).throw(OSError(28, "full")))
+    _, _, run = start()
+    assert run["status"] == "error" and len(st.calls) == 1
+    monkeypatch.setattr(server, "save_settings", real)
+    _, _, run2 = start()
+    num = st.settings["sets"]["s"]["numbers"]["4"]
+    assert run2["done"] == 1 and len(st.calls) == 1 and num["tracks"]["DE"]["file"] == st.calls[0]["file"]

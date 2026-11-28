@@ -373,3 +373,13 @@ def test_removing_a_word_detaches_its_jobs_and_tells_the_pages(st, monkeypatch):
     assert server.gen_jobs["oth1"]["target"]["entry_id"] == "ballid01"                 # another word's job stays
     told = {d["id"] for ev, d in st.sent if ev == "gen_update"}
     assert told == {"run1", "rev1"}
+
+
+def test_undo_restores_longer_text_an_import_allowed(st):
+    long_prompt, long_desc = "p" * 301, "d" * 501
+    body = {"id": "long0001", "word": "Bus", "_imageDesc": long_desc, "tracks": {"FX": {"prompt": long_prompt}}}
+    assert call(server.api_add_entry, Req(dict(body), set_id="s", letter="B"))[0] == 400
+    status, _ = call(server.api_add_entry, Req(dict(body, restore=True), set_id="s", letter="B"))
+    assert status == 200 and entries(st)[2]["tracks"]["FX"]["prompt"] == long_prompt and entries(st)[2]["_imageDesc"] == long_desc
+    too_long = "x" * (server.setbundle.MAX_TEXT + 1)
+    assert patch(st, {"restore": True, "_imageDesc": too_long}, entry_id="long0001")[0] == 400

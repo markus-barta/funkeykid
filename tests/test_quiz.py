@@ -224,3 +224,14 @@ def test_each_ended_question_is_reported_once_with_its_origin():
     r.quiz.stop()                                                      # a stopped question is not reported
     assert r.results == [(first, True, True, "keyboard"), (second, True, False, "test"),
                          (third, False, False, None)]
+
+
+def test_start_asks_a_question_with_its_clip_and_a_hint_picture():
+    r = Rig()
+    r.start()
+    q = r.quiz.question
+    assert r.quiz.phase == "asking" and q["n"] == 1
+    assert r.played[-1][0] == [r.pool_data[q["letter"]][0]["clips"]["word"]]
+    assert r.shown[-1] == ("question", "?", "", f"{q['word']}.png")
+    snap = r.snaps[-1]
+    assert snap["active"] and snap["question"]["letter"] == q["letter"] and snap["rev"] == r.quiz.rev

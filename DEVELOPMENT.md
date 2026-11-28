@@ -429,6 +429,11 @@ The box plays a word (the entry's DE track) or a sound (FX), or either at random
 - **End:** after its questions, on Stop, or after 5 minutes without a key press. A finished session with at least one answer is recorded in `settings["quiz_history"]` (last 20): counts, letters that needed retries ("schwer"), how it ended.
 - **Keys while a quiz runs:** letter keys and key-map letter actions answer, Enter (and the "replay" function) repeats the question, Space stops the sound, and the volume keys and functions work. Every other key stays silent, so nothing plays over the question. The key-map function `quiz` ("Quiz starten/stoppen") starts the quiz with the saved settings, or stops it. Test-keyboard presses answer like real ones, but only real ones count for the progress (FUNK-40).
 
+- **Page (new design, FUNK-92):**
+  - A status card: Bereit/Läuft, "Frage n von N" with a progress bar, the counts and the sought letter, start/repeat/stop, the last result, and how it works.
+  - Settings and letters cards as on Einstellungen. Letters without a word or sound are dashed, named, and linked to Buchstaben.
+  - The history as rows with a score bar and the hard letters as chips.
+
 The game logic is `quiz.py`, a pure state machine tested in `tests/test_quiz.py`. Playback, display, SSE (`quiz` event with a growing `rev`), history and timers are injected by `server.py`. Every phase change bumps a token, and playback-end and timer callbacks only act on the token they were made for, so a late callback never touches a newer question. For that, `play_sound_sequence` takes `on_done`, called once however the sequence ended, and stops by generation: a sequence that was cut short never plays its next track. The jingles are synthesized WAVs (`quiz.jingle_wav`), written to the temp dir at start, so the quiz needs no sound files.
 
 API: `GET /api/quiz`, `PUT /api/quiz/config`, `POST /api/quiz/start` (optional `{"config": …}`, saved), `POST /api/quiz/stop`, `POST /api/quiz/repeat`. Pixoo reward animations are FUNK-41; it hooks into `_quiz_show`.

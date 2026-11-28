@@ -524,6 +524,45 @@
     .ui-danger-line { color: var(--ui-err); border-color: rgba(255,97,112,.4); }
     .ui-danger-line:hover { background: var(--ui-err-soft); }
     select.ui-inp { cursor: pointer; }
+    /* FUNK-92: Quiz */
+    .ui-quiz-st { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .ui-quiz-st.on { border-color: var(--ui-pri-line); box-shadow: 0 0 0 1px var(--ui-pri-line) inset; }
+    .ui-quiz-st-h { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+    .ui-quiz-st-h .tx { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+    .ui-quiz-st-h .big { font-size: 22px; font-weight: 750; line-height: 1.2; }
+    .ui-quiz-st-h .ok { color: #8ce8bf; font-weight: 650; }
+    .ui-quiz-st-h .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+    .ui-quiz-chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 700;
+      background: var(--ui-s3); color: var(--ui-tx2); }
+    .ui-quiz-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ui-tx3); }
+    .ui-quiz-chip.on { background: rgba(62,207,142,.14); color: #8ce8bf; }
+    .ui-quiz-chip.on i { background: var(--ui-ok); animation: ui-pulse 1.6s ease-in-out infinite; }
+    @keyframes ui-pulse { 50% { opacity: .35; } }
+    @media (prefers-reduced-motion: reduce) { .ui-quiz-chip.on i { animation: none; } }
+    .ui-quiz-prog { height: 6px; border-radius: 99px; background: var(--ui-s3); overflow: hidden; }
+    .ui-quiz-prog i { display: block; height: 100%; background: var(--ui-pri-hi); border-radius: 99px; transition: width .3s; }
+    .ui-quiz-last { padding: 10px 14px; border-radius: 12px; background: var(--ui-s3); font-size: 13px; color: var(--ui-tx2); }
+    .ui-quiz-last.done { background: rgba(62,207,142,.12); color: #c9f2df; }
+    .ui-quiz-last b { margin-right: 6px; color: var(--ui-tx); }
+    .ui-quiz-how { border-top: 1px solid var(--ui-line); padding-top: 10px; font-size: 13px; color: var(--ui-tx2); }
+    .ui-quiz-how summary { cursor: pointer; font-weight: 650; }
+    .ui-quiz-how p { margin: 8px 0 0; line-height: 1.5; }
+    .ui-quiz-letters { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 6px; }
+    .ui-quiz-letters button { height: 42px; border-radius: 11px; border: 1px solid var(--ui-line2); background: var(--ui-s3); color: var(--ui-tx);
+      font-size: 16px; font-weight: 750; cursor: pointer; }
+    .ui-quiz-letters button:hover:not(:disabled) { border-color: var(--ui-pri-line); }
+    .ui-quiz-letters button.on { background: var(--ui-pri); border-color: var(--ui-pri); color: #fff; }
+    .ui-quiz-letters button.na { background: none; border-style: dashed; color: var(--ui-tx3); cursor: not-allowed; }
+    .ui-quiz-hist { display: flex; flex-direction: column; }
+    .ui-quiz-hist .row { display: grid; grid-template-columns: 130px 90px minmax(180px, 1fr) minmax(60px, auto) auto; align-items: center; gap: 12px;
+      padding: 10px 0; border-top: 1px solid var(--ui-line); font-size: 13px; }
+    .ui-quiz-hist .row:first-child { border-top: 0; }
+    .ui-quiz-hist .when { color: var(--ui-tx3); font-size: 12.5px; }
+    .ui-quiz-hist .score { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .ui-quiz-hist .bar { flex: none; width: 90px; height: 6px; border-radius: 99px; background: var(--ui-s3); overflow: hidden; }
+    .ui-quiz-hist .bar i { display: block; height: 100%; background: var(--ui-ok); }
+    .ui-quiz-hist .hard { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+    .ui-quiz-hist .hard i { font-style: normal; font-weight: 700; font-size: 12px; padding: 1px 7px; border-radius: 7px; background: rgba(243,215,155,.12); color: #f3d79b; }
     /* FUNK-88: Versionen */
     .ui-relnew { min-height: 0; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: var(--ui-pri-soft); color: #d4ceff; font-size: 13px; }
     .ui-rel { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -731,6 +770,7 @@
       .ui-sum { margin-left: 0; width: 100%; }
       .ui-setgrid { grid-template-columns: minmax(0, 1fr); }
       .ui-rel { grid-template-columns: minmax(0, 1fr); }
+      .ui-quiz-hist .row { grid-template-columns: 1fr auto; } .ui-quiz-hist .score { grid-column: 1 / -1; } .ui-quiz-hist .mode { justify-self: end; }
       .ui-rel.has-sel .ui-rel-list { display: none; } .ui-rel:not(.has-sel) .ui-rel-detail { display: none; }
       .ui-rel-back { display: inline-flex; } .ui-rel-list { max-height: none; }
       .ui-setcard { padding: 14px; } .ui-order { padding: 10px 8px; } .ui-order-row { gap: 6px; } .ui-order-row .ui-ibtn.sm { width: 30px; }
@@ -1024,138 +1064,139 @@
     </section>
 
     <!-- ═══ QUIZ TAB (FUNK-39) ═══ -->
+    <!-- ═══ QUIZ (FUNK-39; new design FUNK-92): status, settings, letters, history ═══ -->
     <div x-show="tab === 'quiz'" x-cloak>
-      <div class="max-w-3xl mx-auto flex flex-col gap-4">
-        <div class="card bg-base-100 shadow">
-          <div class="card-body p-4 sm:p-6 gap-3">
-            <div class="flex flex-wrap items-center gap-3">
-              <h2 class="card-title">Quiz</h2>
-              <span class="badge" :class="quiz.active ? 'badge-success' : 'badge-outline'" x-text="quiz.active ? 'läuft' : 'bereit'"></span>
-              <div class="flex-1"></div>
-              <button type="button" class="btn btn-primary" x-show="!quiz.active" :disabled="quizBusy || !quizCanStart()" @click="quizStart()">Quiz starten</button>
-              <button type="button" class="btn btn-outline" x-show="quiz.active" :disabled="quizBusy || quiz.phase !== 'asking'" @click="quizRepeat()">Frage wiederholen</button>
-              <button type="button" class="btn btn-error btn-outline" x-show="quiz.active" :disabled="quizBusy" @click="quizStop()">Stoppen</button>
-            </div>
-            <!-- running -->
+      <section class="ui-card ui-quiz-st" :class="quiz.active && 'on'" aria-labelledby="qz-state">
+        <div class="ui-quiz-st-h">
+          <div class="tx">
+            <span class="ui-quiz-chip" :class="quiz.active && 'on'"><i aria-hidden="true"></i><span id="qz-state" x-text="quiz.active ? 'Läuft' : 'Bereit'"></span></span>
             <template x-if="quiz.active && quiz.session">
-              <div class="flex flex-wrap items-center gap-x-6 gap-y-2" aria-live="polite">
-                <div class="text-2xl font-black" x-text="'Frage ' + quiz.session.asked + (quiz.session.questions ? ' von ' + quiz.session.questions : '')"></div>
-                <div class="flex gap-4 text-sm">
-                  <span class="text-success font-bold" x-text="'✓ ' + quiz.session.correct + ' richtig'"></span>
-                  <span class="opacity-70" x-text="quiz.session.wrong + ' Fehlversuche'"></span>
-                </div>
-                <div class="text-sm opacity-60" x-show="quiz.question">
-                  Gesucht: <span class="font-bold" x-text="quiz.question?.letter"></span>
-                  <span x-text="quiz.question?.word ? '(' + quiz.question.word + ')' : ''"></span>
-                  <span x-show="quiz.phase === 'feedback'" x-text="'· Rückmeldung …'"></span>
-                </div>
+              <div aria-live="polite">
+                <b class="big num" x-text="'Frage ' + quiz.session.asked + (quiz.session.questions ? ' von ' + quiz.session.questions : '')"></b>
+                <p class="ui-faint" style="margin:4px 0 0">
+                  <span class="ok" x-text="quiz.session.correct + ' richtig'"></span> ·
+                  <span x-text="quiz.session.wrong === 1 ? '1 Fehlversuch' : quiz.session.wrong + ' Fehlversuche'"></span>
+                  <span x-show="quiz.question"> · gesucht <b x-text="quiz.question?.letter"></b><span x-text="quiz.question?.word ? ' (' + quiz.question.word + ')' : ''"></span></span>
+                  <span x-show="quiz.phase === 'feedback'"> · Rückmeldung …</span>
+                </p>
               </div>
             </template>
-            <!-- last result -->
-            <template x-if="!quiz.active && quiz.last">
-              <div class="alert" :class="quiz.last.reason === 'fertig' ? 'alert-success' : ''">
-                <span x-text="quizSummary(quiz.last)"></span>
+            <template x-if="!quiz.active">
+              <div>
+                <b class="big" x-text="quizCanStart() ? 'Bereit für ein Quiz' : 'Keine Buchstaben zum Abfragen'"></b>
+                <p class="ui-faint" style="margin:4px 0 0" x-text="quizReadyLine()"></p>
               </div>
             </template>
-            <details class="text-sm opacity-80">
-              <summary class="cursor-pointer select-none">So funktioniert das Quiz</summary>
-              <p class="mt-2">Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird der Buchstabe gezeigt und gespielt. Solange das Quiz läuft, antworten die Buchstabentasten, Enter wiederholt die Frage, die Leertaste stoppt den Ton und die Lautstärke geht; alle anderen Tasten sind still. Nach 5 Minuten ohne Taste endet das Quiz von selbst. Auf der Tastatur kann eine Taste die Funktion »Quiz starten/stoppen« bekommen (Tastatur → Tastenbelegung).</p>
-            </details>
+          </div>
+          <div class="acts">
+            <button type="button" class="ui-btn ui-btn-pri" x-show="!quiz.active" :disabled="quizBusy || !quizCanStart()" @click="quizStart()"><span x-html="ui.ic.play" aria-hidden="true"></span>Quiz starten</button>
+            <button type="button" class="ui-btn ui-btn-line" x-show="quiz.active" :disabled="quizBusy || quiz.phase !== 'asking'" @click="quizRepeat()"><span x-html="ui.ic.retry" aria-hidden="true"></span>Frage wiederholen</button>
+            <button type="button" class="ui-btn ui-btn-danger" x-show="quiz.active" :disabled="quizBusy" @click="quizStop()">Stoppen</button>
           </div>
         </div>
+        <div class="ui-quiz-prog" x-show="quiz.active && quiz.session && quiz.session.questions" aria-hidden="true">
+          <i :style="'width:' + quizProgress() + '%'"></i>
+        </div>
+        <div class="ui-quiz-last" :class="quiz.last?.reason === 'fertig' && 'done'" x-show="!quiz.active && quiz.last" role="status">
+          <b>Letztes Quiz</b> <span x-text="quizSummary(quiz.last)"></span>
+        </div>
+        <details class="ui-quiz-how">
+          <summary>So funktioniert das Quiz</summary>
+          <p>Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird der Buchstabe gezeigt und gespielt.</p>
+          <p>Solange das Quiz läuft, antworten die Buchstabentasten, Enter wiederholt die Frage, die Leertaste stoppt den Ton und die Lautstärke geht; alle anderen Tasten sind still. Nach 5 Minuten ohne Taste endet das Quiz von selbst. Auf der Tastatur kann eine Taste die Funktion »Quiz starten/stoppen« bekommen (<button type="button" class="ui-link" @click="go('test')">Tastatur</button> → Tastenbelegung).</p>
+        </details>
+      </section>
 
-        <div class="card bg-base-100 shadow">
-          <div class="card-body p-4 sm:p-6 gap-4">
-            <h3 class="font-bold">Einstellungen <span class="font-normal text-sm opacity-60" x-show="quiz.active">(gelten ab dem nächsten Quiz)</span></h3>
-            <div class="flex flex-wrap items-center gap-3">
-              <span class="text-sm font-semibold w-28">Frage</span>
-              <div class="join" role="radiogroup" aria-label="Frage">
-                <template x-for="(label, id) in quiz.options.modes" :key="id">
-                  <button type="button" class="btn btn-sm join-item" role="radio" :aria-checked="quiz.config.mode === id ? 'true' : 'false'"
-                          :class="quiz.config.mode === id ? 'btn-primary' : 'btn-outline'" @click="quizSet({ mode: id })" x-text="label"></button>
-                </template>
-              </div>
-            </div>
-            <label class="flex flex-wrap items-center gap-3">
-              <span class="text-sm font-semibold w-28">Fragen pro Quiz</span>
-              <select class="select select-bordered select-sm" @change="quizSet({ questions: Number($event.target.value) })">
-                <template x-for="n in quiz.options.questions" :key="n">
-                  <option :value="n" :selected="quiz.config.questions === n" x-text="n ? n : 'endlos'"></option>
-                </template>
-              </select>
-            </label>
-            <label class="flex flex-wrap items-center gap-3">
-              <span class="text-sm font-semibold w-28">Erinnerung</span>
-              <select class="select select-bordered select-sm" @change="quizSet({ remind_seconds: Number($event.target.value) })">
-                <template x-for="n in quiz.options.remind_seconds" :key="n">
-                  <option :value="n" :selected="quiz.config.remind_seconds === n" x-text="n ? 'nach ' + n + ' s ohne Antwort wiederholen' : 'aus'"></option>
-                </template>
-              </select>
-            </label>
-            <label class="flex items-center gap-3 cursor-pointer">
-              <span class="text-sm font-semibold w-28">Hilfe</span>
-              <input type="checkbox" class="toggle toggle-sm toggle-primary" :checked="quiz.config.hint_image" @change="quizSet({ hint_image: $event.target.checked })">
-              <span class="text-sm">Bild auf dem Pixoo zeigen</span>
-            </label>
-            <div class="flex flex-col gap-2">
-              <div class="flex flex-wrap items-center gap-3">
-                <span class="text-sm font-semibold w-28">Buchstaben</span>
-                <span class="text-sm opacity-70" x-text="quizLettersLabel()"></span>
-                <button type="button" class="btn btn-xs btn-ghost" x-show="quiz.config.letters.length" @click="quizSet({ letters: [] })">alle</button>
-              </div>
-              <div class="flex flex-wrap gap-1">
-                <template x-for="l in quiz.alphabet" :key="l">
-                  <button type="button" class="btn btn-sm btn-square" :aria-pressed="quiz.config.letters.includes(l) ? 'true' : 'false'"
-                          :class="quiz.config.letters.includes(l) ? 'btn-primary' : (quiz.available[l] ? 'btn-outline' : 'btn-ghost opacity-30')"
-                          :disabled="!quiz.available[l] && !quiz.config.letters.includes(l)"
-                          :title="quiz.available[l] ? quiz.available[l] + (quiz.available[l] === 1 ? ' Eintrag' : ' Einträge') : 'kein Wort und kein Geräusch'"
-                          @click="quizToggleLetter(l)" x-text="l"></button>
-                </template>
-              </div>
+      <div class="ui-setgrid ui-sgrid" style="margin-top:16px">
+        <section class="ui-card ui-scard" aria-labelledby="qz-set">
+          <h3 id="qz-set"><span x-html="ui.ic.cog" aria-hidden="true"></span>Einstellungen</h3>
+          <p class="ui-hint" style="margin:-2px 0 4px" x-show="quiz.active">Gelten ab dem nächsten Quiz.</p>
+          <div class="ui-field">
+            <label id="qz-mode">Frage</label>
+            <div class="ui-seg" role="radiogroup" aria-labelledby="qz-mode">
+              <template x-for="(label, id) in quiz.options.modes" :key="id">
+                <button type="button" role="radio" :aria-checked="quiz.config.mode === id ? 'true' : 'false'" :class="quiz.config.mode === id && 'on'"
+                        @click="quizSet({ mode: id })" x-text="label"></button>
+              </template>
             </div>
           </div>
-        </div>
+          <div class="ui-field">
+            <label for="qz-n">Fragen pro Quiz</label>
+            <select id="qz-n" class="ui-inp" style="max-width:200px" @change="quizSet({ questions: Number($event.target.value) })">
+              <template x-for="n in quiz.options.questions" :key="n">
+                <option :value="n" :selected="quiz.config.questions === n" x-text="n ? n : 'endlos'"></option>
+              </template>
+            </select>
+          </div>
+          <div class="ui-field">
+            <label for="qz-remind">Erinnerung</label>
+            <select id="qz-remind" class="ui-inp" @change="quizSet({ remind_seconds: Number($event.target.value) })">
+              <template x-for="n in quiz.options.remind_seconds" :key="n">
+                <option :value="n" :selected="quiz.config.remind_seconds === n" x-text="n ? 'nach ' + n + ' s ohne Antwort wiederholen' : 'aus'"></option>
+              </template>
+            </select>
+          </div>
+          <div class="ui-srow">
+            <div><b>Bild auf dem Pixoo</b><p class="ui-hint">Zeigt zur Frage das Bild des gesuchten Buchstabens.</p></div>
+            <label class="ui-switch"><input type="checkbox" role="switch" :checked="quiz.config.hint_image" @change="quizSet({ hint_image: $event.target.checked })" aria-label="Bild auf dem Pixoo zeigen"><span class="tr"></span></label>
+          </div>
+        </section>
 
-        <div class="card bg-base-100 shadow">
-          <div class="card-body p-4 sm:p-6 gap-2">
-            <h3 class="font-bold">Verlauf</h3>
-            <p class="text-sm opacity-60" x-show="!quiz.history.length">Noch kein Quiz gespielt.</p>
-            <div class="overflow-x-auto" x-show="quiz.history.length">
-              <table class="table table-sm">
-                <thead><tr><th>Wann</th><th>Frage</th><th>Richtig</th><th>Schwer</th><th>Ende</th></tr></thead>
-                <tbody>
-                  <template x-for="(h, i) in quiz.history" :key="i + '-' + h.started">
-                    <tr>
-                      <td class="whitespace-nowrap" x-text="quizWhen(h)"></td>
-                      <td x-text="quiz.options.modes[h.mode] || h.mode"></td>
-                      <td class="whitespace-nowrap" x-text="h.correct + ' von ' + h.answered + ' (' + h.first_try + ' beim 1. Mal)'"></td>
-                      <td x-text="(h.hard || []).join(' ') || '–'"></td>
-                      <td class="whitespace-nowrap" x-text="quizReason(h.reason)"></td>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
+        <section class="ui-card ui-scard" aria-labelledby="qz-let">
+          <h3 id="qz-let"><span x-html="ui.ic.grid" aria-hidden="true"></span>Buchstaben
+            <span class="ui-sp"></span>
+            <button type="button" class="ui-btn xs ui-btn-ghost" x-show="quiz.config.letters.length" @click="quizSet({ letters: [] })">Alle</button>
+          </h3>
+          <p class="ui-hint" style="margin:-2px 0 8px" x-text="quizLettersLabel() + '. Antippen, um nur bestimmte abzufragen.'"></p>
+          <div class="ui-quiz-letters" role="group" aria-label="Buchstaben für das Quiz">
+            <template x-for="l in quiz.alphabet" :key="l">
+              <button type="button" :aria-pressed="quiz.config.letters.includes(l) ? 'true' : 'false'"
+                      :class="quiz.config.letters.includes(l) ? 'on' : (quiz.available[l] ? '' : 'na')"
+                      :disabled="!quiz.available[l] && !quiz.config.letters.includes(l)"
+                      :title="quiz.available[l] ? quiz.available[l] + (quiz.available[l] === 1 ? ' Eintrag' : ' Einträge') : 'kein Wort und kein Geräusch'"
+                      @click="quizToggleLetter(l)" x-text="l"></button>
+            </template>
           </div>
-        </div>
+          <p class="ui-hint" style="margin-top:10px" x-show="quizMissingLetters().length">
+            <span x-text="quizMissingLetters().join(' ') + (quizMissingLetters().length === 1 ? ' hat noch kein Wort und kein Geräusch und kann' : ' haben noch kein Wort und kein Geräusch und können') + ' nicht abgefragt werden.'"></span>
+            <button type="button" class="ui-link" @click="go('letters')">In Buchstaben anlegen</button>
+          </p>
+        </section>
       </div>
+
+      <section class="ui-card ui-scard" style="margin-top:16px" aria-labelledby="qz-hist">
+        <h3 id="qz-hist"><span x-html="ui.ic.chart" aria-hidden="true"></span>Verlauf</h3>
+        <p class="ui-hint" x-show="!quiz.history.length">Noch kein Quiz gespielt.</p>
+        <div class="ui-quiz-hist" x-show="quiz.history.length">
+          <template x-for="(h, i) in quiz.history" :key="i + '-' + h.started">
+            <div class="row">
+              <span class="when num" x-text="quizWhen(h)"></span>
+              <span class="mode" x-text="quiz.options.modes[h.mode] || h.mode"></span>
+              <span class="score">
+                <span class="bar" aria-hidden="true"><i :style="'width:' + (h.answered ? Math.round(100 * h.correct / h.answered) : 0) + '%'"></i></span>
+                <span class="num" x-text="h.answered ? h.correct + ' von ' + h.answered + ' richtig · ' + h.first_try + ' beim 1. Mal' : 'keine Antwort'"></span>
+              </span>
+              <span class="hard"><span class="ui-faint" x-show="(h.hard || []).length">Schwer:</span><template x-for="l in (h.hard || [])" :key="l"><i x-text="l"></i></template></span>
+              <span class="end ui-faint" x-text="quizReason(h.reason)"></span>
+            </div>
+          </template>
+        </div>
+      </section>
     </div>
 
     <!-- ═══ ÜBERSICHT TAB (FUNK-42): what the child played, from the progress counters ═══ -->
     <div x-show="tab === 'overview'" x-cloak>
       <div class="max-w-6xl mx-auto flex flex-col gap-4">
-        <div class="flex flex-wrap items-end gap-3 px-1">
-          <div class="mr-auto">
-            <h2 class="text-2xl font-black">Übersicht</h2>
-            <div class="text-sm opacity-70 flex flex-wrap items-center gap-x-3">
-              <span x-text="dash ? 'Gezählt seit ' + progDate(dash.since) : 'Lade …'"></span>
-              <span class="dash-live" x-show="dashLive()"><i></i>spielt gerade</span>
-            </div>
-          </div>
-          <div class="join" role="radiogroup" aria-label="Zeitraum">
+        <div class="ui-bar" style="margin:0">
+          <span class="ui-faint ui-sum" style="margin-left:0;display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px">
+            <span x-text="dash ? 'Gezählt seit ' + progDate(dash.since) : 'Lade …'"></span>
+            <span class="dash-live" x-show="dashLive()"><i></i>spielt gerade</span>
+          </span>
+          <span class="ui-sp"></span>
+          <div class="ui-seg" role="radiogroup" aria-label="Zeitraum">
             <template x-for="r in dashRanges" :key="r.id">
-              <button type="button" class="btn btn-sm join-item" role="radio" :aria-checked="dashRange === r.id ? 'true' : 'false'"
-                      :class="dashRange === r.id ? 'btn-primary' : 'bg-base-100'" @click="dashRange = r.id; dashHover = -1" x-text="r.label"></button>
+              <button type="button" role="radio" :aria-checked="dashRange === r.id ? 'true' : 'false'" :class="dashRange === r.id && 'on'"
+                      @click="dashRange = r.id; dashHover = -1" x-text="r.label"></button>
             </template>
           </div>
         </div>
@@ -3477,6 +3518,16 @@ function funkeykid() {
       if (!chosen.length) return 'alle mit Wort oder Geräusch (' + n + ')';
       return chosen.length + ' gewählt: ' + chosen.join(' ');
     },
+    quizReadyLine() {                       // FUNK-92
+      const c = this.quiz.config, modes = this.quiz.options.modes || {};
+      const n = c.questions ? c.questions + ' Fragen' : 'endlos';
+      return `${modes[c.mode] || c.mode || ''} · ${n} · ${this.quizLettersLabel()}`;
+    },
+    quizProgress() {                        // finished questions: answered right or revealed; a wrong try does not count
+      const q = this.quiz.session;
+      return q && q.questions ? Math.min(100, Math.round(100 * ((q.correct || 0) + (q.revealed || 0)) / q.questions)) : 0;
+    },
+    quizMissingLetters() { return (this.quiz.alphabet || []).filter(l => !this.quiz.available[l]); },
     quizSummary(h) {
       if (!h) return '';
       const head = h.answered ? h.correct + ' von ' + h.answered + ' richtig, ' + h.first_try + ' beim ersten Mal' : 'Keine Frage beantwortet';

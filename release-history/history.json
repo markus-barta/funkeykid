@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-28T19:23:23Z",
+  "generated_at": "2026-11-28T19:38:00Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261128192321.0.0.json",
+        "source": "release-notes/261128193757.0.0.json",
+        "snapshot_sha256": "c0c265ba264d071696a87c71fcc7ed073e74bc872da815df410312a9f9443e20",
+        "captured_at": "2026-11-28T19:37:57Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-93",
+            "pill_en": "Keyboard page polished",
+            "pill_de": "Tastatur-Seite poliert",
+            "benefit_en": "The keyboard page uses the same buttons, fields and labels as the rest of the app, so it feels like one tool.",
+            "benefit_de": "Die Tastatur-Seite nutzt dieselben Knöpfe, Felder und Kennzeichen wie der Rest der App und fühlt sich wie ein Werkzeug an.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Keyboard page polished",
+        "intro": ""
+      },
+      "version": "261128193757.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 33,
+      "state": "reserved",
+      "reserved_at": "2026-11-28T19:37:57Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Keyboard page polished",
+      "tickets": [
+        "FUNK-93"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261128192321.0.0:release-notes/261128192321.0.0.json",
         "snapshot_sha256": "3099c93a679f39b0ef1eede0482323192c9897e4183d82f5745e489cc9e7e999",
         "captured_at": "2026-11-28T19:23:21Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261128192321.0.0",
-      "tag": "",
+      "tag": "v261128192321.0.0",
       "release_channel": "stable",
       "release_sequence": 32,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-28T19:23:21Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-28T19:24:37Z",
       "published_at": null,
       "headline": "Quiz page redesigned",
       "tickets": [
         "FUNK-92"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "d1ff83de12e3676590c9a94ba0f73c64c18eafe8",
+          "subject": "feat: Quiz page in the new design (FUNK-92) (#37)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-92"
+          ],
+          "at": "2026-11-28T20:24:30+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-92",
+              "pill_en": "Quiz page redesigned",
+              "pill_de": "Quiz-Seite neu gestaltet",
+              "benefit_en": "The quiz page looks like the rest of the app, shows the running quiz clearly and says why some letters cannot be asked.",
+              "benefit_de": "Die Quiz-Seite sieht aus wie der Rest der App, zeigt das laufende Quiz klar und sagt, warum manche Buchstaben nicht abgefragt werden können.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "d1ff83de12e3676590c9a94ba0f73c64c18eafe8",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/d1ff83de12e3676590c9a94ba0f73c64c18eafe8",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -2394,7 +2466,7 @@
     }
   ],
   "pending": {
-    "base_version": "261128192321.0.0",
+    "base_version": "261128193757.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

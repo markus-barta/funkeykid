@@ -850,7 +850,7 @@
 </head>
 <body class="min-h-screen bg-base-200">
 
-<div x-data="funkeykid()" x-init="init()" class="ui-app" @keydown.window="onKeyGlobal($event)"
+<div x-data="funkeykid()" class="ui-app" @keydown.window="onKeyGlobal($event)"
      x-effect="const sh = $root.querySelector('.ui-shell'), bn = $root.querySelector('.ui-bnav'), ed2 = $root.querySelector('.ui-ed');
                const ac = $root.querySelector('.ui-ac'), to = $root.querySelector('.ui-toast'), open = !!dlg;
                /* the topmost modal layer is the only live one (FUNK-80 dialog > FUNK-85 voice picker > FUNK-94 import);
@@ -5668,7 +5668,7 @@ function funkeykid() {
       });
     },
 
-    async init() {
+    async init() {                            // Alpine calls this itself: never add x-init="init()" too (FUNK-96: it ran twice)
       this.$watch('ed?.sel', (n, o) => { if (n !== o) { this.plStop(); this._edPendingPlay = null; } });
       // Load version info
       try {

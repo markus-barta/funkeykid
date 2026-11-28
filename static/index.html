@@ -524,6 +524,18 @@
     .ui-danger-line { color: var(--ui-err); border-color: rgba(255,97,112,.4); }
     .ui-danger-line:hover { background: var(--ui-err-soft); }
     select.ui-inp { cursor: pointer; }
+    /* FUNK-93: Tastatur controls */
+    .ui-ctitle { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 16px; font-weight: 750; }
+    .ui-inp.sm { height: 34px; border-radius: 10px; font-size: 13px; padding: 0 10px; width: auto; }
+    .ui-btn.dashed { border-style: dashed; }
+    .ui-btn-ghost.danger { color: var(--ui-err); } .ui-btn-ghost.danger:hover { background: var(--ui-err-soft); }
+    .ui-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 650;
+      background: var(--ui-s3); color: var(--ui-tx2); border: 1px solid transparent; white-space: nowrap; }
+    .ui-badge.text-left { white-space: normal; line-height: 1.35; border-radius: 10px; }
+    .ui-badge.pri { background: var(--ui-pri-soft); color: #d4ceff; }
+    .ui-badge.ok { background: rgba(62,207,142,.14); color: #8ce8bf; }
+    .ui-badge.warn { background: rgba(245,185,65,.14); color: var(--ui-warn); }
+    .ui-badge.line { background: none; border-color: var(--ui-line2); }
     /* FUNK-92: Quiz */
     .ui-quiz-st { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
     .ui-quiz-st.on { border-color: var(--ui-pri-line); box-shadow: 0 0 0 1px var(--ui-pri-line) inset; }
@@ -1478,13 +1490,13 @@
     <div x-show="tab === 'test'" x-cloak>
       <!-- Key map (FUNK-62) on a drawn keyboard, per keyboard profile (FUNK-63) -->
       <div class="max-w-6xl mx-auto mb-6 flex flex-col gap-4">
-        <div class="card bg-base-100 shadow">
+        <div class="ui-card">
           <div class="card-body p-4 gap-2">
             <div class="flex flex-wrap items-center gap-3">
-              <h2 class="card-title">Tastenbelegung</h2>
+              <h2 class="ui-ctitle">Tastenbelegung</h2>
               <div class="flex items-center gap-2 min-w-0 max-w-full">
                 <label for="kb-profile" class="text-sm font-semibold">Tastatur</label>
-                <select id="kb-profile" class="select select-bordered select-sm min-w-0" style="max-width: 100%" @change="kbActivate($event.target.value)">
+                <select id="kb-profile" class="ui-inp sm min-w-0" style="max-width: 100%" @change="kbActivate($event.target.value)">
                   <option value="default" :selected="kb.selected === 'default'" x-text="'Standard: ' + (kb.default_name || '')"></option>
                   <optgroup label="Eingebaut">
                     <template x-for="p in kb.profiles.filter(p => p.kind !== 'custom')" :key="p.id">
@@ -1498,14 +1510,14 @@
                   </optgroup>
                 </select>
               </div>
-              <span class="badge" :class="hw.connected ? 'badge-success badge-outline' : 'badge-ghost'"
+              <span class="ui-badge" :class="hw.connected ? 'ok' : ''"
                     x-text="hw.connected ? 'Tastatur verbunden' : 'keine Tastatur verbunden'"></span>
               <div class="flex-1"></div>
-              <button type="button" class="btn btn-sm" :class="kmLearn ? 'btn-primary' : 'btn-outline'"
+              <button type="button" class="ui-btn sm" :class="kmLearn ? 'ui-btn-pri' : 'ui-btn-line'"
                       @click="kmLearn = !kmLearn" :aria-pressed="kmLearn ? 'true' : 'false'">
                 Lernmodus <span x-text="kmLearn ? 'an' : 'aus'"></span>
               </button>
-              <button type="button" class="btn btn-sm btn-ghost" @click="kbManage = !kbManage"
+              <button type="button" class="ui-btn sm ui-btn-ghost" @click="kbManage = !kbManage"
                       :aria-expanded="kbManage ? 'true' : 'false'">Tastaturen verwalten</button>
             </div>
             <p class="text-sm opacity-70" x-show="kbProfile?.hint" x-text="kbProfile?.hint"></p>
@@ -1515,31 +1527,31 @@
         </div>
 
         <!-- Keyboard profiles: use, duplicate, rename, delete -->
-        <div class="card bg-base-100 shadow" x-show="kbManage" x-cloak>
+        <div class="ui-card" x-show="kbManage" x-cloak>
           <div class="card-body p-4 gap-3">
             <h3 class="font-semibold">Sprache und Standard-Tastatur</h3>
             <div class="flex flex-wrap items-end gap-4 rounded-box bg-base-200 p-3">
               <label class="form-control">
                 <span class="label-text text-sm">Sprache der Tastatur</span>
-                <select id="kb-language" class="select select-bordered select-sm" @change="kbSetLanguage({ language: $event.target.value })">
+                <select id="kb-language" class="ui-inp sm" @change="kbSetLanguage({ language: $event.target.value })">
                   <template x-for="(label, id) in kb.languages" :key="id"><option :value="id" :selected="id === kb.language" x-text="label"></option></template>
                 </select>
               </label>
               <label class="form-control">
                 <span class="label-text text-sm">»Standard« ist eine</span>
-                <select id="kb-family" class="select select-bordered select-sm" @change="kbSetLanguage({ family: $event.target.value })">
+                <select id="kb-family" class="ui-inp sm" @change="kbSetLanguage({ family: $event.target.value })">
                   <template x-for="(label, id) in kb.families" :key="id"><option :value="id" :selected="id === kb.family" x-text="label"></option></template>
                 </select>
               </label>
-              <label class="label cursor-pointer gap-2">
-                <input id="kb-numpad" type="checkbox" class="toggle toggle-sm toggle-primary" :checked="kb.numpad" @change="kbSetLanguage({ numpad: $event.target.checked })">
-                <span class="label-text">mit Ziffernblock</span>
+              <label class="ui-switch">
+                <input id="kb-numpad" type="checkbox" role="switch" :checked="kb.numpad" @change="kbSetLanguage({ numpad: $event.target.checked })"><span class="tr"></span>
+                <span>mit Ziffernblock</span>
               </label>
               <p class="text-sm" style="flex: 1 1 260px">Die Sprache legt fest, welcher Buchstabe zu einer Taste gehört (Deutsch: Z und Y getauscht, Ü Ö Ä sind Buchstaben). »Standard« ist jetzt <strong x-text="kb.default_name"></strong>. Ziffern auf dem Ziffernblock spielen die Nummern.</p>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="font-semibold">Tastaturen</h3>
-              <button type="button" class="btn btn-sm btn-outline" @click="$refs.kbImportFile.click()">Tastatur importieren (JSON)</button>
+              <button type="button" class="ui-btn sm ui-btn-line" @click="$refs.kbImportFile.click()">Tastatur importieren (JSON)</button>
               <input x-ref="kbImportFile" type="file" accept="application/json,.json" class="hidden" tabindex="-1" aria-hidden="true" @change="kbImport($event)">
             </div>
             <div class="grid gap-3" style="grid-template-columns: repeat(auto-fill, minmax(260px, 1fr))">
@@ -1554,17 +1566,17 @@
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-semibold" x-text="p.name"></span>
-                    <span class="badge badge-sm" x-text="p.kind === 'custom' ? 'Eigene' : 'Eingebaut'"></span>
-                    <span class="badge badge-sm badge-primary" x-show="p.id === km.profile">aktiv</span>
-                    <span class="badge badge-sm badge-outline" x-show="p.id === kb.default">Standard</span>
+                    <span class="ui-badge" x-text="p.kind === 'custom' ? 'Eigene' : 'Eingebaut'"></span>
+                    <span class="ui-badge pri" x-show="p.id === km.profile">aktiv</span>
+                    <span class="ui-badge line" x-show="p.id === kb.default">Standard</span>
                   </div>
                   <p class="text-xs opacity-70" x-text="p.note"></p>
                   <div class="flex flex-wrap gap-1 mt-auto">
-                    <button type="button" class="btn btn-xs btn-primary" x-show="p.id !== km.profile" @click="kbActivate(p.id)">Verwenden</button>
-                    <button type="button" class="btn btn-xs btn-outline" @click="kbDuplicate(p)">Duplizieren</button>
-                    <a class="btn btn-xs btn-ghost" :href="'/api/keyboards/' + encodeURIComponent(p.id) + '/export'" :download="'funkeykid-' + p.id + '.json'">Exportieren</a>
-                    <button type="button" class="btn btn-xs btn-ghost" x-show="p.kind === 'custom'" @click="kbRename(p)">Umbenennen</button>
-                    <button type="button" class="btn btn-xs btn-ghost text-error" x-show="p.kind === 'custom'" @click="kbDelete(p)">Löschen</button>
+                    <button type="button" class="ui-btn xs ui-btn-pri" x-show="p.id !== km.profile" @click="kbActivate(p.id)">Verwenden</button>
+                    <button type="button" class="ui-btn xs ui-btn-line" @click="kbDuplicate(p)">Duplizieren</button>
+                    <a class="ui-btn xs ui-btn-ghost" :href="'/api/keyboards/' + encodeURIComponent(p.id) + '/export'" :download="'funkeykid-' + p.id + '.json'">Exportieren</a>
+                    <button type="button" class="ui-btn xs ui-btn-ghost" x-show="p.kind === 'custom'" @click="kbRename(p)">Umbenennen</button>
+                    <button type="button" class="ui-btn xs ui-btn-ghost danger" x-show="p.kind === 'custom'" @click="kbDelete(p)">Löschen</button>
                   </div>
                 </article>
               </template>
@@ -1607,13 +1619,13 @@
             <div class="text-sm" x-show="kmLast">
               Zuletzt gedrückt: <code class="kbd kbd-sm" x-text="kmLast?.id"></code>
               → <span x-text="kmLastText()"></span>
-              <span class="badge badge-warning badge-sm" x-show="kmLast && !kbInPicture(kmLast)">nicht im Bild</span>
-              <button type="button" class="btn btn-xs btn-ghost" x-show="!kmLearn && kmLast?.id" @click="kbSelectId(kmLast.id)">belegen</button>
+              <span class="ui-badge warn" x-show="kmLast && !kbInPicture(kmLast)">nicht im Bild</span>
+              <button type="button" class="ui-btn xs ui-btn-ghost" x-show="!kmLearn && kmLast?.id" @click="kbSelectId(kmLast.id)">belegen</button>
             </div>
             <div class="flex flex-wrap items-center gap-2" x-show="(km.seen_unassigned || []).length">
               <span class="text-sm font-semibold">Gedrückt, aber ohne Wirkung:</span>
               <template x-for="u in km.seen_unassigned" :key="u.id">
-                <button type="button" class="btn btn-xs btn-outline border-dashed" @click="kbSelectId(u.id)" x-text="kbNameFor(u.id)"></button>
+                <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(u.id)" x-text="kbNameFor(u.id)"></button>
               </template>
             </div>
             <div x-show="Object.keys(km.map || {}).length">
@@ -1623,8 +1635,8 @@
                   <li class="flex flex-wrap items-center gap-2 text-sm">
                     <code class="kbd kbd-sm" x-text="kid"></code>
                     <span x-text="(km.describe || {})[kid]"></span>
-                    <button type="button" class="btn btn-xs btn-ghost" @click="kbSelectId(kid)">Bearbeiten</button>
-                    <button type="button" class="btn btn-xs btn-ghost" @click="kmReset(kid)">Zurücksetzen</button>
+                    <button type="button" class="ui-btn xs ui-btn-ghost" @click="kbSelectId(kid)">Bearbeiten</button>
+                    <button type="button" class="ui-btn xs ui-btn-ghost" @click="kmReset(kid)">Zurücksetzen</button>
                   </li>
                 </template>
               </ul>
@@ -1632,7 +1644,7 @@
           </div>
 
           <!-- Selected key -->
-          <aside class="card bg-base-100 shadow min-w-0" style="flex: 1 1 340px" aria-label="Ausgewählte Taste">
+          <aside class="ui-card min-w-0" style="flex: 1 1 340px" aria-label="Ausgewählte Taste">
             <div class="card-body p-4 gap-3">
               <p class="text-sm opacity-70" x-show="!kmSel && !kbSelSlot">Noch keine Taste ausgewählt. Tipp eine Taste im Bild an oder drück sie im Lernmodus.</p>
               <div class="flex gap-3 items-center" x-show="kmSel || kbSelSlot">
@@ -1643,9 +1655,9 @@
                 <div class="flex flex-col gap-1 min-w-0">
                   <h3 class="text-lg font-bold leading-tight" x-text="kbSelKey()?.name || ('Taste ' + (kmSel || ''))"></h3>
                   <div class="text-sm">Sendet <code class="kbd kbd-sm" x-text="kbSelCode()"></code></div>
-                  <span class="badge badge-sm self-start py-1 leading-tight text-left" style="height: auto; white-space: normal" x-show="kbSelBadge()"
-                        :class="(km.seen_codes || []).includes(kbSelKey()?.code) ? 'badge-success' : 'badge-warning'" x-text="kbSelBadge()"></span>
-                  <span class="badge badge-sm badge-ghost self-start" x-show="kmSel && !kbSelSlot">nicht im Bild</span>
+                  <span class="ui-badge self-start text-left" style="height: auto; white-space: normal" x-show="kbSelBadge()"
+                        :class="(km.seen_codes || []).includes(kbSelKey()?.code) ? 'ok' : 'warn'" x-text="kbSelBadge()"></span>
+                  <span class="ui-badge self-start" x-show="kmSel && !kbSelSlot">nicht im Bild</span>
                 </div>
               </div>
               <p class="text-sm rounded-box bg-base-200 p-3" x-show="kbSelFixed()" x-text="kbSelFixed()"></p>
@@ -1654,11 +1666,11 @@
                 <div class="text-sm opacity-70" x-text="kmSelInfo()"></div>
                 <div class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 p-3" x-show="kbSuggest()">
                   <span class="text-sm">Vorschlag: <strong x-text="kbSuggestText()"></strong></span>
-                  <button type="button" class="btn btn-xs btn-primary" @click="kbApplySuggest()">Übernehmen</button>
+                  <button type="button" class="ui-btn xs ui-btn-pri" @click="kbApplySuggest()">Übernehmen</button>
                 </div>
                 <div class="flex flex-wrap gap-2" role="group" aria-label="Was passiert beim Drücken?">
                   <template x-for="o in kmOptions" :key="o.id">
-                    <button type="button" class="btn btn-sm" :class="kmEdit.action === o.id ? 'btn-primary' : 'btn-ghost border-base-300'"
+                    <button type="button" class="ui-btn sm" :class="kmEdit.action === o.id ? 'ui-btn-pri' : 'ui-btn-line'"
                             @click="kmEdit.action = o.id" :aria-pressed="kmEdit.action === o.id ? 'true' : 'false'" x-text="o.label"></button>
                   </template>
                 </div>
@@ -1666,20 +1678,20 @@
                 <div x-show="kmEdit.action === 'none'" class="text-sm opacity-80">Die Taste bleibt still. Der Rechner sieht sie auch nicht: Die Tastatur gehört exklusiv funkeykid.</div>
                 <label class="form-control max-w-xs" x-show="kmEdit.action === 'letter'">
                   <span class="label-text">Spielt den Inhalt von</span>
-                  <select class="select select-bordered select-sm" x-model="kmEdit.letter">
+                  <select class="ui-inp sm" x-model="kmEdit.letter">
                     <template x-for="l in km.letters" :key="l"><option :value="l" x-text="l"></option></template>
                   </select>
                 </label>
                 <label class="form-control max-w-xs" x-show="kmEdit.action === 'func'">
                   <span class="label-text">Funktion</span>
-                  <select class="select select-bordered select-sm" x-model="kmEdit.func">
+                  <select class="ui-inp sm" x-model="kmEdit.func">
                     <template x-for="fid in Object.keys(km.functions || {})" :key="fid"><option :value="fid" x-text="km.functions[fid]"></option></template>
                   </select>
                 </label>
                 <div class="flex flex-wrap gap-3 items-end" x-show="kmEdit.action === 'sound' || kmEdit.action === 'imgsound'">
                   <label class="form-control">
                     <span class="label-text">Geräusch (aus »Dateien«)</span>
-                    <select class="select select-bordered select-sm max-w-xs" x-model="kmEdit.file">
+                    <select class="ui-inp sm max-w-xs" x-model="kmEdit.file">
                       <template x-for="f in sounds" :key="f"><option :value="f" x-text="f"></option></template>
                     </select>
                   </label>
@@ -1691,7 +1703,7 @@
                 <div class="flex flex-wrap gap-3 items-end" x-show="kmEdit.action === 'imgsound'">
                   <label class="form-control">
                     <span class="label-text">Bild auf dem Pixoo</span>
-                    <select class="select select-bordered select-sm max-w-xs" x-model="kmEdit.image">
+                    <select class="ui-inp sm max-w-xs" x-model="kmEdit.image">
                       <template x-for="f in images" :key="f"><option :value="f" x-text="f"></option></template>
                     </select>
                   </label>
@@ -1702,8 +1714,8 @@
                   </label>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <button type="button" class="btn btn-sm btn-primary" @click="kmSave()">Speichern</button>
-                  <button type="button" class="btn btn-sm btn-outline" @click="kmTry()">Ausprobieren</button>
+                  <button type="button" class="ui-btn sm ui-btn-pri" @click="kmSave()">Speichern</button>
+                  <button type="button" class="ui-btn sm ui-btn-line" @click="kmTry()">Ausprobieren</button>
                 </div>
                 <p class="text-xs opacity-60" x-text="'Gilt für »' + (km.profile_name || '') + '« in allen Sets.'"></p>
               </div>
@@ -1715,7 +1727,7 @@
                   <label class="form-control"><span class="label-text text-xs">Beschriftung (Mitte)</span>
                     <input type="text" maxlength="12" class="input input-bordered input-sm" x-model="kbKeyEdit.label"></label>
                   <label class="form-control"><span class="label-text text-xs">Symbol</span>
-                    <select class="select select-bordered select-sm" x-model="kbKeyEdit.icon">
+                    <select class="ui-inp sm" x-model="kbKeyEdit.icon">
                       <option value="">kein Symbol</option>
                       <template x-for="ic in kb.icons" :key="ic"><option :value="ic" x-text="kbIconNames[ic] || ic"></option></template>
                     </select></label>
@@ -1733,14 +1745,14 @@
                     <input type="text" maxlength="60" class="input input-bordered input-sm font-mono" x-model="kbKeyEdit.code"></label>
                 </div>
                 <div class="flex flex-wrap gap-2 mt-3">
-                  <button type="button" class="btn btn-sm btn-primary" @click="kbSaveKey()">Taste speichern</button>
-                  <button type="button" class="btn btn-sm btn-outline" x-show="kmLast?.id && kmLast.id !== kbSelKey()?.code"
+                  <button type="button" class="ui-btn sm ui-btn-pri" @click="kbSaveKey()">Taste speichern</button>
+                  <button type="button" class="ui-btn sm ui-btn-line" x-show="kmLast?.id && kmLast.id !== kbSelKey()?.code"
                           @click="kbTakeCode()" x-text="'Code übernehmen: ' + (kmLast?.id || '')"></button>
                 </div>
                 <p class="text-xs opacity-60 mt-2">»Code übernehmen« setzt den Code der zuletzt gedrückten Taste. Die Belegung hängt am Code: ein neuer Code bringt dessen Belegung mit.</p>
               </details>
 
-              <button type="button" class="btn btn-sm btn-ghost self-start" x-show="kmSel || kbSelSlot" @click="kmSel = null; kbSelSlot = null">Schließen</button>
+              <button type="button" class="ui-btn sm ui-btn-ghost self-start" x-show="kmSel || kbSelSlot" @click="kmSel = null; kbSelSlot = null">Schließen</button>
             </div>
           </aside>
         </div>
@@ -1810,7 +1822,7 @@
         </div>
       </div></div>
       <div class="flex justify-center mt-6 gap-6" x-show="lastTestLetter">
-        <div class="card bg-base-100 shadow p-4 text-center">
+        <div class="ui-card p-4 text-center">
           <div class="text-6xl font-black" x-text="lastTestLetter" :style="'color:' + randomColor(lastTestLetter)"></div>
           <div class="text-lg mt-1" x-text="lastTestWord"></div>
         </div>

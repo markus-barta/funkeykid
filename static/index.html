@@ -536,6 +536,13 @@
     .ui-badge.ok { background: rgba(62,207,142,.14); color: #8ce8bf; }
     .ui-badge.warn { background: rgba(245,185,65,.14); color: var(--ui-warn); }
     .ui-badge.line { background: none; border-color: var(--ui-line2); }
+    /* FUNK-95: meters (a styled <progress>, kept for its semantics) */
+    progress.ui-meter { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: 99px; background: var(--ui-s3); overflow: hidden; color: var(--ui-ok); }
+    progress.ui-meter::-webkit-progress-bar { background: var(--ui-s3); border-radius: 99px; }
+    progress.ui-meter::-webkit-progress-value { background: var(--ui-ok); border-radius: 99px; }
+    progress.ui-meter::-moz-progress-bar { background: var(--ui-ok); border-radius: 99px; }
+    progress.ui-meter.warn::-webkit-progress-value { background: var(--ui-warn); }
+    progress.ui-meter.warn::-moz-progress-bar { background: var(--ui-warn); }
     /* FUNK-94: Set importieren */
     .ui-sheet-f { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--ui-line); }
     .ui-imp-err { margin: 0; padding: 0 18px 10px; font-size: 13px; font-weight: 600; color: var(--ui-err); }
@@ -1232,7 +1239,7 @@
           </div>
         </div>
 
-        <div class="alert alert-error" x-show="dashError" x-text="'Übersicht: ' + dashError"></div>
+        <div class="ui-errbox" style="margin-top:0" role="alert" x-show="dashError" x-text="'Übersicht: ' + dashError"></div>
         <div class="dash-empty" x-show="dash && dashEmpty()">
           <div class="font-bold">Noch nichts gezählt</div>
           <div class="text-sm opacity-80">Sobald auf der Tastatur gespielt wird, füllt sich diese Übersicht, live und ohne Neuladen. Die Testtasten hier auf der Seite zählen nicht.</div>
@@ -1253,14 +1260,14 @@
         </div>
 
         <div class="grid gap-4 lg:grid-cols-2">
-          <div class="card bg-base-100 shadow min-w-0">
+          <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
               <div class="flex flex-wrap items-center gap-2">
                 <h3 class="font-bold mr-auto">Die letzten 30 Tage</h3>
-                <div class="join" role="radiogroup" aria-label="Was der Verlauf zeigt">
+                <div class="ui-seg" role="radiogroup" aria-label="Was der Verlauf zeigt">
                   <template x-for="m in dashMetrics" :key="m.id">
-                    <button type="button" class="btn btn-xs join-item" role="radio" :aria-checked="dashMetric === m.id ? 'true' : 'false'"
-                            :class="dashMetric === m.id ? 'btn-neutral' : 'btn-ghost'" @click="dashMetric = m.id" x-text="m.label"></button>
+                    <button type="button" role="radio" :aria-checked="dashMetric === m.id ? 'true' : 'false'"
+                            :class="dashMetric === m.id && 'on'" @click="dashMetric = m.id" x-text="m.label"></button>
                   </template>
                 </div>
               </div>
@@ -1285,7 +1292,7 @@
             </div>
           </div>
 
-          <div class="card bg-base-100 shadow min-w-0">
+          <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-3">
               <div class="flex items-baseline gap-2">
                 <h3 class="font-bold mr-auto">Welche Tasten?</h3>
@@ -1314,11 +1321,11 @@
         </div>
 
         <div class="grid gap-4 lg:grid-cols-2">
-          <div class="card bg-base-100 shadow min-w-0">
+          <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
               <div class="flex items-center gap-2">
                 <h3 class="font-bold mr-auto" x-text="dashAll ? 'Alle Tasten' : 'Am meisten gedrückt'"></h3>
-                <button type="button" class="btn btn-xs btn-ghost" @click="dashAll = !dashAll" x-text="dashAll ? 'Nur die Top 10' : 'Alle 40 zeigen'"></button>
+                <button type="button" class="ui-btn xs ui-btn-ghost" @click="dashAll = !dashAll" x-text="dashAll ? 'Nur die Top 10' : 'Alle 40 zeigen'"></button>
               </div>
               <div class="overflow-x-auto" x-show="dashTop().length">
                 <table class="table table-sm dash-table">
@@ -1333,7 +1340,7 @@
                         <td class="dash-hide-sm"><div class="dash-mbar"><i :style="'width:' + row.w + '%'"></i></div></td>
                         <td class="text-right tabular-nums whitespace-nowrap" x-text="row.asked ? row.right + '/' + row.asked : '–'"></td>
                         <td class="text-right tabular-nums whitespace-nowrap" x-text="row.asked ? row.pct + ' %' : '–'"></td>
-                        <td><span class="badge badge-success badge-sm dash-hide-sm" x-show="row.learned">gelernt</span><span class="dash-dot dash-show-sm" x-show="row.learned" title="gelernt" aria-label="gelernt"></span></td>
+                        <td><span class="ui-badge ok dash-hide-sm" x-show="row.learned">gelernt</span><span class="dash-dot dash-show-sm" x-show="row.learned" title="gelernt" aria-label="gelernt"></span></td>
                       </tr>
                     </template>
                   </tbody>
@@ -1343,7 +1350,7 @@
             </div>
           </div>
 
-          <div class="card bg-base-100 shadow min-w-0">
+          <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
               <h3 class="font-bold">Letzte Sitzungen</h3>
               <ul class="dash-sessions">
@@ -1360,9 +1367,9 @@
               </ul>
               <div class="text-sm opacity-60" x-show="dash && !dash.recent.length">Noch keine Sitzung.</div>
               <div class="flex flex-wrap gap-2 mt-2">
-                <a class="btn btn-sm btn-outline gap-1.5" href="/api/progress/sessions.csv" download>
+                <a class="ui-btn sm ui-btn-line" href="/api/progress/sessions.csv" download>
                   <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>Sitzungen (CSV)</a>
-                <a class="btn btn-sm btn-outline gap-1.5" href="/api/progress/letters.csv" download>
+                <a class="ui-btn sm ui-btn-line" href="/api/progress/letters.csv" download>
                   <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>Tasten (CSV)</a>
               </div>
               <p class="text-xs opacity-50">Sitzungen der letzten 90 Tage und die Summen jeder Taste, mit Semikolon getrennt: öffnen sich in Excel und Numbers.</p>
@@ -2163,7 +2170,7 @@
       <div class="grid md:grid-cols-2 gap-3 mb-4">
 
         <!-- ElevenLabs -->
-        <div class="card bg-base-100 shadow">
+        <div class="ui-card">
           <div class="card-body p-4">
             <div class="flex items-center justify-between mb-2">
               <div class="flex items-center gap-2">
@@ -2174,11 +2181,10 @@
                   'bg-base-300': !integrations.elevenlabs || integrations.elevenlabs?.status === 'not_configured'
                 }"></div>
                 <h3 class="font-bold text-sm">ElevenLabs</h3>
-                <span class="badge badge-xs badge-ghost">Sound</span>
+                <span class="ui-badge">Sound</span>
               </div>
-              <button class="btn btn-xs btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
-                <span x-show="integrationsLoading" class="loading loading-spinner loading-xs"></span>
-                <span x-show="!integrationsLoading">Testen</span>
+              <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
+                <span x-text="integrationsLoading ? 'Prüft …' : 'Testen'"></span>
               </button>
             </div>
 
@@ -2202,8 +2208,8 @@
                   <span>Zeichen</span>
                   <span><span class="font-semibold" x-text="integrations.elevenlabs.characters_remaining?.toLocaleString('de')"></span> verbleibend</span>
                 </div>
-                <progress class="progress progress-sm w-full"
-                  :class="integrations.elevenlabs.status === 'warning' ? 'progress-warning' : 'progress-success'"
+                <progress class="ui-meter"
+                  :class="integrations.elevenlabs.status === 'warning' && 'warn'"
                   :value="integrations.elevenlabs.characters_used"
                   :max="integrations.elevenlabs.characters_limit"></progress>
                 <div class="flex justify-between opacity-40">
@@ -2216,7 +2222,7 @@
         </div>
 
         <!-- OpenRouter -->
-        <div class="card bg-base-100 shadow">
+        <div class="ui-card">
           <div class="card-body p-4">
             <div class="flex items-center justify-between mb-2">
               <div class="flex items-center gap-2">
@@ -2227,11 +2233,10 @@
                   'bg-base-300': !integrations.openrouter || integrations.openrouter?.status === 'not_configured'
                 }"></div>
                 <h3 class="font-bold text-sm">OpenRouter</h3>
-                <span class="badge badge-xs badge-ghost">Bild & Wort</span>
+                <span class="ui-badge">Bild & Wort</span>
               </div>
-              <button class="btn btn-xs btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
-                <span x-show="integrationsLoading" class="loading loading-spinner loading-xs"></span>
-                <span x-show="!integrationsLoading">Testen</span>
+              <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
+                <span x-text="integrationsLoading ? 'Prüft …' : 'Testen'"></span>
               </button>
             </div>
 
@@ -2256,8 +2261,8 @@
                       <span x-text="orPeriodLabel()"></span>
                       <span><span class="font-semibold" x-text="usd(integrations.openrouter.credits_remaining)"></span> übrig</span>
                     </div>
-                    <progress class="progress progress-sm w-full"
-                      :class="integrations.openrouter.status === 'warning' ? 'progress-warning' : 'progress-success'"
+                    <progress class="ui-meter"
+                      :class="integrations.openrouter.status === 'warning' && 'warn'"
                       :value="integrations.openrouter.credits_used"
                       :max="integrations.openrouter.credits_limit"></progress>
                     <div class="flex justify-between opacity-40">
@@ -2278,21 +2283,21 @@
       </div>
 
       <!-- AI Log -->
-      <div class="card bg-base-100 shadow">
+      <div class="ui-card">
         <div class="card-body p-4">
           <div class="flex items-center justify-between mb-3">
             <div>
-              <h2 class="card-title text-sm">KI-Anfragen & Antworten</h2>
+              <h2 class="ui-ctitle">KI-Anfragen & Antworten</h2>
               <p class="ui-hint" style="margin:2px 0 0" x-show="aiLogEntries.length" x-text="aiLogSummary()"></p>
             </div>
-            <button class="btn btn-xs btn-ghost" @click="loadAiLog()">Aktualisieren</button>
+            <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadAiLog()">Aktualisieren</button>
           </div>
           <div class="overflow-y-auto max-h-70vh space-y-2">
             <template x-for="(log, i) in aiLogEntries" :key="i">
               <div class="rounded bg-base-200 p-2 text-xs">
                 <div class="flex items-center gap-2 mb-1">
-                  <span class="badge badge-xs"
-                        :class="log.status === 'ok' ? 'badge-success' : (log.status === 'error' || log.status === 'parse_error') ? 'badge-error' : log.status === 'rejected' ? 'badge-warning' : 'badge-info'"
+                  <span class="ui-badge"
+                        :class="log.status === 'ok' ? 'ok' : (log.status === 'error' || log.status === 'parse_error') ? 'err' : log.status === 'rejected' ? 'warn' : 'pri'"
                         x-text="aiStatusLabel(log.status)" :title="log.status"></span>
                   <span class="font-semibold" x-text="aiActionLabel(log.action)" :title="log.action"></span>
                   <span class="opacity-40" x-text="log.model"></span>

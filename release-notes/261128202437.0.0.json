@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261128202437.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-28T20:24:37Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-94",
+      "pill_en": "Set import redesigned",
+      "pill_de": "Set-Import neu gestaltet",
+      "benefit_en": "Importing a set shows its files, conflicts and choices in the same clear style as the rest of the app, and Escape cancels it.",
+      "benefit_de": "Beim Import eines Sets erscheinen Dateien, Konflikte und Auswahl im gleichen klaren Stil wie der Rest der App, und Escape bricht ab.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

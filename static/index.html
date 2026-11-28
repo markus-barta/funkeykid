@@ -536,6 +536,22 @@
     .ui-badge.ok { background: rgba(62,207,142,.14); color: #8ce8bf; }
     .ui-badge.warn { background: rgba(245,185,65,.14); color: var(--ui-warn); }
     .ui-badge.line { background: none; border-color: var(--ui-line2); }
+    /* FUNK-94: Set importieren */
+    .ui-sheet-f { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--ui-line); }
+    .ui-imp-err { margin: 0; padding: 0 18px 10px; font-size: 13px; font-weight: 600; color: var(--ui-err); }
+    .ui-imp-err:empty { display: none; }
+    .ui-sheet.ui-imp { width: min(620px, 100%); }
+    .ui-imp-b { display: flex; flex-direction: column; gap: 12px; }
+    .ui-imp-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .ui-badge.err { background: var(--ui-err-soft); color: var(--ui-err); }
+    .ui-imp-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--ui-line); }
+    .ui-imp-sec h4 { margin: 0; font-size: 13.5px; font-weight: 700; }
+    .ui-imp-sec summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--ui-tx2); }
+    .ui-imp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+    .ui-imp-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ui-imp-list { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--ui-tx2); }
+    .ui-imp-list.all { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+    .ui-imp-list.all li { display: flex; gap: 10px; } .ui-imp-list.all code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* FUNK-92: Quiz */
     .ui-quiz-st { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
     .ui-quiz-st.on { border-color: var(--ui-pri-line); box-shadow: 0 0 0 1px var(--ui-pri-line) inset; }
@@ -830,9 +846,12 @@
 <div x-data="funkeykid()" x-init="init()" class="ui-app" @keydown.window="onKeyGlobal($event)"
      x-effect="const sh = $root.querySelector('.ui-shell'), bn = $root.querySelector('.ui-bnav'), ed2 = $root.querySelector('.ui-ed');
                const ac = $root.querySelector('.ui-ac'), to = $root.querySelector('.ui-toast'), open = !!dlg;
-               for (const c of $root.children) if (!c.classList.contains('ui-dlg-scrim')) c.inert = open;   /* FUNK-80: only the dialog */
-               if (!open) { if (sh) sh.inert = !!ed || !!lib; if (bn) bn.inert = !!ed || !!lib; if (ed2) ed2.inert = !!lib;
-                            if (ac) ac.inert = !!lib; if (to) to.inert = !!lib; }">
+               /* the topmost modal layer is the only live one (FUNK-80 dialog > FUNK-85 voice picker > FUNK-94 import);
+                  under the voice picker and the import the toast stays readable (it may carry their error) */
+               const top = open ? 'ui-dlg-scrim' : vp ? 'ui-vp-scrim' : setImport ? 'ui-imp-scrim' : '';
+               for (const c of $root.children) c.inert = !!top && !c.classList.contains(top) && !(top !== 'ui-dlg-scrim' && c.classList.contains('ui-toast'));
+               if (!top) { if (sh) sh.inert = !!ed || !!lib; if (bn) bn.inert = !!ed || !!lib; if (ed2) ed2.inert = !!lib;
+                           if (ac) ac.inert = !!lib; if (to) to.inert = !!lib; }">
 
   <div class="ui-shell">
   <!-- ── Sidebar (FUNK-72): navigation in groups, the active set, the keyboard and the speaker ── -->
@@ -1417,73 +1436,6 @@
       </div>
 
       <!-- Set import preview (FUNK-43) -->
-      <dialog class="modal" :class="setImport && 'modal-open'" aria-labelledby="set-import-title">
-        <!-- x-if: the dialog body exists only while a preview is open, so its bindings never see null -->
-        <template x-if="setImport">
-        <div class="modal-box fk-modal-md">
-          <div class="flex items-center gap-3 px-5 py-3 border-b border-base-content/5">
-            <h3 id="set-import-title" class="font-bold text-lg flex-1">Set importieren</h3>
-            <button class="btn btn-sm btn-circle btn-ghost" @click="setImportCancel()" title="Abbrechen" aria-label="Abbrechen">✕</button>
-          </div>
-          <div class="flex-1 overflow-y-auto px-6 py-5 space-y-4 min-w-0">
-            <label class="form-control">
-              <span class="label-text">Name des neuen Sets</span>
-              <input type="text" maxlength="200" class="input input-bordered input-sm" x-model="setImport.name">
-            </label>
-            <p class="text-sm" x-text="setImport ? (setImport.counts.letters + ' Buchstaben, ' + setImport.counts.entries + ' Einträge, ' + setImport.counts.numbers + ' Ziffern') : ''"></p>
-            <div class="flex flex-wrap gap-2 text-xs">
-              <span class="badge badge-success badge-outline" x-text="setImportCount('new') + ' Dateien neu'"></span>
-              <span class="badge badge-ghost" x-text="(setImportCount('same') + setImportCount('local')) + ' schon vorhanden'"></span>
-              <span class="badge badge-warning badge-outline" x-show="setImportCount('conflict')" x-text="setImportCount('conflict') + ' Konflikte'"></span>
-              <span class="badge badge-error badge-outline" x-show="setImportCount('missing')" x-text="setImportCount('missing') + ' fehlen'"></span>
-            </div>
-            <div x-show="setImportCount('conflict')" class="space-y-2">
-              <h4 class="font-semibold text-sm">Gleicher Name, anderer Inhalt</h4>
-              <p class="text-xs opacity-70">»Umbenennen« speichert die Datei aus dem Import unter neuem Namen (nichts geht verloren). »Vorhandene behalten« nimmt die Datei, die schon hier ist. »Überschreiben« ersetzt sie, auch für andere Sets, die sie benutzen.</p>
-              <template x-for="f in (setImport ? setImport.files.filter(f => f.status === 'conflict') : [])" :key="f.path">
-                <div class="flex flex-wrap items-center gap-2 text-sm">
-                  <span class="badge badge-sm" x-text="f.kind === 'sound' ? 'Geräusch' : 'Bild'"></span>
-                  <code class="flex-1 min-w-0 truncate" x-text="f.name"></code>
-                  <select class="select select-bordered select-xs" :aria-label="'Konflikt bei ' + f.name"
-                          @change="setImport.resolutions[f.path] = $event.target.value">
-                    <option value="rename" :selected="setImport.resolutions[f.path] === 'rename'">Umbenennen</option>
-                    <option value="keep" :selected="setImport.resolutions[f.path] === 'keep'">Vorhandene behalten</option>
-                    <option value="overwrite" :selected="setImport.resolutions[f.path] === 'overwrite'">Überschreiben</option>
-                  </select>
-                </div>
-              </template>
-            </div>
-            <div x-show="setImportCount('missing')" class="text-sm">
-              <h4 class="font-semibold">Fehlen in der Datei und hier</h4>
-              <p class="text-xs opacity-70">Diese Einträge werden übernommen, spielen die fehlende Datei aber nicht ab.</p>
-              <ul class="text-xs list-disc ml-5">
-                <template x-for="f in (setImport ? setImport.files.filter(f => f.status === 'missing') : [])" :key="f.path">
-                  <li x-text="f.name"></li>
-                </template>
-              </ul>
-            </div>
-            <details class="text-sm">
-              <summary class="cursor-pointer opacity-70">Alle Dateien</summary>
-              <ul class="text-xs mt-2 space-y-0.5">
-                <template x-for="f in (setImport ? setImport.files : [])" :key="f.path">
-                  <li class="flex gap-2"><code class="flex-1 min-w-0 truncate" x-text="f.path"></code>
-                    <span x-text="{ new: 'neu', same: 'identisch vorhanden', local: 'schon hier', conflict: 'Konflikt', missing: 'fehlt' }[f.status]"></span></li>
-                </template>
-              </ul>
-            </details>
-            <label class="label cursor-pointer gap-2" style="justify-content: flex-start">
-              <input type="checkbox" class="checkbox checkbox-sm" x-model="setImport.activate">
-              <span class="label-text">Nach dem Import aktivieren</span>
-            </label>
-          </div>
-          <div class="flex flex-wrap justify-end gap-2 px-6 py-4 border-t border-base-content/5">
-            <button class="btn btn-ghost" @click="setImportCancel()">Abbrechen</button>
-            <button class="btn btn-primary" :disabled="setImportBusy" @click="setImportCommit()">
-              <span class="loading loading-spinner loading-xs" x-show="setImportBusy"></span>Importieren</button>
-          </div>
-        </div>
-        </template>
-      </dialog>
     </div>
 
     <!-- ═══ TEST TAB ═══ -->
@@ -2887,7 +2839,76 @@
   </div>
 
   <!-- ═══ Voice picker (FUNK-85): voices for one language; previews are ElevenLabs' own clips (free) ═══ -->
-  <div class="ui-scrim" style="z-index:76" x-show="vp" x-cloak x-transition.opacity @mousedown.self="vpClose()">
+    <!-- Set importieren (FUNK-43; new design FUNK-94): the voice picker's sheet at the app root, so a preview that arrives after the parent left Sets is still seen (and Escape closes what is visible). A click outside does nothing: closing cancels the staged import -->
+    <div class="ui-scrim ui-imp-scrim" style="z-index:76" x-show="setImport" x-cloak x-transition.opacity>
+      <!-- x-if: the dialog body exists only while a preview is open, so its bindings never see null -->
+      <template x-if="setImport">
+      <div class="ui-sheet ui-imp" role="dialog" aria-modal="true" aria-labelledby="set-import-title">
+        <div class="ui-sheet-h">
+          <h3 id="set-import-title">Set importieren</h3>
+          <button type="button" class="ui-ibtn" @click="setImportCancel()" aria-label="Abbrechen" title="Abbrechen"><span x-html="ui.ic.x"></span></button>
+        </div>
+        <div class="ui-sheet-b ui-imp-b">
+          <div class="ui-field">
+            <label for="set-import-name">Name des neuen Sets</label>
+            <input id="set-import-name" type="text" maxlength="200" class="ui-inp" x-model="setImport.name">
+          </div>
+          <p class="ui-hint" x-text="setImport ? (setImport.counts.letters + ' Buchstaben, ' + setImport.counts.entries + ' Einträge, ' + setImport.counts.numbers + ' Ziffern') : ''"></p>
+          <div class="ui-imp-badges">
+            <span class="ui-badge ok" x-text="setImportCount('new') + (setImportCount('new') === 1 ? ' Datei neu' : ' Dateien neu')"></span>
+            <span class="ui-badge" x-text="(setImportCount('same') + setImportCount('local')) + ' schon vorhanden'"></span>
+            <span class="ui-badge warn" x-show="setImportCount('conflict')" x-text="setImportCount('conflict') + (setImportCount('conflict') === 1 ? ' Konflikt' : ' Konflikte')"></span>
+            <span class="ui-badge err" x-show="setImportCount('missing')" x-text="setImportCount('missing') + (setImportCount('missing') === 1 ? ' fehlt' : ' fehlen')"></span>
+          </div>
+          <section class="ui-imp-sec" x-show="setImportCount('conflict')">
+            <h4>Gleicher Name, anderer Inhalt</h4>
+            <p class="ui-hint">»Umbenennen« speichert die Datei aus dem Import unter neuem Namen (nichts geht verloren). »Vorhandene behalten« nimmt die Datei, die schon hier ist. »Überschreiben« ersetzt sie, auch für andere Sets, die sie benutzen.</p>
+            <template x-for="f in (setImport ? setImport.files.filter(f => f.status === 'conflict') : [])" :key="f.path">
+              <div class="ui-imp-row">
+                <span class="ui-badge" x-text="f.kind === 'sound' ? 'Geräusch' : 'Bild'"></span>
+                <code x-text="f.name"></code>
+                <select class="ui-inp sm" :aria-label="'Konflikt bei ' + f.name"
+                        @change="setImport.resolutions[f.path] = $event.target.value">
+                  <option value="rename" :selected="setImport.resolutions[f.path] === 'rename'">Umbenennen</option>
+                  <option value="keep" :selected="setImport.resolutions[f.path] === 'keep'">Vorhandene behalten</option>
+                  <option value="overwrite" :selected="setImport.resolutions[f.path] === 'overwrite'">Überschreiben</option>
+                </select>
+              </div>
+            </template>
+          </section>
+          <section class="ui-imp-sec" x-show="setImportCount('missing')">
+            <h4>Fehlen in der Datei und hier</h4>
+            <p class="ui-hint">Diese Einträge werden übernommen, spielen die fehlende Datei aber nicht ab.</p>
+            <ul class="ui-imp-list">
+              <template x-for="f in (setImport ? setImport.files.filter(f => f.status === 'missing') : [])" :key="f.path">
+                <li x-text="f.name"></li>
+              </template>
+            </ul>
+          </section>
+          <details class="ui-imp-sec">
+            <summary>Alle Dateien</summary>
+            <ul class="ui-imp-list all">
+              <template x-for="f in (setImport ? setImport.files : [])" :key="f.path">
+                <li><code x-text="f.path"></code>
+                  <span x-text="{ new: 'neu', same: 'identisch vorhanden', local: 'schon hier', conflict: 'Konflikt', missing: 'fehlt' }[f.status]"></span></li>
+              </template>
+            </ul>
+          </details>
+          <label class="ui-switch" style="margin-top:6px">
+            <input type="checkbox" role="switch" x-model="setImport.activate"><span class="tr"></span>
+            <span>Nach dem Import aktivieren</span>
+          </label>
+        </div>
+        <p class="ui-imp-err" role="alert" x-text="setImport.error || ''"></p>
+        <div class="ui-sheet-f">
+          <button type="button" class="ui-btn ui-btn-ghost" @click="setImportCancel()">Abbrechen</button>
+          <button type="button" class="ui-btn ui-btn-pri" :disabled="setImportBusy" @click="setImportCommit()" x-text="setImportBusy ? 'Importiert …' : 'Importieren'"></button>
+        </div>
+      </div>
+      </template>
+    </div>
+
+  <div class="ui-scrim ui-vp-scrim" style="z-index:76" x-show="vp" x-cloak x-transition.opacity @mousedown.self="vpClose()">
     <template x-if="vp">
       <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="vpTitle">
         <div class="ui-sheet-h">
@@ -5451,7 +5472,8 @@ function funkeykid() {
       this._vpTok++;
       this.vpStop();
       this.vp = null;
-      if (back && document.contains(back)) this.$nextTick(() => back.focus());
+      if (this.setImport && !this.dlg) this.$nextTick(() => document.getElementById('set-import-name')?.focus());   // FUNK-94: the import is on top now
+      else if (back && document.contains(back)) this.$nextTick(() => back.focus());
     },
     plToggle(f, vol) { if (this.pl.f === f) this.plStop(); else this.plPlay(f, vol); },
     plPlay(f, vol, onEnd, keepSeq) {
@@ -5575,6 +5597,10 @@ function funkeykid() {
         return;
       }
       if (this.vp) { if (ev.key === 'Escape') { this.vpClose(); ev.preventDefault(); } return; }        // FUNK-85: also outside the editor
+      if (this.setImport) {                                    // FUNK-94: Escape cancels the import preview, never a running import
+        if (ev.key === 'Escape' && !this.setImportBusy) { ev.preventDefault(); this.setImportCancel(); }
+        return;
+      }
       if (!this.ed) return;
       if (this.lib) { if (ev.key === 'Escape') { this.libClose(); ev.preventDefault(); } return; }
       const t = ev.target || {};
@@ -6133,6 +6159,7 @@ function funkeykid() {
       const file = ev.target.files && ev.target.files[0];
       ev.target.value = '';
       if (!file || this.setImportBusy) return;
+      const trigger = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
       this.setImportBusy = true;
       try {
         const fd = new FormData();
@@ -6142,7 +6169,10 @@ function funkeykid() {
         if (!res.ok) { this.showToast('Nicht importierbar: ' + (data.error || res.status), 'error'); return; }
         const resolutions = {};
         for (const f of data.files) if (f.status === 'conflict') resolutions[f.path] = 'rename';
-        this.setImport = Object.assign(data, { resolutions, activate: false });
+        const now = document.activeElement;                      // FUNK-94: focus comes back here (else to the upload button)
+        const back = now && now !== document.body && !now.disabled && !now.closest('.ui-dlg-scrim') ? now : trigger;   // never a dialog's own field
+        this.setImport = Object.assign(data, { resolutions, activate: false, error: '', returnTo: back });
+        this.$nextTick(() => { const i = document.getElementById('set-import-name'); if (i && !this.vp && !this.dlg) i.focus(); });
       } catch (e) {
         this.showToast('Hochladen fehlgeschlagen', 'error');
       } finally {
@@ -6153,17 +6183,22 @@ function funkeykid() {
       const imp = this.setImport;
       if (!imp || this.setImportBusy) return;
       this.setImportBusy = true;
+      imp.error = '';
+      let done = false;
       try {
         const res = await fetch('/api/sets/import/commit', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: imp.token, name: imp.name, resolutions: imp.resolutions, activate: !!imp.activate }) });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          this.showToast('Nicht importiert: ' + (data.error || res.status), 'error');
-          if (res.status === 404) this.setImport = null;      // preview gone: upload again
+          const msg = 'Nicht importiert: ' + (data.error || res.status);
+          this.showToast(msg, 'error');
+          if (res.status === 404) { this.setImport = null; done = true; }   // preview gone: upload again
+          else if (this.setImport === imp) imp.error = msg;    // FUNK-94: read out inside the sheet (role=alert)
           return;
         }
         this.setImport = null;
+        done = true;
         await this.refresh();
         const s = data.summary;
         this.showToast('Set »' + data.name + '« importiert: ' + s.written.length + ' Dateien neu'
@@ -6172,11 +6207,17 @@ function funkeykid() {
           + (s.missing.length ? ', ' + s.missing.length + ' fehlen' : '') + (data.active ? '. Es ist jetzt aktiv.' : '.'));
       } finally {
         this.setImportBusy = false;
+        if (done) this._setImportFocusBack(imp);           // FUNK-94: after the trigger is enabled again
       }
+    },
+    _setImportFocusBack(imp) {                // after setImportBusy is cleared: a disabled trigger cannot take focus
+      const back = imp && imp.returnTo;
+      if (back && document.contains(back)) this.$nextTick(() => { if (!back.closest('[inert]') && !back.disabled) back.focus(); });
     },
     setImportCancel() {
       const imp = this.setImport;
       this.setImport = null;
+      this._setImportFocusBack(imp);
       if (imp) fetch('/api/sets/import/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                    body: JSON.stringify({ token: imp.token }) }).catch(() => {});
     },
@@ -6362,6 +6403,7 @@ function funkeykid() {
       const back = this._dlgReturn;
       this._dlgReturn = null;
       this.$nextTick(() => {                                   // back where it came from, if that is still visible
+        if (this.setImport && !this.vp) { document.getElementById('set-import-name')?.focus(); return; }   // FUNK-94: the import is on top now
         const to = [back, d.returnTo].find(el => el && el !== document.body && document.contains(el) && el.getClientRects().length);
         if (to) to.focus();
       });

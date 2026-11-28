@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-28T19:38:00Z",
+  "generated_at": "2026-11-28T20:24:40Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261128193757.0.0.json",
+        "source": "release-notes/261128202437.0.0.json",
+        "snapshot_sha256": "a9f2fbad2a521c5275bcc8b27de12fe9c4c67c66503fca6c15593ee6b7f2cfba",
+        "captured_at": "2026-11-28T20:24:37Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-94",
+            "pill_en": "Set import redesigned",
+            "pill_de": "Set-Import neu gestaltet",
+            "benefit_en": "Importing a set shows its files, conflicts and choices in the same clear style as the rest of the app, and Escape cancels it.",
+            "benefit_de": "Beim Import eines Sets erscheinen Dateien, Konflikte und Auswahl im gleichen klaren Stil wie der Rest der App, und Escape bricht ab.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Set import redesigned",
+        "intro": ""
+      },
+      "version": "261128202437.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 34,
+      "state": "reserved",
+      "reserved_at": "2026-11-28T20:24:37Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Set import redesigned",
+      "tickets": [
+        "FUNK-94"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261128193757.0.0:release-notes/261128193757.0.0.json",
         "snapshot_sha256": "c0c265ba264d071696a87c71fcc7ed073e74bc872da815df410312a9f9443e20",
         "captured_at": "2026-11-28T19:37:57Z",
         "release_revision": 0,
@@ -31,30 +83,40 @@
         "intro": ""
       },
       "version": "261128193757.0.0",
-      "tag": "",
+      "tag": "v261128193757.0.0",
       "release_channel": "stable",
       "release_sequence": 33,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-28T19:37:57Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-28T19:39:13Z",
       "published_at": null,
       "headline": "Keyboard page polished",
       "tickets": [
         "FUNK-93"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "a2a379513b3511e8adffd6f9064f66252d5efb3d",
+          "subject": "style: Tastatur page controls in the new design (FUNK-93) (#38)",
+          "type": "chore",
+          "scope": "",
+          "tickets": [
+            "FUNK-93"
+          ],
+          "at": "2026-11-28T20:39:06+01:00",
+          "group": "other"
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "a2a379513b3511e8adffd6f9064f66252d5efb3d",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/a2a379513b3511e8adffd6f9064f66252d5efb3d",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -2466,7 +2528,7 @@
     }
   ],
   "pending": {
-    "base_version": "261128193757.0.0",
+    "base_version": "261128202437.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

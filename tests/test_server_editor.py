@@ -140,7 +140,7 @@ def http_error(code, body=b""):
 def test_a_failed_job_carries_the_reason(monkeypatch):
     monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "generating"}})
     logged = []
-    monkeypatch.setattr(server, "_ai_log_entry", lambda *a: logged.append(a))
+    monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: logged.append(a))
     server._job_failed("j1", "elevenlabs", http_error(402, b'{"detail":{"message":"paid only"}}'), "tts", "m", "Kran")
     j = server.gen_jobs["j1"]
     assert j["status"] == "error" and "bezahltes Abo" in j["error"] and j["error_code"] == 402

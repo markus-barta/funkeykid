@@ -575,6 +575,27 @@ The Dateien tab shows these uses as chips. A click opens the word or digit in th
 
 Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archive` refuses a name that `_referenced_names()` still finds anywhere in the sets or key maps: 409, naming the first uses. So an entry, digit or key can no longer end up pointing at a missing file. The entry editor's own archive (FUNK-72) is unchanged: it archives only files nothing else uses.
 
+### AI costs per call and per month (FUNK-52)
+
+- **What is counted** (`_cost_record`, at every paid call):
+  - OpenRouter states each call's charge in its response (`usage.cost`, always included; read by `_or_cost`). It is recorded for every image, word suggestion (each attempt) and translation, even when the answer is unusable, because the call was paid anyway.
+  - ElevenLabs documents no per-call cost in its API reference (only the account's monthly counter). So `_tts_bytes`, the single path for every spoken text (job, voice test, bulk fill), counts the characters, and the sound worker counts sounds and requested seconds.
+  - ElevenLabs is counted as soon as its answer's headers arrive (it has charged by then), before the body, which can break off. A refused request (HTTP error) is not counted.
+  - Billing units: the `character-cost` header when ElevenLabs sends a number (its SDK examples read it; the unit is not documented), else characters, with Flash models at half (documented). The voice and sound estimates are separate; a sound estimate appears only when every sound in the period has a stated figure.
+- **Ledger:**
+  - `DATA_DIR/ai-costs.json`, per UTC day (OpenRouter's periods are UTC) → provider → purpose → `n`, `usd`, `chars`, `seconds`. It keeps the current and the previous month.
+  - Updated in memory under a lock (`_costs_rev` counts changes). The AI log's writer thread saves it atomically after every queue item while it has unsaved changes, so a dropped `_COSTS_SAVE` marker (full queue) loses nothing. SIGTERM and exit save it after draining the log.
+  - Read at start (`_costs_load`); unknown or broken parts are dropped, and an unreadable file is kept as `.broken`.
+- **API:**
+  - `GET /api/ai-costs`: today, this month and last month, OpenRouter by purpose and ElevenLabs characters/sounds, plus `over_cap`.
+  - `PUT /api/ai-costs/config`: `daily_cap_usd` (a warning, not a block) and `elevenlabs_usd_per_1k_chars` (an optional estimate, the standard per-character price). Values must be over 0 and at most 10,000; `null` removes one. Stored in `settings["ai_costs"]`; not writable through `PUT /api/settings`. If the save fails, memory follows what `settings.json` holds (a save can fail after the file was replaced), and the 500 carries the current summary.
+- **Page:**
+  - The "Kosten" card on KI & Dienste, with both settings.
+  - Each log row shows its call's cost ($ or characters).
+  - Over the daily limit, a red line on the card and a "!" on KI & Dienste (sidebar and phone bar).
+  - Every recorded call broadcasts `ai_costs` (some paid calls write no log line); the page reloads 1 s after the last one, on SSE reconnect, when it becomes visible again, and at the next UTC midnight.
+- **Tests:** `tests/conftest.py` points the AI log and the ledger at a temporary folder for every test, so tests that mock the providers never write a real installation's history.
+
 ### KI & Dienste: spending by period and a log that survives restarts (FUNK-90)
 
 - **OpenRouter** (`_openrouter_view`, from `GET /api/v1/key`):
@@ -1024,6 +1045,7 @@ Each entry carries a `tracks` dict keyed by kind. Kinds are defined in
 - `POST /api/voice-languages/{code}/approve` `{voice_id, model}`; `GET /api/voices/outdated?set_id=` — redo count.
 - `GET /api/releases` · `/api/releases/pending` · `/api/releases/{version}` — the release history (FUNK-88), read-only.
 - `GET /api/ai-log` — the newest 200 AI requests, kept across restarts (FUNK-90).
+- `GET /api/ai-costs` · `PUT /api/ai-costs/config` — what the AI calls cost; the optional daily limit and ElevenLabs rate (FUNK-52).
 - `GET /api/sets/:id/letters/:L` — always returns normalized entries; additionally synthesizes a legacy `sound` alias from the first track with a file for back-compat.
 - `PUT /api/sets/:id/letters/:L` — accepts either legacy or new shape; always persists new shape.
 - `PUT /api/sets/:id` — accepts `track_order`.

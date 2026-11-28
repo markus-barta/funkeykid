@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261128231705.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-28T23:17:05Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-97",
+      "pill_en": "Honest cost periods",
+      "pill_de": "Ehrliche Kostenzeiträume",
+      "benefit_en": "The cost overview no longer shows $0 for days and months before the counting began; it says they were not recorded and from when it counts.",
+      "benefit_de": "Die Kostenübersicht zeigt für Tage und Monate vor Beginn der Zählung nicht mehr $0 an, sondern dass sie nicht erfasst wurden und ab wann gezählt wird.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

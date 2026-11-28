@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261128193757.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-28T19:37:57Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-93",
+      "pill_en": "Keyboard page polished",
+      "pill_de": "Tastatur-Seite poliert",
+      "benefit_en": "The keyboard page uses the same buttons, fields and labels as the rest of the app, so it feels like one tool.",
+      "benefit_de": "Die Tastatur-Seite nutzt dieselben Knöpfe, Felder und Kennzeichen wie der Rest der App und fühlt sich wie ein Werkzeug an.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

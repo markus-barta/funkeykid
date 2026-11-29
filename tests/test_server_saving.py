@@ -274,6 +274,30 @@ def test_a_volume_key_during_a_settings_write_is_not_lost(st, monkeypatch):
     assert server.current_volume == st["volume"] == 70
 
 
+def test_an_old_level_is_never_announced_after_a_newer_one(st, monkeypatch):
+    """The key's thread pauses between its save and what it tells; a page sets the volume meanwhile."""
+    monkeypatch.setattr(server, "_reload_runtime", server._reload_runtime_real)
+    for f in ("_keyboard_status", "_publish_keyboard_status"):
+        monkeypatch.setattr(server, f, lambda: {})
+    saved, shown, other = threading.Event(), [], {}
+    real = server._keep
+
+    def keep(**changes):
+        real(**changes)
+        saved.set()
+        threading.Event().wait(0.3)                    # the page's write comes now
+    monkeypatch.setattr(server, "_keep", keep)
+    monkeypatch.setattr(server, "display", type("D", (), {"publish_volume": staticmethod(shown.append), "reload_settings": staticmethod(lambda s: None)})())
+    other["t"] = threading.Thread(target=server.change_volume, args=(-10,))
+    other["t"].start()
+    saved.wait(2)
+    assert call(server.api_put_settings, Req({"volume": 80}))[0] == 200
+    server.sse_broadcast("answer", 80)                 # what the page gets after its write
+    other["t"].join(2)
+    assert [e for e in server.events if e[0] in ("volume", "answer")] == [("volume", {"volume": 40}), ("answer", 80)]
+    assert server.current_volume == 80 == st["volume"] == on_disk()["volume"] and len(shown) == 1
+
+
 def test_mute_goes_to_zero_and_back(st, monkeypatch):
     monkeypatch.setattr(server, "_muted_from", None)
     monkeypatch.setattr(server, "stop_all_sounds", lambda: None)

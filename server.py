@@ -990,10 +990,10 @@ def _set_volume(new):
     with _settings_write_lock:
         level = current_volume = max(0, min(100, new(settings.get("volume", 100))))     # a page's write may be ahead of current_volume
         _keep(volume=level)
+        sse_broadcast("volume", {"volume": level})      # queued before a page can write the next one: never an old level after it
     print(f"[volume] {level}%", flush=True)
-    sse_broadcast("volume", {"volume": level})
-    if display:
-        display.publish_volume(level)
+    if display:                                         # may wait for the network: outside the lock, with the level of now
+        display.publish_volume(settings.get("volume", level))
 
 
 def _play_entry(key_name, entry, entry_index=0):

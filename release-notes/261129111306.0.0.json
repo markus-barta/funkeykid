@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129111306.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T11:13:06Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-102",
+      "pill_en": "Pixoo scene moves here",
+      "pill_de": "Pixoo-Szene zieht um",
+      "benefit_en": "The display scene and its pictures ship with funkeykid, without a pixdcon release.",
+      "benefit_de": "Die Szene für das Display und ihre Bilder kommen mit funkeykid, ohne eigenes pixdcon-Release.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

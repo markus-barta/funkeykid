@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129205842.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T20:58:42Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-111",
+      "pill_en": "Honest saving errors",
+      "pill_de": "Ehrliche Speicherfehler",
+      "benefit_en": "If a change cannot be saved, for example because the storage is full, the page says so and everything stays as it was. The volume and set keys keep working.",
+      "benefit_de": "Kann eine Änderung nicht gespeichert werden, etwa weil der Speicher voll ist, sagt die Seite das und alles bleibt, wie es war. Die Tasten für Lautstärke und Set gehen trotzdem.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

@@ -948,8 +948,8 @@
         <span class="v" :class="!hw.mqtt_connected && 'bad'" x-text="hw.mqtt_connected ? 'verbunden' : 'getrennt'"></span></div>
       <div class="ui-vol">
         <span x-html="ui.ic.speaker" class="ui-faint" aria-hidden="true"></span>
-        <input type="range" class="ui-range" min="0" max="100" step="5" x-model.number="settings.volume" @change="autoSave()" aria-label="Lautstärke">
-        <span class="num" style="width:42px;text-align:right;white-space:nowrap" x-text="(settings.volume ?? hw.volume) + ' %'"></span>
+        <input type="range" class="ui-range" min="0" max="100" step="5" x-model.number="settings.volume" @change="autoSave()" :disabled="!setOk" aria-label="Lautstärke">
+        <span class="num" style="width:42px;text-align:right;white-space:nowrap" x-text="setOk ? (settings.volume ?? hw.volume) + ' %' : '–'"></span>
       </div>
       <button type="button" class="ui-stop" @click="stopAll()"><span x-html="ui.ic.stop" aria-hidden="true"></span>Alles stoppen</button>
     </section>
@@ -1855,8 +1855,22 @@
 
     <!-- ═══ EINSTELLUNGEN (FUNK-82): grouped cards; every change saves by itself (autoSave) ═══ -->
     <div x-show="tab === 'settings'" x-cloak>
-      <p class="ui-faint ui-fnote" style="margin:0 0 14px">Änderungen werden automatisch gespeichert.</p>
-      <div class="ui-setgrid ui-sgrid">
+      <p class="ui-faint ui-fnote" style="margin:0 0 14px" x-text="setOk ? 'Änderungen werden automatisch gespeichert.' : (libErr ? '' : 'Lade …')"></p>
+      <div class="ui-errbox" style="margin:0 0 14px" role="alert" x-show="!setOk && libErr">
+        <div>
+          <b>Einstellungen nicht geladen</b>
+          <p x-text="libErr + ' · wird automatisch nochmal versucht'"></p>
+          <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="libRetryNow()">Nochmal versuchen</button></div>
+        </div>
+      </div>
+      <div class="ui-errbox" style="margin:0 0 14px" role="alert" x-show="setErr">
+        <div>
+          <b>Nicht gespeichert</b>
+          <p x-text="setErr + ' · Deine Änderung ist noch auf dieser Seite.'"></p>
+          <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" :disabled="setSaving" @click="saveSettings()">Nochmal speichern</button></div>
+        </div>
+      </div>
+      <div class="ui-setgrid ui-sgrid" x-show="setOk">
         <!-- Tastatur -->
         <section class="ui-card ui-scard" aria-labelledby="st-kb">
           <h3 id="st-kb"><span x-html="ui.ic.keyboard" aria-hidden="true"></span>Tastatur</h3>
@@ -1983,11 +1997,11 @@
           <div class="ui-field">
             <label for="st-psound">Geräusch <span>Platzhalter {word}</span></label>
             <span class="ui-hint" style="margin:0 0 6px">Die Geräusch-KI versteht nur Englisch. Mit OpenRouter wird jede Anweisung vor dem Erzeugen ins Englische gebracht, ohne OpenRouter bitte Englisch schreiben.</span>
-            <textarea id="st-psound" class="ui-inp ui-mono" rows="2" x-model="settings.ai_prompts.sound" @change="autoSave()" placeholder="Sound-Prompt mit {word} Platzhalter"></textarea>
+            <textarea id="st-psound" class="ui-inp ui-mono" rows="2" x-model="settings.ai_prompts.sound" @change="autoSave()" placeholder="leer = Standard (Platzhalter {word})"></textarea>
           </div>
           <div class="ui-field">
             <label for="st-pimg">Bild <span>Platzhalter {description}</span></label>
-            <textarea id="st-pimg" class="ui-inp ui-mono" rows="3" x-model="settings.ai_prompts.image" @change="autoSave()" placeholder="Bild-Prompt mit {description} Platzhalter"></textarea>
+            <textarea id="st-pimg" class="ui-inp ui-mono" rows="3" x-model="settings.ai_prompts.image" @change="autoSave()" placeholder="leer = Standard (Platzhalter {description})"></textarea>
           </div>
           <div class="ui-field">
             <label for="st-model">Modell für Wort-Vorschläge</label>
@@ -2014,7 +2028,7 @@
           </div>
           <div class="ui-field">
             <label for="st-psuggest">Wort-Vorschlag <span>Platzhalter {letter}, {excluded}</span></label>
-            <textarea id="st-psuggest" class="ui-inp ui-mono" rows="5" x-model="settings.ai_prompts.suggest" @change="autoSave()" placeholder="Prompt mit {letter} und {excluded} Platzhaltern"></textarea>
+            <textarea id="st-psuggest" class="ui-inp ui-mono" rows="5" x-model="settings.ai_prompts.suggest" @change="autoSave()" placeholder="leer = Standard (Platzhalter {letter}, {excluded})"></textarea>
           </div>
         </section>
 
@@ -3169,6 +3183,10 @@
 const FK_I = d => '<svg class="ui-i" viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>';
 const FK_AUDIO = { ctx: null };
 const SET_NAME_MAX = 60;   // FUNK-80: a set name as the dialog takes it (sets from an import may be longer)
+// what PUT /api/settings accepts from this page (FUNK-108), and the prompt fields inside ai_prompts
+const SET_FIELDS = ['keyboard_device', 'volume', 'random_sounds_enabled', 'display_mode', 'pixoo_ip', 'debounce_seconds',
+                    'battery_low_threshold', 'audio_normalize', 'audio_normalize_lufs'];
+const SET_PROMPTS = ['suggest_model', 'suggest', 'sound', 'image'];
 const FK_CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('');   // this page, for SSE echoes            // one AudioContext for waveforms; not part of Alpine's state
 const FK_UI = {
   ic: {
@@ -3225,6 +3243,8 @@ function funkeykid() {
   return {
     tab: 'letters',
     settings: { ai_prompts: { suggest_model: '', suggest: '', sound: '', image: '' } },
+    setOk: false, setErr: '', setSaving: false, libErr: '',          // FUNK-108: nothing is saved before the settings were loaded
+    _setBase: null, _setQ: Promise.resolve(), _setRevN: 0, _setTimer: null, _libTries: 0, _libTimer: null,
     sets: {},
     activeSetId: '',
     activeSet: null,
@@ -4954,12 +4974,8 @@ function funkeykid() {
       const { L, token } = this.ed;
       const prompt = (this._suggestPrompt || '').trim();
       if (persist && prompt) {
-        if (!this.settings.ai_prompts) this.settings.ai_prompts = {};
-        this.settings.ai_prompts.suggest = prompt;
-        try {
-          const res = await this._api('/api/settings', { method: 'PUT', json: this.settings });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-        } catch (err) { this.showToast('Anweisung nicht gespeichert: ' + err.message, 'error'); }
+        if (this.setOk) this.settings.ai_prompts.suggest = prompt;
+        await this.saveSettings();           // says itself if it could not save
       }
       this.edSuggest = { busy: true, token };
       let r;
@@ -5869,7 +5885,7 @@ function funkeykid() {
       this.loadJobs(true);                   // FUNK-72: AI jobs still running after a reload
       window.addEventListener('beforeunload', (ev) => {       // FUNK-72: changes still on their way
         this._edFlushText();
-        if (this._edOps.length || Object.keys(this._edDeb).length || this._orderPending) { ev.preventDefault(); ev.returnValue = ''; }
+        if (this._edOps.length || Object.keys(this._edDeb).length || this._orderPending || Object.keys(this._setDiff()).length) { ev.preventDefault(); ev.returnValue = ''; }
       });
       this.loadDiagnostics();  // fills the keyboard picker in Settings
       this.loadVoiceLangs();   // FUNK-85
@@ -5951,7 +5967,10 @@ function funkeykid() {
       es.addEventListener('volume', (e) => {
         const d = JSON.parse(e.data);
         this.hw.volume = d.volume;
-        this.settings.volume = d.volume;
+        this._setRevN++;                       // settings that are being loaded may be from before
+        const base = this._setBase, mine = base && this.settings.volume !== base.volume;
+        if (base) base.volume = d.volume;
+        if (!mine) this.settings.volume = d.volume;   // a volume not saved yet on this page stays
       });
       es.addEventListener('active_set', async (e) => {
         // set switched by the keyboard ("Nächstes Set") or another browser (FUNK-62)
@@ -6046,40 +6065,96 @@ function funkeykid() {
       }
     },
 
+    // an error answer is not data (FUNK-108): {"error": …} once became the settings and was saved back
+    async _getJson(url, ok) {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
+      if (!res.ok) throw new Error((d && d.error) || 'Fehler ' + res.status);
+      if (!ok(d)) throw new Error('keine gültige Antwort');
+      return d;
+    },
+    _isObj(d) { return !!d && typeof d === 'object' && !Array.isArray(d); },
+    _netErr(err) { return err?.name === 'TimeoutError' ? 'keine Antwort vom Gerät' : err instanceof TypeError ? 'keine Verbindung zum Gerät' : (err?.message || 'Fehler'); },
+    _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && !('error' in d)); },
     async refresh() {
       try {
+        const setRev = this._setRevN;
         const [s, sets, snd, img] = await Promise.all([
-          fetch('/api/settings').then(r => r.json()),
-          fetch('/api/sets').then(r => r.json()),
-          fetch('/api/sounds').then(r => r.json()),
-          fetch('/api/images').then(r => r.json()),
+          this._getSettings(),
+          this._getJson('/api/sets', d => this._isObj(d)),
+          this._getJson('/api/sounds', Array.isArray),
+          this._getJson('/api/images', Array.isArray),
         ]);
-        if (!s.ai_prompts) s.ai_prompts = {
-          suggest_model: 'openai/gpt-4.1-mini',
-          suggest: 'Schlage EIN deutsches Wort vor, das mit dem Buchstaben {letter} beginnt.\n\nAnforderungen:\n- Sprache: Deutsch (Österreich)\n- Zielgruppe: Kinder 2-5 Jahre\n- Konkretes Ding/Tier/Objekt (kein abstraktes Konzept)\n- Erkennbares Geräusch muss dazu passen\n- Kindgerecht, nicht anstößig\n- VERBOTEN: {excluded}\n\nAntworte NUR mit JSON: {{"word": "Wort", "sound_description": "...", "image_description": "..."}}',
-          sound: 'Clear, distinct {word} sound effect, high quality, recognizable for children',
-          image: 'Pixar-style 3D cartoon of {description}. Vibrant saturated colors, soft lighting, rounded friendly shapes, big expressive eyes. Simple composition, recognizable at 64x64 pixels. Studio quality children\'s animation style.',
-        };
-        // Audio normalization defaults (FUNK-1)
-        if (s.audio_normalize === undefined) s.audio_normalize = true;
-        if (s.audio_normalize_lufs === undefined) s.audio_normalize_lufs = -16;
-        // Battery warning threshold (FUNK-58), 0 = off
-        if (s.battery_low_threshold === undefined) s.battery_low_threshold = 20;
         const setId = s.active_set || Object.keys(sets)[0] || '';
         const rev0 = this._setWriteRev, prevSid = this.activeSetId;
-        const setData = setId ? await fetch(`/api/sets/${setId}`).then(r => r.json()) : null;
+        const setData = setId ? await this._getJson(`/api/sets/${setId}`, d => this._isObj(d)) : null;
         // id and content change together: an editor opening meanwhile never pairs
         // one set's content with another set's id (FUNK-62 review)
-        this.settings = s;
+        if (setRev === this._setRevN) this._setInstall(s);
+        else this._setReload();              // settings were written meanwhile: these may be from before
         this.sets = sets;
         this.sounds = snd;
         this.images = img;
         this.activeSetId = setId;
         if (setData && ((rev0 === this._setWriteRev && !this._orderSaving) || setId !== prevSid)) this.activeSet = setData;
         else if (setData) this._scheduleSetReload();
+        this.libErr = '';
+        if (this._libTries) { this._libTries = 0; this._libLate(); }
       } catch (e) {
-        this.showToast('Verbindung fehlgeschlagen', 'error');
+        this.libErr = this._netErr(e);
+        if (this.setOk) this.showToast('Nicht aktualisiert: ' + this.libErr, 'error');
+        else this._libRetry();
       }
+    },
+    // nothing could be loaded yet: try again until it works, without a reload of the page (FUNK-108)
+    _libRetry() {
+      this._libTries++;
+      clearTimeout(this._libTimer);
+      this._libTimer = setTimeout(() => { this._libTimer = null; if (!this.setOk) this.refresh(); }, Math.min(15000, 1000 * 2 ** this._libTries));
+    },
+    libRetryNow() { clearTimeout(this._libTimer); this._libTimer = null; return this.refresh(); },
+    _libLate() {                             // what init() asked for in vain
+      this._getJson('/api/favorites', Array.isArray).then(f => { this.favorites = f; }).catch(() => {});
+      if (!this.kbProfile) this.kbReload();
+      this.loadQuiz(); this.loadProgress(); this.loadDiagnostics(); this.loadVoiceLangs(); this.loadOutdated(); this.loadCosts();
+      if (this.tab === 'overview') this.loadDashboard();
+    },
+
+    // ── settings (FUNK-108): only what was changed on this page is sent, and only once they were loaded ──
+    _setPick(s) {
+      const o = { ai_prompts: {} };
+      for (const f of SET_FIELDS) o[f] = s[f] ?? null;
+      for (const p of SET_PROMPTS) o.ai_prompts[p] = s.ai_prompts?.[p] ?? '';
+      return JSON.parse(JSON.stringify(o));
+    },
+    _setDiff() {
+      const out = {}, base = this._setBase;
+      if (!base) return out;
+      const cur = this._setPick(this.settings), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      for (const f of SET_FIELDS) if (!same(cur[f], base[f])) out[f] = cur[f];
+      for (const p of SET_PROMPTS) if (!same(cur.ai_prompts[p], base.ai_prompts[p])) (out.ai_prompts ||= {})[p] = cur.ai_prompts[p];
+      return out;
+    },
+    // the server's settings: what this page changed and has not saved yet stays
+    _setInstall(s) {
+      s.ai_prompts = Object.assign({ suggest_model: 'openai/gpt-4.1-mini', suggest: '', sound: '', image: '' }, this._isObj(s.ai_prompts) ? s.ai_prompts : {});
+      if (s.audio_normalize === undefined) s.audio_normalize = true;                  // FUNK-1
+      if (s.audio_normalize_lufs === undefined) s.audio_normalize_lufs = -16;
+      if (s.battery_low_threshold === undefined) s.battery_low_threshold = 20;        // FUNK-58, 0 = off
+      const { ai_prompts: mineP = {}, ...mine } = this._setDiff();
+      this._setBase = this._setPick(s);
+      this.settings = Object.assign(s, mine, { ai_prompts: Object.assign(s.ai_prompts, mineP) });
+      this.setOk = true;
+    },
+    _setReload() {
+      clearTimeout(this._setTimer);
+      this._setTimer = setTimeout(async () => {
+        const rev = this._setRevN;
+        try {
+          const s = await this._getSettings();
+          if (rev === this._setRevN) this._setInstall(s); else this._setReload();
+        } catch { if (!this.setOk) this._libRetry(); }
+      }, 500);
     },
 
     async pollStatus() {
@@ -6608,13 +6683,49 @@ function funkeykid() {
       clearTimeout(this._autoSaveTimer);
       this._autoSaveTimer = setTimeout(() => this.saveSettings(), 300);
     },
-    async saveSettings() {
-      await fetch('/api/settings', {
-        method: 'PUT',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(this.settings),
-      });
-      this.showToast('Gespeichert ✓');
+    // one write at a time, each with what is changed when it is sent
+    saveSettings() {
+      if (!this.setOk) {
+        this.showToast('Die Einstellungen sind noch nicht geladen: nichts gespeichert', 'error');
+        return Promise.resolve(false);
+      }
+      const run = this._setQ.then(() => this._setWrite());
+      this._setQ = run.catch(() => {});
+      return run;
+    },
+    async _setWrite() {
+      const sent = this._setDiff();
+      if (!Object.keys(sent).length) { this.setErr = ''; return true; }
+      this._setRevN++;
+      this.setSaving = true;
+      try {
+        const res = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                                                   body: JSON.stringify(sent), signal: AbortSignal.timeout(15000) });
+        const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
+        if (!res.ok || !d?.ok) throw new Error(d?.error || 'Fehler ' + res.status);
+        this._setAccept(sent, d.settings || {});
+        this.setErr = '';
+        this.showToast('Gespeichert ✓');
+        return true;
+      } catch (err) {
+        this.setErr = this._netErr(err);
+        this.showToast('Nicht gespeichert: ' + this.setErr, 'error');
+        return false;
+      } finally {
+        this._setRevN++;
+        this.setSaving = false;
+      }
+    },
+    // the server has these now; what was changed again meanwhile stays a change
+    _setAccept(sent, got) {
+      const put = (cur, base, from, val) => { for (const f of Object.keys(from)) {
+        const v = val && f in val ? val[f] : from[f];
+        base[f] = v;
+        if (JSON.stringify(cur[f] ?? null) === JSON.stringify(from[f])) cur[f] = v;
+      } };
+      const { ai_prompts: p, ...rest } = sent;
+      put(this.settings, this._setBase, rest, got);
+      if (p) put(this.settings.ai_prompts, this._setBase.ai_prompts, p, got.ai_prompts);
     },
 
     // ── Test mode ──

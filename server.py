@@ -1640,22 +1640,106 @@ async def api_get_settings(request):
     return web.json_response(settings)
 
 
+PROMPT_FIELDS = ("suggest_model", "suggest", "sound", "image", "image_model")
+PROMPT_MAX = 8000
+
+
+def _setting_number(label, low, high, whole=False):
+    def check(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
+            raise ValueError(f"{label}: Zahl von {low} bis {high} erwartet")
+        return int(v) if whole else v
+    return check
+
+
+def _setting_bool(label):
+    def check(v):
+        if not isinstance(v, bool):
+            raise ValueError(f"{label}: an oder aus erwartet")
+        return v
+    return check
+
+
+def _setting_text(label, limit):
+    def check(v):
+        if v is None:
+            return ""
+        if not isinstance(v, str) or len(v) > limit:
+            raise ValueError(f"{label}: Text mit höchstens {limit} Zeichen erwartet")
+        return v
+    return check
+
+
+def _setting_object(label):
+    def check(v):
+        if not isinstance(v, dict):
+            raise ValueError(f"{label}: Objekt erwartet")
+        return v
+    return check
+
+
+def _setting_prompts(v):
+    """The prompt fields that are sent, others stay (FUNK-108). A blank one means "the default"."""
+    if not isinstance(v, dict):
+        raise ValueError("KI-Anweisungen: Objekt erwartet")
+    out = {}
+    for k, text in v.items():
+        if k in PROMPT_FIELDS:
+            out[k] = _setting_text("KI-Anweisung", PROMPT_MAX)(text)
+    # a page from before FUNK-108 that never got the settings sends four blank fields: not a wish
+    if all(k in out and not out[k].strip() for k in ("suggest_model", "suggest", "sound", "image")):
+        return {}
+    return out
+
+
+# What PUT /api/settings accepts. Not the sets (own endpoints); not active_set: it changes only via
+# /api/sets/{id}/activate or the key map, so that a stale browser copy never switches the set back
+# (FUNK-62 review); not keyboard_layout: it follows the language (PUT /api/language, FUNK-64); not
+# numbers_tts: a copy (FUNK-85).
+SETTING_CHECKS = {
+    "keyboard_device": _setting_text("Tastatur-Gerät", 200),
+    "volume": _setting_number("Lautstärke", 0, 100, whole=True),
+    "random_sounds_enabled": _setting_bool("Zufällige Töne"),
+    "display_mode": _setting_text("Anzeige", 40),
+    "pixoo_ip": _setting_text("Pixoo-Adresse", 200),
+    "debounce_seconds": _setting_number("Entprellen", 0, 10),
+    "mqtt": _setting_object("MQTT"),
+    "ai_prompts": _setting_prompts,
+    "battery_low_threshold": _setting_number("Akku-Warnung", 0, 100),
+    "audio_normalize": _setting_bool("Gleiche Lautheit"),
+    "audio_normalize_lufs": _setting_number("Ziel-Lautheit", -70, 0),
+}
+
+
 async def api_put_settings(request):
-    global settings
-    data = await request.json()
-    # Only update top-level config keys, not sets (those have own endpoints).
-    # active_set changes only via /api/sets/{id}/activate or the key map: a stale
-    # browser copy must never switch the set back (FUNK-62 review).
-    # audio_normalize* were missing here since FUNK-1, so the UI toggle never persisted.
-    # keyboard_layout follows the language (PUT /api/language, FUNK-64): never written here
-    for k in ("keyboard_device", "volume", "random_sounds_enabled",
-              "display_mode", "pixoo_ip", "debounce_seconds", "mqtt", "ai_prompts",
-              "battery_low_threshold", "audio_normalize", "audio_normalize_lufs"):    # numbers_tts: FUNK-85, a copy
-        if k in data:
-            settings[k] = data[k]
+    """Change the settings that are sent; all of them or, if one is wrong, none (FUNK-108)."""
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return web.json_response({"error": "Einstellungen: Objekt erwartet"}, status=400)
+    if "error" in data:                  # a page from before FUNK-108 that took an error answer for the settings
+        return web.json_response({"error": "Das sind keine Einstellungen. Bitte die Seite neu laden."}, status=400)
+    try:
+        new = {k: check(data[k]) for k, check in SETTING_CHECKS.items() if k in data}
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    prompts = new.pop("ai_prompts", None)
+    if prompts:
+        merged = dict(settings.get("ai_prompts") or {})
+        for k, text in prompts.items():
+            if text.strip():
+                merged[k] = text
+            else:
+                merged.pop(k, None)
+        settings["ai_prompts"] = merged
+    settings.update(new)
     save_settings()
     _reload_runtime()
-    return web.json_response({"ok": True})
+    if prompts is not None:
+        new["ai_prompts"] = {k: (settings.get("ai_prompts") or {}).get(k, "") for k in prompts}
+    return web.json_response({"ok": True, "settings": new})
 
 
 # ── Sets CRUD ────────────────────────────────────────────────────────────────
@@ -3928,16 +4012,22 @@ Antworte NUR mit einem JSON-Objekt (keine Erklärung):
 {{"word": "Wort", "sound_description": "Geräusch auf Englisch", "image_description": "Bildbeschreibung auf Englisch"}}"""
 
 
+def _ai_prompt(field, fallback):
+    """A prompt setting; blank (also from before FUNK-108) means the default."""
+    text = (settings.get("ai_prompts") or {}).get(field)
+    return text if isinstance(text, str) and text.strip() else fallback
+
+
 def _get_sound_prompt():
-    return settings.get("ai_prompts", {}).get("sound", FALLBACK_SOUND_PROMPT)
+    return _ai_prompt("sound", FALLBACK_SOUND_PROMPT)
 
 
 def _get_image_prompt():
-    return settings.get("ai_prompts", {}).get("image", FALLBACK_IMAGE_PROMPT)
+    return _ai_prompt("image", FALLBACK_IMAGE_PROMPT)
 
 
 def _get_suggest_prompt():
-    return settings.get("ai_prompts", {}).get("suggest", FALLBACK_SUGGEST_PROMPT)
+    return _ai_prompt("suggest", FALLBACK_SUGGEST_PROMPT)
 
 
 _AI_LOG_KEYS = ("timestamp", "action", "model", "prompt", "response", "status")
@@ -4794,7 +4884,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
     os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
-    model = model or settings.get("ai_prompts", {}).get("image_model", "google/gemini-3-pro-image-preview")
+    model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
     _ai_log_entry("image", model, prompt, None, "sending")
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     try:
@@ -5828,7 +5918,7 @@ async def api_suggest_word(request):
     # Build forbidden block — super explicit
     forbidden_lines = "\n".join(f"- NICHT {w}" for w in all_excluded) if all_excluded else "- (keine)"
 
-    model = settings.get("ai_prompts", {}).get("suggest_model", "openai/gpt-4.1-mini")
+    model = _ai_prompt("suggest_model", "openai/gpt-4.1-mini")
 
     # User prompt: from request body > settings.ai_prompts.suggest > hardcoded default.
     # Supports {letter} and {excluded} placeholders.
@@ -5845,8 +5935,7 @@ async def api_suggest_word(request):
     )
     user_tpl = (
         data.get("user_prompt")
-        or settings.get("ai_prompts", {}).get("suggest")
-        or default_user_tpl
+        or _ai_prompt("suggest", default_user_tpl)
     )
     try:
         user_msg = user_tpl.replace("{letter}", letter).replace("{excluded}", excluded_str)

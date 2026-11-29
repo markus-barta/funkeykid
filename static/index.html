@@ -6135,7 +6135,7 @@ function funkeykid() {
         if (this._setSeen[f] !== undefined && v !== this._setSeen[f]) { this._setDirty[f] = true; this._setSeen[f] = v; }
       }
     },
-    _setMine(f) { return !!(this._setDirty[f] || this._setSent[f]); },
+    _setMine(f) { return f in this._setDirty || f in this._setSent; },     // a value under way may be 0, off or empty
     _setUnsaved() { if (this.setOk) this._setMark(); return Object.keys(this._setDirty).length + Object.keys(this._setSent).length > 0; },
     // the server's settings; fields edited here and not stored yet stay. n: when this load began
     _setInstall(s, n) {

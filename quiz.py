@@ -8,8 +8,12 @@ Flow: ``start`` → a question (a random letter of the active set, never the sam
 twice in a row; its word or sound is played) → the child presses a key →
 ``answer``:
 - right: the "right" jingle, then the letter's own entry; next question;
-- wrong: the "wrong" jingle and the question again; after MAX_TRIES wrong
-  tries the letter is shown and played ("revealed"), then the next question.
+- wrong: the "wrong" jingle and the question again, with the letter on the
+  display to look for (``hint_letter``); the right letter already counts while
+  the question is played again, other keys do not. After MAX_TRIES wrong tries
+  the letter is shown and played ("revealed"), then the next question.
+An open question is shown again whenever it is played again, and before the
+display goes idle (SHOW_AGAIN_SECONDS).
 The session ends after its number of questions, on ``stop``, or after
 INACTIVE_STOP_SECONDS without a key press. Finished sessions are recorded.
 
@@ -32,12 +36,14 @@ QUESTION_COUNTS = (5, 10, 20, 0)      # 0 = endless
 REMIND_CHOICES = (0, 10, 20, 30)      # seconds without an answer before the question is repeated
 MAX_TRIES = 2                         # wrong tries before the letter is revealed
 MAX_REMINDERS = 2                     # repeats per question, then the quiz just waits
+SHOW_AGAIN_SECONDS = 8                # an open question is shown again: the Pixoo scene goes idle after 10 s
 INACTIVE_STOP_SECONDS = 300           # no key press for this long ends the session
 WATCH_SECONDS = 30                    # how often inactivity is checked
 NEXT_PAUSE_SECONDS = 0.8              # after the feedback, before the next question
 HISTORY_MAX = 20
 
-DEFAULT_CONFIG = {"mode": "word", "questions": 10, "letters": [], "hint_image": True, "remind_seconds": 0}
+DEFAULT_CONFIG = {"mode": "word", "questions": 10, "letters": [], "hint_image": True, "hint_letter": True,
+                  "remind_seconds": 0}
 
 
 class QuizError(ValueError):
@@ -65,10 +71,11 @@ def validate_config(raw, universe):
         if isinstance(r, bool) or r not in REMIND_CHOICES:
             raise QuizError("remind_seconds must be 0, 10, 20 or 30")
         cfg["remind_seconds"] = r
-    if "hint_image" in raw:
-        if not isinstance(raw["hint_image"], bool):
-            raise QuizError("hint_image must be true or false")
-        cfg["hint_image"] = raw["hint_image"]
+    for hint in ("hint_image", "hint_letter"):
+        if hint in raw:
+            if not isinstance(raw[hint], bool):
+                raise QuizError(f"{hint} must be true or false")
+            cfg[hint] = raw[hint]
     if "letters" in raw:
         letters = raw["letters"]
         if not isinstance(letters, list) or len(letters) > len(universe):
@@ -101,7 +108,8 @@ class Quiz:
         #   entry = {"word", "image", "clips": {"word": clip|None, "sound": clip|None}, "files": [clip]}
         # play(clips, on_done): clip = (path, volume) or a jingle name ("right", "wrong", "done");
         #   [] stops all sound. on_done() once the sequence has ended, however it ended.
-        # show(kind, letter, word, image): kind = question | right | revealed | done
+        # show(kind, letter, word, image): kind = question | help | right | revealed | done;
+        #   an open question ("question", "help") is shown again and again
         # broadcast(snapshot), record(summary), schedule(seconds, fn, *args)
         # result(letter, right, first_try, origin): a question ended, answered or revealed
         #   (FUNK-40 progress); origin is what the caller passed to answer(). Must not raise.
@@ -120,6 +128,7 @@ class Quiz:
         self._sid = 0
         self._next_planned = None
         self._last_letter = None
+        self._shown = 0                # numbers the showings of a question: only the latest is renewed
         self._last_activity = now()
         self.boot = "%08x" % self._rng.getrandbits(32)   # a restart starts rev again: clients compare boot
         self._snap = self._build_snapshot()
@@ -194,22 +203,26 @@ class Quiz:
             if self.phase == "asking":
                 # the cut-short playback and its pending reminder are void: the replay re-arms
                 self.token += 1
+                self._show_question()
                 self._ask()
 
     def answer(self, letter, origin=None):
-        """The child pressed a letter. Returns "right", "wrong", "revealed" or None (not asking).
+        """The child pressed a letter. Returns "right", "wrong", "revealed" or None (it does not count).
         ``origin`` (e.g. the real keyboard or a test key) is handed on to ``result``."""
         with self._lock:
             self._last_activity = self._now()
-            if self.phase != "asking":
-                return None
             s, q = self.session, self.question
+            # while the question is played again after a wrong try only the right letter counts:
+            # a child who sees it finds it at once, and one who hits all keys does not lose the try
+            if self.phase != "asking" and not (self._open() and letter == q["letter"]):
+                return None
             stats = s["letters"].setdefault(q["letter"], {"right": 0, "wrong": 0})
             if letter == q["letter"]:
                 s["correct"] += 1
                 stats["right"] += 1
                 if q["tries"] == 0:
                     s["first_try"] += 1
+                q["retry"] = False
                 self._result(q["letter"], True, q["tries"] == 0, origin)
                 self._set_phase("feedback")
                 self._show("right", q["letter"], q["word"], q["image"])
@@ -219,7 +232,9 @@ class Quiz:
             s["wrong"] += 1
             stats["wrong"] += 1
             if q["tries"] < MAX_TRIES:
+                q["retry"] = True
                 self._set_phase("feedback")
+                self._show_question()
                 self._play(["wrong", q["clip"]], self._done_cb(self._after_retry))
                 return "wrong"
             s["revealed"] += 1
@@ -249,11 +264,31 @@ class Quiz:
         s["asked"] += 1
         self.question = {"n": s["asked"], "letter": letter, "word": entry["word"], "image": entry["image"],
                          "clip": pick_clip(entry, s["mode"], self._rng), "files": list(entry["files"]),
-                         "tries": 0, "reminders": 0}
+                         "tries": 0, "reminders": 0, "retry": False}
         self._last_letter = letter
         self._set_phase("asking")
-        self._show("question", "?", "", entry["image"] if s["config"]["hint_image"] else "")
+        self._show_question()
         self._ask()
+
+    def _open(self):
+        """A question is up: the child may answer, or it is being played again after a wrong try."""
+        return self.question is not None and (self.phase == "asking" or self.question["retry"])
+
+    def _show_question(self):
+        """Show the open question ("?", or the letter to look for after a wrong try) and keep it up."""
+        q, cfg = self.question, self.session["config"]
+        image = q["image"] if cfg["hint_image"] else ""
+        if q["tries"] and cfg["hint_letter"]:
+            self._show("help", q["letter"], "", image)
+        else:
+            self._show("question", "?", "", image)
+        self._shown += 1
+        self._schedule(SHOW_AGAIN_SECONDS, self._on_show, self._shown)
+
+    def _on_show(self, shown):
+        with self._lock:
+            if shown == self._shown and self._open():
+                self._show_question()
 
     def _ask(self):
         self._play([self.question["clip"]], self._done_cb(self._after_question))
@@ -275,12 +310,14 @@ class Quiz:
                 self._schedule(self.session["config"]["remind_seconds"], self._on_remind, token, reminders)
                 return
             self.question["reminders"] += 1
+            self._show_question()
             self._ask()
 
     def _after_retry(self, token):
         with self._lock:
             if token != self.token:
                 return
+            self.question["retry"] = False
             self._set_phase("asking")
             self._after_question(self.token)
 

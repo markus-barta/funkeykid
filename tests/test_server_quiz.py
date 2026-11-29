@@ -130,6 +130,22 @@ def _set(tmp_path, monkeypatch, language="de"):
     return str(sounds)
 
 
+def test_an_open_question_is_sent_again_and_logged_once(monkeypatch, capsys):
+    sent = []
+
+    class Display:
+        def publish_letter(self, letter, word, image, color):
+            sent.append((letter, word, image, color))
+
+    monkeypatch.setattr(server, "display", Display())
+    monkeypatch.setattr(server, "_quiz_shown", None)
+    for kind, letter in [("question", "?"), ("question", "?"), ("help", "B"), ("help", "B"), ("right", "B")]:
+        server._quiz_show(kind, letter, "", "ball.png")
+    assert [x[0] for x in sent] == ["?", "?", "B", "B", "B"]
+    assert len({x[3] for x in sent}) == 3                       # the help has its own colour
+    assert capsys.readouterr().out.splitlines() == ["[quiz] question: ?", "[quiz] help: B", "[quiz] right: B"]
+
+
 def test_pool_has_only_entries_with_a_playable_clip(tmp_path, monkeypatch):
     sounds = _set(tmp_path, monkeypatch)
     pool = server._quiz_pool([])

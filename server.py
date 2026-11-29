@@ -1493,7 +1493,7 @@ def _progress_start():
 # active set, the speakers, the Pixoo, SSE and settings.json.
 
 QUIZ_SOUNDS_DIR = os.path.join(tempfile.gettempdir(), "funkeykid-quiz")
-QUIZ_COLORS = {"question": "#FFFFFF", "right": "#00CC44", "revealed": "#FF9900", "done": "#FFCC00"}
+QUIZ_COLORS = {"question": "#FFFFFF", "help": "#00C8FF", "right": "#00CC44", "revealed": "#FF9900", "done": "#FFCC00"}
 # built-in keys that keep a role during the quiz (layout-translated names → function)
 QUIZ_BUILTIN_KEYS = {"ENTER": "replay", "SPACE": "stop", "EQUAL": "volup", "KPPLUS": "volup",
                      "MINUS": "voldown", "KPMINUS": "voldown"}
@@ -1557,9 +1557,16 @@ def _quiz_play(clips, on_done):
     play_sound_sequence(paths, on_done=on_done)
 
 
+_quiz_shown = None           # what the display got last: an open question is renewed, and logged once
+
+
 def _quiz_show(kind, letter, word, image):
     # FUNK-41 adds the Pixoo reward animation here (kind == "right" / "done")
-    print(f"[quiz] {kind}: {letter} {word}".rstrip(), flush=True)
+    global _quiz_shown
+    what, before = (kind, letter, word, image), _quiz_shown
+    _quiz_shown = what
+    if what != before:
+        print(f"[quiz] {kind}: {letter} {word}".rstrip(), flush=True)
     if display:
         try:
             display.publish_letter(letter, word, image or None, color=QUIZ_COLORS[kind])

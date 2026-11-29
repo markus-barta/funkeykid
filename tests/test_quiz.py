@@ -190,6 +190,105 @@ def test_repeat_replays_the_question_only_while_asking():
     assert len(r.played) == n
 
 
+# ── help after a wrong try; the question stays on the display (FUNK-112) ─────
+
+@pytest.mark.parametrize("letter,image", [(True, True), (True, False), (False, True)])
+def test_a_wrong_try_shows_the_letter_to_look_for(letter, image):
+    r = Rig()
+    r.start(hint_letter=letter, hint_image=image)
+    picture = f"{r.quiz.question['word']}.png" if image else ""
+    assert r.shown == [("question", "?", "", picture)]          # never before a wrong try
+    assert r.quiz.answer(r.wrong_letter()) == "wrong"
+    assert r.shown[1:] == [("help", r.target, "", picture) if letter else ("question", "?", "", picture)]
+    r.done()
+    r.quiz.repeat()
+    assert r.shown[-1] == r.shown[1]                            # the help stays for this question …
+    r.quiz.answer(r.target)
+    r.done()
+    r.fire("_next_if")
+    assert r.shown[-1][:2] == ("question", "?")                 # … and ends with it
+
+
+def test_help_is_on_unless_turned_off():
+    old = {"mode": "word", "questions": 10, "letters": [], "hint_image": True, "remind_seconds": 0}
+    assert qz.validate_config(old, UNIVERSE)["hint_letter"] is True        # settings from before FUNK-112
+    assert qz.validate_config({"hint_letter": False}, UNIVERSE)["hint_letter"] is False
+    with pytest.raises(qz.QuizError):
+        qz.validate_config({"hint_letter": 1}, UNIVERSE)
+
+
+def test_the_right_letter_counts_while_the_question_is_played_again():
+    r = Rig()
+    r.start(questions=0)
+    first = r.target
+    assert r.quiz.answer(r.wrong_letter()) == "wrong"
+    retry = len(r.played) - 1
+    assert r.quiz.answer(r.wrong_letter()) is None              # hitting all keys does not use up the second try
+    assert r.quiz.question["tries"] == 1 and len(r.played) == retry + 1
+    assert r.quiz.answer(first, "keyboard") == "right"
+    assert r.quiz.answer(first, "keyboard") is None             # once
+    r.done(retry)                                               # the cut-short retry ends late
+    assert r.quiz.phase == "feedback" and r.quiz.answer(first) is None
+    s = r.quiz.session
+    assert (s["correct"], s["first_try"], s["wrong"]) == (1, 0, 1)
+    assert r.results == [(first, True, False, "keyboard")]      # a helped answer is not a first try
+    r.done()
+    r.fire("_next_if")
+    assert r.quiz.question["n"] == 2
+
+
+def test_an_open_question_is_shown_again_before_the_display_goes_idle():
+    r = Rig()
+    r.start()
+    delay = [d for d, fn, _ in r.timers if fn.__name__ == "_on_show"]
+    assert delay == [qz.SHOW_AGAIN_SECONDS] and delay[0] < 10
+    for n in (2, 3):
+        assert r.fire("_on_show") and len(r.shown) == n and r.shown[-1] == r.shown[0]
+    r.quiz.repeat()                                             # shows at once; only this showing is renewed
+    assert len(r.shown) == 4
+    r.fire("_on_show")                                          # the older showing's timer
+    assert len(r.shown) == 4
+    r.fire("_on_show")
+    assert len(r.shown) == 5
+    r.quiz.answer(r.wrong_letter())                             # help, renewed while the question is played again
+    r.fire("_on_show")                                          # stale
+    assert len(r.shown) == 6
+    r.fire("_on_show")
+    assert len(r.shown) == 7 and r.shown[-1][0] == "help"
+    r.done()
+    r.fire("_on_show")                                          # … and when the child may answer again
+    assert len(r.shown) == 8 and r.shown[-1][0] == "help"
+
+
+def test_the_reminder_shows_the_question_too():
+    r = Rig()
+    r.start(remind_seconds=10)
+    r.done()
+    r.t += 10
+    n = len(r.shown)
+    assert r.fire("_on_remind") and len(r.shown) == n + 1 and r.shown[-1] == r.shown[0]
+
+
+@pytest.mark.parametrize("how", ["right", "revealed", "right while played again", "stop"])
+def test_nothing_is_shown_over_an_ended_question(how):
+    r = Rig()
+    r.start()
+    if how != "stop":
+        if how != "right":
+            r.quiz.answer(r.wrong_letter())
+        if how == "revealed":
+            r.done()
+            r.quiz.answer(r.wrong_letter())
+        else:
+            r.quiz.answer(r.target)
+    else:
+        r.quiz.stop()
+    n, kind = len(r.shown), r.shown[-1][0]
+    while r.fire("_on_show"):
+        pass
+    assert len(r.shown) == n and kind == {"stop": "question"}.get(how, how.split()[0])
+
+
 # ── jingles ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("name", list(qz.JINGLES))

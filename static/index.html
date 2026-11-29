@@ -3761,6 +3761,12 @@ function funkeykid() {
       const local = [d.id, d.code, d.raw].find(i => i && m[i]) || null;
       return local !== (d.matched || null) || (!!local && JSON.stringify(m[local]) !== JSON.stringify(d.action));
     },
+    // does the drawing know the same key behind this press as the server? (another tab edited the keyboard)
+    kbStale(d) {
+      if (!this.kbProfile || !d.id) return false;
+      const k = this.kbFindKey(d.id);
+      return (k && k.code !== d.id ? k.code : null) !== (d.code || null);
+    },
     kmLastText() {
       const d = this.kmLast;
       if (!d) return '';
@@ -3962,8 +3968,9 @@ function funkeykid() {
       const k = this.kbFindKey(id);
       this.kbSelSlot = k ? k.slot : null;
       if (k) this.kbKeyEditFrom(k);
+      const owner = d ? d.code : k && k.code;          // whose key this id is
       if (this.kbIsShift(id)) this.kmSel = null;
-      else this.kmSelect(k && !exact ? k.code : id, d ? id : null);   // an entry for exactly this id is edited itself
+      else this.kmSelect(exact ? id : owner || id, d ? id : null);   // an entry for exactly this id is edited itself
     },
     kbFlash(d) {
       const k = this.kbFindKey(d.id) || this.kbFindKey(d.raw);
@@ -5895,8 +5902,8 @@ function funkeykid() {
         // only the real keyboard confirms a guessed code, not Ausprobieren or the test keys
         if (d.id && !d.virtual && !(this.km.seen_codes || []).includes(d.id)) this.km.seen_codes = (this.km.seen_codes || []).concat([d.id]);
         if (this.tab === 'test') this.kbFlash(d);          // the key lights up in the drawn keyboard (FUNK-63)
-        const stale = this.kmStale(d);         // another tab changed the map: load it before selecting
-        const load = d.unassigned || d.stand_in || stale ? this.loadKeymap() : null;
+        const old = this.kbStale(d), stale = old || this.kmStale(d);     // another tab changed something: load before selecting
+        const load = old ? this.kbReload() : (d.unassigned || d.stand_in || stale ? this.loadKeymap() : null);
         if (this.kmLearn && this.tab === 'test' && d.id) {
           const n = this._learnN = (this._learnN || 0) + 1;      // only the newest press selects
           const select = () => { if (this.kmLearn && this._learnN === n) this.kbSelectId(d.id, d); };

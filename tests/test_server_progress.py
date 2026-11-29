@@ -32,7 +32,7 @@ def lp(monkeypatch, tmp_path):
     played = []
     monkeypatch.setattr(server, "_handle_builtin", played.append)
     monkeypatch.setattr(server, "_run_keymap_action", lambda kid, action: played.append(action))
-    monkeypatch.setattr(server, "_active_keymap", lambda: {})
+    monkeypatch.setattr(server, "_active_keymap", lambda pid=None: {})
     p.played = played
     return p
 
@@ -67,7 +67,7 @@ def test_test_keys_on_the_parent_page_do_not_count(lp):
     ({"action": "none"}, {}),
 ])
 def test_key_map_letters_count_for_the_letter_they_play(lp, monkeypatch, action, want):
-    monkeypatch.setattr(server, "_active_keymap", lambda: {"CUT": action})
+    monkeypatch.setattr(server, "_active_keymap", lambda pid=None: {"CUT": action})
     server.handle_key("CUT", "CUT")
     assert presses(lp) == want and lp.played == [action]
 

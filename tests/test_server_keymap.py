@@ -140,6 +140,26 @@ def test_a_combination_outside_the_profile_is_what_it_was(sv):
     assert d["code"] is None and sv.played[-1] == "B"
 
 
+def test_a_press_belongs_to_the_keyboard_it_was_made_on(sv, monkeypatch):
+    real = server.keymap.resolve
+
+    def switch_meanwhile(*a, **k):                       # another browser switches while the press is handled
+        out = real(*a, **k)
+        sv.st["keyboard_profile"] = "pc-de"
+        return out
+    monkeypatch.setattr(server.keymap, "resolve", switch_meanwhile)
+    sv.map["CUT"] = VOL
+    d = press(sv, "X", ("LEFTMETA",))
+    assert (d["profile"], d["code"], d["matched"], d["stand_in"]) == ("acme-bk03", "CUT", "CUT", False)
+    monkeypatch.setattr(server.keymap, "resolve", real)
+    d = press(sv, "X", ("LEFTMETA",))
+    assert (d["profile"], d["code"], d["matched"]) == ("pc-de", None, None)
+
+
+def test_a_vanished_profile_is_no_error(sv):
+    assert server._key_aliases("custom-gone") == {} and server._active_keymap("custom-gone") == {}
+
+
 def test_the_diagnosis_names_the_key(sv, monkeypatch):
     class Kb:
         def get_diagnostics(self):

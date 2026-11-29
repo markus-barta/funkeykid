@@ -3876,7 +3876,7 @@ function funkeykid() {
       const code = k.code;
       if (!code || this.kbIsShift(code)) return { fixed: true, kind: null };
       const map = this.km.map || {};
-      const a = map[code] || (code.includes('+') ? map[code.split('+').pop()] : null);
+      const a = map[this.kbEntryId(k)] || (code.includes('+') ? map[code.split('+').pop()] : null);
       if (a) return { fixed: false, kind: a.action };
       const d = (this.km.defaults || {})[code];
       return { fixed: false, kind: d && d.kind ? d.kind : null };

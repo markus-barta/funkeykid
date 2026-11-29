@@ -12,7 +12,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pytest  # noqa: E402
 
 pytest.importorskip("aiohttp")
+import keymap  # noqa: E402
 import profiles  # noqa: E402
+import progress  # noqa: E402
 import server  # noqa: E402
 
 VOL = {"action": "func", "func": "volup"}
@@ -27,8 +29,8 @@ def sv(monkeypatch):
     monkeypatch.setattr(server, "startup_time", 0)
     monkeypatch.setattr(server, "keymap_seen_unassigned", {})
     monkeypatch.setattr(server, "keyboard_seen", {})
-    for f in ("_progress_key", "_progress_press"):
-        monkeypatch.setattr(server, f, lambda *a, **k: None)
+    monkeypatch.setattr(server, "_progress_press", lambda *a, **k: None)
+    monkeypatch.setattr(server, "letter_progress", progress.Progress(keymap.LETTER_TARGETS))
     # the map as the server has it now: a write replaces it (FUNK-111)
     sv = type("S", (), {"map": property(lambda self: st["keymaps"]["acme-bk03"])})()
     sv.st, sv.played, sv.events = st, [], []
@@ -72,7 +74,7 @@ def test_without_an_entry_the_letter_answers_and_the_key_is_listed(sv):
     assert (d["code"], d["stand_in"], d["unassigned"]) == ("CUT", True, False)
     press(sv, "X", ("LEFTCTRL",))
     press(sv, "BACKSLASH")
-    assert seen() == ["BACKSLASH", "CUT"]          # under the key, once
+    assert seen() == ["CUT", "BACKSLASH"]          # under the key, once, the most pressed first
     assert server.keyboard_seen.keys() == {"META+X", "CTRL+X", "BACKSLASH"}
     # a plain letter's own entry stands in as well: the scissors still have none
     sv.map["X"] = NONE
@@ -95,7 +97,46 @@ def test_the_list_belongs_to_the_active_profile(sv):
     sv.st["keyboard_profile"] = "pc-de"
     assert seen() == ["BACKSLASH"]       # there META+X is no scissors key, it just plays X
     sv.st["keyboard_profile"] = "acme-bk03"
-    assert seen() == ["BACKSLASH", "CUT"]
+    assert sorted(seen()) == ["BACKSLASH", "CUT"]
+
+
+def counted():
+    return {u["id"]: u["n"] for u in server._keymap_payload()["seen_unassigned"]}
+
+
+def test_real_presses_without_effect_are_counted_and_outlive_a_restart(sv, monkeypatch):
+    for _ in range(3):
+        press(sv, "BACKSLASH")
+    press(sv, "X", ("LEFTMETA",))
+    press(sv, "X", ("LEFTCTRL",))            # the same key in another mode
+    press(sv, "X")                           # the letter has an effect
+    assert counted() == {"BACKSLASH": 3, "CUT": 2} and seen() == ["BACKSLASH", "CUT"]
+    again = progress.Progress(keymap.LETTER_TARGETS)
+    again.load(json.loads(json.dumps(server.letter_progress.export()[1])))
+    monkeypatch.setattr(server, "letter_progress", again)
+    monkeypatch.setattr(server, "keymap_seen_unassigned", {})
+    assert counted() == {"BACKSLASH": 3, "CUT": 2}
+    sv.map["BACKSLASH"] = VOL
+    press(sv, "BACKSLASH")
+    assert counted() == {"CUT": 2}           # it has a function now: neither listed nor counted
+    del sv.map["BACKSLASH"]
+    assert counted() == {"BACKSLASH": 3, "CUT": 2}
+    server.letter_progress.reset()
+    assert counted() == {}
+
+
+def test_virtual_presses_are_listed_but_never_counted(sv):
+    press(sv, "BACKSLASH", virtual=True)
+    assert counted() == {"BACKSLASH": 0} and server.letter_progress.silent_keys() == {}
+    press(sv, "BACKSLASH")
+    assert counted() == {"BACKSLASH": 1}
+
+
+def test_the_count_is_there_when_the_page_hears_of_the_press(sv, monkeypatch):
+    counts = []
+    monkeypatch.setattr(server, "sse_broadcast", lambda name, data: counts.append((name, counted())))
+    server.handle_key("BACKSLASH", "BACKSLASH")
+    assert counts == [("rawkey", {"BACKSLASH": 1})]
 
 
 def test_an_entry_for_the_plain_key_is_an_effect_for_ordinary_combinations(sv):

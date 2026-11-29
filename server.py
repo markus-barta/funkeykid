@@ -1188,16 +1188,17 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
           + (" (no function)" if unassigned else "") + (f" ({code}: no own function)" if stand_in else ""), flush=True)
     if not virtual:
         _remember(keyboard_seen, kid)
-    if unassigned or stand_in:
-        _remember(keymap_seen_unassigned, kid)       # what was sent; _seen_unassigned finds the key
+    silent = kid if unassigned or stand_in else None      # what was sent; _seen_unassigned finds the key
+    if not virtual:                     # FUNK-42: any real key keeps the play session going
+        _progress_key(silent)           # FUNK-113: before the event that makes the page ask for the list
+    elif silent:
+        _remember(keymap_seen_unassigned, silent)
     sse_broadcast("rawkey", {
         "key": key_name, "raw": raw_key, "id": kid, "mods": list(keymap.canonical_mods(mods)),
         "matched": matched, "action": action, "describe": keymap.describe(action),
         "default": keymap.default_label(key_name, has_content), "unassigned": unassigned,
         "profile": pid, "code": code, "stand_in": stand_in, "virtual": virtual, "timestamp": time.time(),
     })
-    if not virtual:                     # FUNK-42: any real key keeps the play session going
-        _progress_key()
     if quiz_engine.active:              # FUNK-39: the quiz owns the keyboard while it runs
         if stand_in:                    # FUNK-107: the scissors key is no answer "X"
             quiz_engine.touch()
@@ -1306,7 +1307,7 @@ def _play_random_sound():
 
 # ── Key map actions (FUNK-62) ────────────────────────────────────────────────
 
-keymap_seen_unassigned = {}   # key_id → last press time: pressed, but no function (in memory)
+keymap_seen_unassigned = {}   # key_id → last virtual press time: no function (in memory; real ones: letter_progress)
 keyboard_seen = {}            # key_id → last physical press time: confirms guessed codes (FUNK-63)
 SEEN_MAX = 300                # /api/press can invent ids: keep both maps bounded
 
@@ -1407,10 +1408,11 @@ letter_progress = progress.Progress(keymap.LETTER_TARGETS)
 _progress_saved_rev = 0       # the rev that settings.json holds
 
 
-def _progress_key():
-    """A key from the real keyboard, counted or not: the play session goes on (FUNK-42)."""
+def _progress_key(silent=None):
+    """A key from the real keyboard, counted or not: the play session goes on (FUNK-42).
+    ``silent``: its id if it has no effect of its own (FUNK-113)."""
     try:
-        letter_progress.key()
+        letter_progress.key(silent)
     except Exception as e:          # counting must never break a key press
         print(f"[progress] key not counted: {e}", flush=True)
 
@@ -1752,7 +1754,7 @@ async def api_get_diagnostics(request):
     diag = keyboard.get_diagnostics() if keyboard else {"error": "no keyboard listener"}
     diag = dict(diag)
     km = _active_keymap()
-    seen = [kid for kid, _ in _seen_unassigned(km)]
+    seen = [kid for kid, _, _ in _seen_unassigned(km)]
     diag["keymap_unassigned_seen"] = seen     # pressed, but no function of its own (FUNK-62, FUNK-106)
     if seen and isinstance(diag.get("logs"), list):
         diag["logs"] = diag["logs"] + [f"Gedrückt ohne eigene Wirkung: {', '.join(seen)}"]
@@ -3485,14 +3487,15 @@ def _builtin_for(raw):
 
 
 def _seen_unassigned(km):
-    """[(key_id, last press)] pressed without an effect of its own, the latest first.
+    """[(key_id, presses, last press)] pressed without an effect of its own, the most pressed first.
 
-    Judged for the active profile and its map: what was sent belongs to a key (FUNK-106) or not,
+    Real presses are counted and kept (FUNK-113), virtual ones are known for this run and count 0. Judged for the active profile and its map: what was sent belongs to a key (FUNK-106) or not,
     and either of them may have an entry by now. Several ids of one key are listed as that key.
     """
     aliases = _key_aliases()
     out = {}
-    for kid, at in list(keymap_seen_unassigned.items()):
+    real = [(kid, n, at) for kid, (n, at) in letter_progress.silent_keys().items()]
+    for kid, n, at in real + [(kid, 0, at) for kid, at in list(keymap_seen_unassigned.items())]:
         try:
             raw, mods = keymap.parse_key_id(kid, allow_reserved=True)
         except keymap.KeymapError:
@@ -3503,8 +3506,9 @@ def _seen_unassigned(km):
             continue
         if code is None and (matched is not None or _builtin_for(raw)[0] is not None):
             continue
-        out[code or kid] = max(at, out.get(code or kid, 0))
-    return sorted(out.items(), key=lambda kv: -kv[1])
+        before = out.get(code or kid, (0, 0))
+        out[code or kid] = (before[0] + n, max(at, before[1]))
+    return sorted(((kid, n, at) for kid, (n, at) in out.items()), key=lambda x: (-x[1], -x[2]))
 
 
 def _open_suggestions(prof, km):
@@ -3545,7 +3549,7 @@ def _keymap_payload():
         "describe": {kid: keymap.describe(a) for kid, a in km.items()},
         "functions": keymap.FUNCTIONS,
         "letters": list(keymap.LETTER_TARGETS),
-        "seen_unassigned": [{"id": kid, "at": at} for kid, at in _seen_unassigned(km)],
+        "seen_unassigned": [{"id": kid, "n": n, "at": at} for kid, n, at in _seen_unassigned(km)],
         "seen_codes": list(keyboard_seen),
         "suggestions": [{"id": key["code"], "name": key.get("name") or key["code"], "describe": keymap.describe(a), "action": a}
                         for key, a in _open_suggestions(prof, km)],

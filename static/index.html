@@ -6184,7 +6184,9 @@ function funkeykid() {
     },
     _netErr(err) { return err?.name === 'TimeoutError' ? 'keine Antwort vom Gerät' : err instanceof TypeError ? 'keine Verbindung zum Gerät' : (err?.message || 'Fehler'); },
     _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && (this._isObj(d.voice_languages) || this._isObj(d.sets))); },   // one of them is always there
-    async refresh() {
+    // again: the wait before this try, after one that failed (FUNK-111: what is shown may be old until a read works)
+    async refresh(again = 0) {
+      clearTimeout(this._refreshTimer);
       try {
         const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev;
         const [s, sets, snd, img] = await Promise.all([
@@ -6196,7 +6198,7 @@ function funkeykid() {
         const setId = s.active_set || Object.keys(sets)[0] || '';
         const rev0 = this._setWriteRev, prevSid = this.activeSetId;
         const setData = setId ? await this._getJson(`/api/sets/${setId}`, d => this._okSet(d)) : null;
-        if (activeRev !== this._activeRev) return await this.refresh();     // switched meanwhile: read again (FUNK-111)
+        if (activeRev !== this._activeRev) return await this.refresh(again);     // switched meanwhile: read again (FUNK-111)
         if (setN < this._libN) return true;    // one that started later is already shown
         this._libN = setN;
         // id and content change together: an editor opening meanwhile never pairs
@@ -6216,8 +6218,12 @@ function funkeykid() {
         return true;
       } catch (e) {
         this.libErr = this._netErr(e);
-        if (this.libOk) this.showToast('Nicht aktualisiert: ' + this.libErr, 'error');
-        else this._libRetry();
+        if (this.libOk) {
+          if (!again) this.showToast('Nicht aktualisiert: ' + this.libErr, 'error');
+          const wait = Math.min(again * 2 || 1000, 30000);
+          clearTimeout(this._refreshTimer);
+          this._refreshTimer = setTimeout(() => this.refresh(wait), wait);
+        } else this._libRetry();
       }
     },
     // nothing could be loaded yet: try again until it works, without a reload of the page (FUNK-108)
@@ -6687,7 +6693,7 @@ function funkeykid() {
 
 
     // ── Sets CRUD ── one write at a time; the answer counts, not the click (FUNK-111). Then the sets as the device has them.
-    _setsQ: Promise.resolve(), _setsGoing: 0, _activating: [], _activeRev: 0, _libN: 0,
+    _setsQ: Promise.resolve(), _setsGoing: 0, _activating: [], _activeRev: 0, _libN: 0, _refreshTimer: null,
     _setsWrite(what, url, opts) {
       this._setsGoing++;
       const run = this._setsQ.then(async () => {
@@ -6904,7 +6910,7 @@ function funkeykid() {
         this._previewAudio = null;
       }
     },
-    _scheduleSetReload() {
+    _scheduleSetReload(wait = 800) {
       clearTimeout(this._setReloadTimer);
       this._setReloadTimer = setTimeout(async () => {
         const sid = this.activeSetId, rev = this._setWriteRev;
@@ -6914,8 +6920,8 @@ function funkeykid() {
           if (sid !== this.activeSetId) return;
           if (rev !== this._setWriteRev || this._orderSaving) { this._scheduleSetReload(); return; }   // a write came meanwhile
           this.activeSet = data;
-        } catch {}
-      }, 800);
+        } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(wait * 2, 30000)); }     // FUNK-111: not shown as saved until a read works
+      }, wait);
     },
     async stopAll() {
       this.stopPreview();

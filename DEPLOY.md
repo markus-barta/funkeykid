@@ -32,7 +32,7 @@ hsb1 (NixOS)
 │   ├── display.py (MQTT publish → pixdcon scenes)
 │   └── paplay → kiosk PipeWire → 3.5mm speakers
 │
-├── Docker: pixdcon2-edge container (pixdcon v2, UI :8082) — drives the displays
+├── Docker: pixdcon2-edge container (pixdcon v2, UI :8080) — drives the displays
 │   ├── funkeykid.js scene (pixoo-189) — start screen + letter/image display; from THIS repo (scene/, FUNK-102)
 │   └── home.js scene (pixoo-159) — keyboard status dots in header (pixdcon's)
 │

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129150700.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T15:07:00Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-106",
+      "pill_en": "Icon keys recognized",
+      "pill_de": "Symboltasten erkannt",
+      "benefit_en": "The scissors, copy and paste keys of the kids' keyboard are recognized, so a sound or picture assigned to them in the keyboard picture plays.",
+      "benefit_de": "Die Schere-, Kopieren- und Einfügen-Taste der Kindertastatur wird erkannt. Ein Ton oder Bild, das ihr im Tastaturbild zugewiesen ist, wird abgespielt.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

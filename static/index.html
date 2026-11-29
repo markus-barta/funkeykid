@@ -1660,6 +1660,19 @@
                 <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(u.id)" x-text="kbNameFor(u.id)"></button>
               </template>
             </div>
+            <div class="flex flex-col gap-2 rounded-box border border-base-300 p-3" x-show="(km.suggestions || []).length">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-semibold">Vorschläge für diese Tastatur:</span>
+                <button type="button" class="ui-btn xs ui-btn-pri" style="margin-left:auto" :disabled="kbSugBusy" @click="kbApplyAll()"
+                        x-text="(km.suggestions || []).length === 1 ? 'Übernehmen' : 'Alle ' + (km.suggestions || []).length + ' übernehmen'"></button>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <template x-for="s in (km.suggestions || [])" :key="s.id">
+                  <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(s.id)" x-text="s.name === s.describe ? s.name : s.name + ' → ' + s.describe"></button>
+                </template>
+              </div>
+              <span class="text-xs opacity-70">Diese Tasten haben bisher keine Funktion. Jede lässt sich danach einzeln ändern oder zurücksetzen.</span>
+            </div>
             <div x-show="Object.keys(km.map || {}).length">
               <h3 class="font-semibold mb-1">Eigene Belegungen <span class="font-normal opacity-60" x-text="'(' + (km.profile_name || '') + ')'"></span></h3>
               <ul class="flex flex-col gap-1">
@@ -3769,8 +3782,9 @@ function funkeykid() {
         && km.default === this.kb.default && km.selected === this.kb.selected;
     },
     // a key-map save or reset, bound to the profile the editor showed (409 = switched meanwhile)
-    async _keymapWrite(id, profile, opts) {
-      const res = await fetch('/api/keymap/' + encodeURIComponent(id) + '?profile=' + encodeURIComponent(profile), opts);
+    _keymapWrite(id, profile, opts) { return this._keymapPost('/api/keymap/' + encodeURIComponent(id), profile, opts); },
+    async _keymapPost(url, profile, opts) {
+      const res = await fetch(url + '?profile=' + encodeURIComponent(profile), opts);
       if (res.status === 409) {
         this.showToast('Die Tastatur wurde inzwischen umgeschaltet: nicht gespeichert, Ansicht neu geladen', 'error');
         await this._reload();
@@ -3867,7 +3881,7 @@ function funkeykid() {
     // Keyboard profiles + drawn keyboard (FUNK-63)
     kb: { active: '', selected: '', default: '', default_name: '', language: 'de', family: 'pc', numpad: false,
           languages: {}, families: {}, icons: [], profiles: [] },
-    kbProfile: null, kbManage: false, kbSelSlot: null, kbFlashCodes: [], _kbFlashT: null, kbLoading: false,
+    kbProfile: null, kbManage: false, kbSelSlot: null, kbFlashCodes: [], _kbFlashT: null, kbLoading: false, kbSugBusy: false,
     kbKeyEdit: { label: '', shift: '', altgr: '', fn: '', name: '', code: '', icon: '', w: 1 },
     kbIconNames: { cut: 'Schere', copy: 'Kopieren', paste: 'Einfügen', globe: 'Weltkugel', search: 'Lupe',
                    prev: 'Zurück', play: 'Abspielen', next: 'Vor', mute: 'Ton aus', vold: 'Leiser', volu: 'Lauter', screen: 'Bildschirm',
@@ -4075,6 +4089,34 @@ function funkeykid() {
       if (!s) return;
       this.kmEdit = Object.assign({}, this.kmEdit, JSON.parse(JSON.stringify(s)));
       return this.kmSave();
+    },
+    // show what the server has; an untouched editor must not offer "Standard" for a key that is assigned now
+    async _kbAfterUncertain() {
+      await this._loadKeymap().catch(() => {});
+      if (this.kmSel && this.kmEdit.action === 'default' && (this.km.map || {})[this.kmSel]) this.kmSelect(this.kmSel);
+    },
+    // every suggestion on screen at once (FUNK-110); the server assigns those still open, in one write
+    async kbApplyAll() {
+      const suggestions = Object.fromEntries((this.km.suggestions || []).map(s => [s.id, s.action])), profile = this.km.profile;
+      if (!Object.keys(suggestions).length || this.kbSugBusy) return;
+      this.kbSugBusy = true;
+      try {
+        await this.kbQueue(async () => {
+          let data;
+          try { data = await this._keymapPost('/api/keymap-suggestions', profile, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ suggestions }), signal: AbortSignal.timeout(15000) }); }
+          catch (err) {                             // it may have arrived: show what the server has, if it answers
+            this.showToast('Nicht bestätigt: ' + this._netErr(err), 'error');
+            await this._kbAfterUncertain();
+            return;
+          }
+          if (!data) { await this._kbAfterUncertain(); return; }     // after an uncertain save: what the server has now
+          if (!Array.isArray(data.applied)) { this.showToast('Nicht bestätigt: keine gültige Antwort', 'error'); await this._kbAfterUncertain(); return; }
+          const n = data.applied.length;
+          this.showToast(n === 0 ? 'Nichts übernommen: Belegung oder Vorschläge wurden inzwischen geändert' : n === 1 ? '1 Taste belegt' : n + ' Tasten belegt');
+          const sel = this.kmSel;                   // the key shown in the panel may be one of them
+          if (sel && data.applied.includes(sel) && this.kmEdit.action === 'default') this.kmSelect(sel);   // an edit not saved yet stays
+        });
+      } finally { this.kbSugBusy = false; }
     },
     kbActivate(id) { return this.kbQueue(() => this._activate(id)); },
     async _activate(id) {

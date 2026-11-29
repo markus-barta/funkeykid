@@ -3386,6 +3386,28 @@ def _seen_unassigned(km):
     return sorted(out.items(), key=lambda kv: -kv[1])
 
 
+def _open_suggestions(prof, km):
+    """[(key, action)] of a profile's suggestions that are still open (FUNK-110): a press of any id the
+    key sends finds neither an entry nor a built-in function. Nothing is assigned until somebody asks for it."""
+    aliases = profiles.aliases(prof)
+    ids = {}
+    for kid, code in aliases.items():
+        ids.setdefault(code, []).append(kid)
+
+    def does_something(kid):               # like a press: exact, its key, then the plain key, then built in
+        raw, mods = keymap.parse_key_id(kid)
+        return keymap.resolve(km, raw, mods, aliases)[0] is not None or _builtin_for(raw)[0] is not None
+    out, seen = [], set()
+    for key in profiles.iter_keys(prof):
+        code = key.get("code")
+        if not code or not key.get("suggest") or code in seen or code in profiles.SHIFT_CODES:
+            continue
+        seen.add(code)                     # two keys with the same code are one key here
+        if not any(does_something(kid) for kid in [code] + ids.get(code, [])):
+            out.append((key, key["suggest"]))
+    return out
+
+
 def _keymap_payload():
     km = _active_keymap()
     pid = _keymap_profile()
@@ -3404,6 +3426,8 @@ def _keymap_payload():
         "letters": list(keymap.LETTER_TARGETS),
         "seen_unassigned": [{"id": kid, "at": at} for kid, at in _seen_unassigned(km)],
         "seen_codes": list(keyboard_seen),
+        "suggestions": [{"id": key["code"], "name": key.get("name") or key["code"], "describe": keymap.describe(a), "action": a}
+                        for key, a in _open_suggestions(prof, km)],
         "defaults": defaults,
         # the state these defaults belong to: the UI installs a map only next to the same
         # language and "Standard" in its profile list (FUNK-64 review)
@@ -3460,6 +3484,52 @@ async def api_delete_keymap(request):
         save_settings()
         print(f"[keymap] {kid} back to built-in behaviour", flush=True)
     return web.json_response(_keymap_payload())
+
+
+async def api_apply_suggestions(request):
+    """Assign the suggestions the page showed ({"suggestions": {id: action}}), in one write: those that are
+    still open and still the same (a custom keyboard may have been edited meanwhile)."""
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    shown = data.get("suggestions") if isinstance(data, dict) else None
+    if not isinstance(shown, dict) or not shown or not all(isinstance(a, dict) for a in shown.values()):
+        return web.json_response({"error": "suggestions: {key id: action} expected"}, status=400)
+    if not request.query.get("profile"):
+        return web.json_response({"error": "profile missing"}, status=400)
+    # from here on no await: what is still open is decided in the same step as the write
+    mismatch = _profile_mismatch(request)
+    if mismatch:
+        return mismatch
+    pid = _keymap_profile()
+    new = {key["code"]: json.loads(json.dumps(a))
+           for key, a in _open_suggestions(profiles.get(pid, _custom_profiles()), _active_keymap(pid)) if shown.get(key["code"]) == a}
+    if new:
+        with _settings_write_lock:
+            try:
+                with open(SETTINGS_PATH, "rb") as f:
+                    before = f.read()
+            except OSError:
+                before = None
+            km = settings.setdefault("keymaps", {}).setdefault(pid, {})
+            km.update(new)
+            try:
+                save_settings()
+            except Exception as e:             # memory and file never differ: a save can fail after the rename, too
+                for kid, action in new.items():
+                    if km.get(kid) is action:
+                        del km[kid]
+                # a restore can report an error after its own rename: what counts is what the file holds
+                if _settings_file_unchanged(before) or _restore_settings_file(before) or _settings_file_unchanged(before):
+                    print(f"[keymap] suggestions not saved, undone: {e}", flush=True)
+                    return web.json_response(_SAVE_FAILED, status=500)
+                km.update(new)                 # the file may have them: then they count now as after a restart
+                print(f"[keymap] suggestions saved, but the save reported: {e}", flush=True)
+                return web.json_response({"error": "Das Speichern meldete einen Fehler und ließ sich nicht zurücknehmen; "
+                                                   "die Belegung gilt jetzt. Bitte die Tasten prüfen."}, status=500)
+        print(f"[keymap] suggestions assigned: {', '.join(sorted(new))}", flush=True)
+    return web.json_response(dict(_keymap_payload(), applied=sorted(new)))
 
 
 async def api_press(request):
@@ -6468,6 +6538,7 @@ def create_app():
     app.router.add_post("/api/test/{letter}", api_test_key)
     app.router.add_get("/api/layout/{name}", api_get_layout)
     app.router.add_get("/api/keymap", api_get_keymap)
+    app.router.add_post("/api/keymap-suggestions", api_apply_suggestions)
     app.router.add_put("/api/keymap/{key_id}", api_put_keymap)
     app.router.add_delete("/api/keymap/{key_id}", api_delete_keymap)
     app.router.add_get("/api/quiz", api_quiz_get)

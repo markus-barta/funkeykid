@@ -1638,7 +1638,7 @@
               <button type="button" class="ui-btn xs ui-btn-ghost" x-show="!kmLearn && kmLast?.id" @click="kbSelectId(kmLast.id)">belegen</button>
             </div>
             <div class="flex flex-wrap items-center gap-2" x-show="(km.seen_unassigned || []).length">
-              <span class="text-sm font-semibold">Gedrückt, aber ohne Wirkung:</span>
+              <span class="text-sm font-semibold">Gedrückt, aber ohne eigene Wirkung:</span>
               <template x-for="u in km.seen_unassigned" :key="u.id">
                 <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(u.id)" x-text="kbNameFor(u.id)"></button>
               </template>
@@ -1670,8 +1670,9 @@
                 <div class="flex flex-col gap-1 min-w-0">
                   <h3 class="text-lg font-bold leading-tight" x-text="kbSelKey()?.name || ('Taste ' + (kmSel || ''))"></h3>
                   <div class="text-sm">Sendet <code class="kbd kbd-sm" x-text="kbSelCode()"></code></div>
+                  <div class="text-xs opacity-80" x-show="kbSelAlso()" x-text="'je nach Modus auch: ' + kbSelAlso()"></div>
                   <span class="ui-badge self-start text-left" style="height: auto; white-space: normal" x-show="kbSelBadge()"
-                        :class="(km.seen_codes || []).includes(kbSelKey()?.code) ? 'ok' : 'warn'" x-text="kbSelBadge()"></span>
+                        :class="kbSelSeen() ? 'ok' : 'warn'" x-text="kbSelBadge()"></span>
                   <span class="ui-badge self-start" x-show="kmSel && !kbSelSlot">nicht im Bild</span>
                 </div>
               </div>
@@ -3739,8 +3740,11 @@ function funkeykid() {
         { action: 'default', letter: 'A', func: 'volup', file: (this.sounds || [])[0] || '', image: (this.images || [])[0] || '', word: '', volume: 100 },
         a ? JSON.parse(JSON.stringify(a)) : {});
       this.kmSelDefault = '';
+      // what the key does without an assignment depends on what it really sends (FUNK-106)
+      const k = this.kbFindKey(id);
+      const sent = (k && k.code === id && this.kbIds(k).find(i => (this.km.seen_codes || []).includes(i))) || id;
       try {
-        const r = await fetch('/api/press/' + encodeURIComponent(id) + '?dry=1', { method: 'POST' }).then(r => r.json());
+        const r = await fetch('/api/press/' + encodeURIComponent(sent) + '?dry=1', { method: 'POST' }).then(r => r.json());
         if (this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
       } catch {}
     },
@@ -3751,6 +3755,10 @@ function funkeykid() {
     kmLastText() {
       const d = this.kmLast;
       if (!d) return '';
+      if (d.stand_in) {                      // FUNK-106: the scissors answered with the letter X
+        const k = this.kbFindKey(d.code);
+        return (k ? k.name : d.code) + ': nicht belegt, deshalb ' + (d.describe || d.default || 'ohne Wirkung');
+      }
       if (d.describe) return d.describe;
       return d.default || 'ohne Wirkung';
     },
@@ -3875,7 +3883,7 @@ function funkeykid() {
       return c.join(' ');
     },
     kbTag(k) {
-      const a = (this.km.map || {})[k.code];
+      const a = (this.km.map || {})[this.kbEntryId(k)];
       if (!a) return '';
       if (a.action === 'letter') return a.letter;
       return { sound: '♪', imgsound: '▣', func: 'ƒ', none: '–' }[a.action] || '';
@@ -3883,7 +3891,7 @@ function funkeykid() {
     kbKeyAria(k) {
       if (!k.code) return k.name + ': sendet nichts';
       if (this.kbIsShift(k.code)) return k.name + ': Umschalttaste (für Favoriten)';
-      const d = (this.km.describe || {})[k.code];
+      const d = (this.km.describe || {})[this.kbEntryId(k)];
       const def = (this.km.defaults || {})[k.code];
       return k.name + ': ' + (d || (def && def.label) || 'nicht belegt');
     },
@@ -3916,8 +3924,16 @@ function funkeykid() {
       return p ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>' : '';
     },
     kbSelKey() { return (this.kbProfile?.keys || []).find(k => k.slot === this.kbSelSlot) || null; },
+    kbSelAlso() { const k = this.kbSelKey(); return k ? this.kbIds(k).slice(1).join(', ') : ''; },
     kbSelCode() { const k = this.kbSelKey(); return k ? (k.code || '— (nichts)') : (this.kmSel || ''); },
-    kbFindKey(id) { return (this.kbProfile?.keys || []).find(k => k.code === id) || null; },
+    // the key an id belongs to: its own code first, then what it sends in another mode (FUNK-106: META+X = Schere)
+    kbFindKey(id) {
+      const ks = this.kbProfile?.keys || [];
+      return ks.find(k => k.code === id) || ks.find(k => k.code && (k.also || []).includes(id)) || null;
+    },
+    kbIds(k) { return (k.also || []).length ? [k.code].concat(k.also.filter(id => this.kbFindKey(id) === k)) : [k.code]; },
+    // where a key's assignment is stored: its code, or an older entry for one of its other ids
+    kbEntryId(k) { const m = this.km.map || {}; return m[k.code] ? k.code : (this.kbIds(k).find(id => m[id]) || k.code); },
     kbInPicture(d) { return !!(this.kbFindKey(d.id) || this.kbFindKey(d.raw)); },
     kbNameFor(id) { const k = this.kbFindKey(id); return k ? k.name + ' (' + id + ')' : id; },
     kbKeyEditFrom(k) {
@@ -3928,17 +3944,19 @@ function funkeykid() {
       if (this.kbLoading) return;
       this.kbSelSlot = k.slot;
       this.kbKeyEditFrom(k);
-      if (k.code && !this.kbIsShift(k.code)) this.kmSelect(k.code); else this.kmSel = null;
+      if (k.code && !this.kbIsShift(k.code)) this.kmSelect(this.kbEntryId(k)); else this.kmSel = null;
     },
     kbSelectId(id) {
       if (this.kbLoading) return;
       const k = this.kbFindKey(id);
       this.kbSelSlot = k ? k.slot : null;
       if (k) this.kbKeyEditFrom(k);
-      if (this.kbIsShift(id)) this.kmSel = null; else this.kmSelect(id);
+      if (this.kbIsShift(id)) this.kmSel = null;
+      else this.kmSelect(k && !(this.km.map || {})[id] ? this.kbEntryId(k) : id);
     },
     kbFlash(d) {
-      this.kbFlashCodes = this.kbFindKey(d.id) ? [d.id] : (this.kbFindKey(d.raw) ? [d.raw] : []);
+      const k = this.kbFindKey(d.id) || this.kbFindKey(d.raw);
+      this.kbFlashCodes = k ? [k.code] : [];
       clearTimeout(this._kbFlashT);
       this._kbFlashT = setTimeout(() => { this.kbFlashCodes = []; }, 450);
     },
@@ -3949,10 +3967,11 @@ function funkeykid() {
       if (this.kbIsShift(k.code)) return 'Umschalttaste: Umschalt + Ziffer spielt einen Favoriten. Sie wird deshalb nicht einzeln belegt.';
       return '';
     },
+    kbSelSeen() { const k = this.kbSelKey(); return !!k && this.kbIds(k).some(id => (this.km.seen_codes || []).includes(id)); },
     kbSelBadge() {
       const k = this.kbSelKey();
       if (!k || !k.guess) return '';
-      return (this.km.seen_codes || []).includes(k.code) ? 'bestätigt: wurde so gedrückt' : 'vermutet: im Lernmodus drücken bestätigt';
+      return this.kbSelSeen() ? 'bestätigt: wurde so gedrückt' : 'vermutet: im Lernmodus drücken bestätigt';
     },
     kbSuggest() {
       const k = this.kbSelKey();
@@ -5866,7 +5885,7 @@ function funkeykid() {
         if (d.id && !d.virtual && !(this.km.seen_codes || []).includes(d.id)) this.km.seen_codes = (this.km.seen_codes || []).concat([d.id]);
         if (this.tab === 'test') this.kbFlash(d);          // the key lights up in the drawn keyboard (FUNK-63)
         if (this.kmLearn && this.tab === 'test' && d.id) this.kbSelectId(d.id);
-        if (d.unassigned) this.loadKeymap();
+        if (d.unassigned || d.stand_in) this.loadKeymap();
       });
       es.addEventListener('keypress', (e) => {
         const d = JSON.parse(e.data);

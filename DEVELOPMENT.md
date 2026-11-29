@@ -206,15 +206,15 @@ Every key of the kids' keyboard can do something. The pure logic is in `keymap.p
 
 - **Key id** = the code the keyboard sends: the evdev name without `KEY_`, such as `CUT`, `A`, or `Y` (the German Z). Ctrl, Alt and Meta held at the time are prefixed in a fixed order, as in `CTRL+X`. Shift is not part of the id: Shift + digit stays the favourite shortcut. Ids never depend on the language layout. `keyboard.py` tracks the held modifiers per input node and passes them to `handle_key(key, raw, mods)`.
 - **Storage:** `settings["keymaps"][<profile>][<key id>] = action`, one map per keyboard profile (see below). `PUT /api/settings` never touches `keymaps`, `keyboard_profile` or `keyboard_profiles`.
-- **Resolution:** an entry for the id with modifiers wins; then an entry for the plain key; otherwise the built-in behaviour, unchanged. Built-in: letters, digits, Space = Stopp, + and − = volume, Enter = play again, Tab = favourite, arrows = navigation. Any other key plays a random sound only if "Zufällige Sounds" is on.
+- **Resolution:** an entry for the id with modifiers wins; then an entry for the profile key this id belongs to (`also`, see Keyboard profiles); then an entry for the plain key; otherwise the built-in behaviour, unchanged. Built-in: letters, digits, Space = Stopp, + and − = volume, Enter = play again, Tab = favourite, arrows = navigation. Any other key plays a random sound only if "Zufällige Sounds" is on.
 - **Actions:**
   - `letter` (the content of a letter or digit);
   - `sound` (a file from `sounds/` and a volume);
   - `imgsound` (plus an image from `images/` and a word, which go to the Pixoo as `publish_letter("", word, image)`);
   - `func` (`keymap.FUNCTIONS`: volume ±, mute, stop, replay, favourite, next set, random sound, navigation);
   - `none` (silent).
-- **Learn mode:** every press sends the `rawkey` SSE event with `id`, `matched`, `action`, `default` and `unassigned`. In learn mode the UI selects the pressed key.
-- **Unassigned presses:** a press with neither an entry nor a built-in role is remembered in memory. It appears in "Gedrückt, aber ohne Wirkung" and in `/api/diagnostics` as `keymap_unassigned_seen`.
+- **Learn mode:** every press sends the `rawkey` SSE event with `id`, `matched`, `action`, `default`, `unassigned`, `code` (the profile key behind an `also` id, else null) and `stand_in` (that key has no entry of its own, so the plain key answered). In learn mode the UI selects the pressed key.
+- **Unassigned presses:** a press with neither an entry nor a built-in role is remembered in memory, and so is a `stand_in` press (under its key's code). It appears in "Gedrückt, aber ohne eigene Wirkung" and in `/api/diagnostics` as `keymap_unassigned_seen`.
 - **Virtual press:** `POST /api/press/{id}` presses a key by id, exactly like the keyboard. `?dry=1` only resolves it, so you can check a mapping without a sound. The virtual test keyboard (`/api/test/{letter}`) goes through the same path, via the inverse layout.
 - **Shift** cannot be mapped (`LEFTSHIFT`, `RIGHTSHIFT`): Shift + digit is the favourite shortcut.
 
@@ -222,7 +222,7 @@ Every key of the kids' keyboard can do something. The pure logic is in `keymap.p
 
 A profile describes what a keyboard looks like and what each key sends. The UI draws the keyboard from it, so a custom keyboard is a key list, not a picture. The pure logic is in `profiles.py`, with tests in `tests/test_profiles.py`.
 
-- **Data:** rows of keys in key units (1 = one letter key). A key has a `slot` (its stable name in the profile), a `code` (the key id it sends, `""` = nothing reaches funkeykid, like fn), a width, legends (`label` in the middle, `shift` top left, `altgr` bottom left, `fn` in red), an optional `icon`, `guess` for a code that is assumed until a real press confirms it, and an optional `suggest` (a function, letter or "nothing" the UI offers). Rows can hold gaps and stacks (two half-height keys, like the BK03's ↑/↓). `profiles.layout()` turns this into absolute `x, y, w, h`.
+- **Data:** rows of keys in key units (1 = one letter key). A key has a `slot` (its stable name in the profile), a `code` (the key id it sends, `""` = nothing reaches funkeykid, like fn), a width, legends (`label` in the middle, `shift` top left, `altgr` bottom left, `fn` in red), an optional `icon`, `guess` for a code that is assumed until a real press confirms it, an optional `suggest` (a function, letter or "nothing" the UI offers), and an optional `also`: further ids the same key sends in another keyboard mode. The BK03's scissors key is `CUT` with `also: ["META+X", "CTRL+X"]`; hsb1 saw META+X and META+C on 2026-11-29 (FUNK-106). An assignment is stored under `code` and fires for all of them; without one, META+X plays the letter X as before. Changing a key's code in a copy drops its `also`. Copies made before FUNK-106 have none. Rows can hold gaps and stacks (two half-height keys, like the BK03's ↑/↓). `profiles.layout()` turns this into absolute `x, y, w, h`.
 - **Built-in** profiles are read-only:
   - `acme-bk03` is the default. Drawn from a photo: media keys on the top row with F1–F12 on fn, and OS-mode switching on fn+Q/W/E. The top-row codes are guesses.
   - The generic PC and Mac profiles exist for each language, with and without a number pad (FUNK-64).

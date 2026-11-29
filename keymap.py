@@ -137,18 +137,23 @@ def parse_key_id(kid, allow_reserved=False):
     return raw, mods
 
 
-def lookup_chain(raw, mods=()):
-    """Ids to try for a press: with modifiers first, then the plain key."""
+def lookup_chain(raw, mods=(), aliases=None):
+    """Ids to try for a press: with modifiers first, then the key it belongs to
+    (``aliases``, see profiles.aliases), then the plain key."""
     plain = key_id(raw)
     full = key_id(raw, mods)
-    return [full, plain] if full != plain else [plain]
+    chain = [full]
+    for kid in ((aliases or {}).get(full), plain):
+        if kid and kid not in chain:
+            chain.append(kid)
+    return chain
 
 
-def resolve(keymap, raw, mods=()):
+def resolve(keymap, raw, mods=(), aliases=None):
     """Return (matched_id, action) for a press, or (None, None) for the built-in behaviour."""
     if key_id(raw) in RESERVED:
         return None, None
-    for kid in lookup_chain(raw, mods):
+    for kid in lookup_chain(raw, mods, aliases):
         action = (keymap or {}).get(kid)
         if action is not None:
             return kid, action

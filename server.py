@@ -1021,12 +1021,17 @@ def _active_keymap():
     return (settings.get("keymaps") or {}).get(_keymap_profile()) or {}
 
 
+def _key_aliases():
+    """{further id: key code} of the active keyboard profile (FUNK-106)."""
+    return profiles.aliases(profiles.get(_keymap_profile(), _custom_profiles()))
+
+
 def _resolve_press(key_name, raw_key, mods=()):
     """(key_id, matched_id, action) for a press. Shift+digit stays the favourite shortcut."""
     kid = keymap.key_id(raw_key, mods)
     if key_name.startswith("SHIFT_"):      # Shift alone is ignored by keymap.resolve (RESERVED)
         return kid, None, None
-    matched, action = keymap.resolve(_active_keymap(), raw_key, mods)
+    matched, action = keymap.resolve(_active_keymap(), raw_key, mods, _key_aliases())
     return kid, matched, action
 
 
@@ -1042,18 +1047,22 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
     kid, matched, action = _resolve_press(key_name, raw_key, mods)
     has_content = bool(get_enabled_entries(key_name)) if action is None and len(key_name) <= 2 else False
     unassigned = keymap.is_unassigned(key_name, raw_key, action, has_content)
+    # FUNK-106: META+X is the BK03's scissors key. Without an entry of its own the plain key
+    # answers (as before), but the scissors count as a key without its own effect.
+    code = _key_aliases().get(kid)
+    stand_in = code is not None and matched not in (kid, code)
     print(f"[key] handle_key({key_name}, raw={raw_key}, id={kid})"
           + (f" → keymap {matched}: {keymap.describe(action)}" if action else "")
-          + (" (no function)" if unassigned else ""), flush=True)
+          + (" (no function)" if unassigned else "") + (f" ({code}: no own function)" if stand_in else ""), flush=True)
     if not virtual:
         _remember(keyboard_seen, kid)
-    if unassigned:
-        _remember(keymap_seen_unassigned, kid)
+    if unassigned or stand_in:
+        _remember(keymap_seen_unassigned, code if stand_in else kid)
     sse_broadcast("rawkey", {
         "key": key_name, "raw": raw_key, "id": kid, "mods": list(keymap.canonical_mods(mods)),
         "matched": matched, "action": action, "describe": keymap.describe(action),
         "default": keymap.default_label(key_name, has_content), "unassigned": unassigned,
-        "virtual": virtual, "timestamp": time.time(),
+        "code": code, "stand_in": stand_in, "virtual": virtual, "timestamp": time.time(),
     })
     if not virtual:                     # FUNK-42: any real key keeps the play session going
         _progress_key()
@@ -1597,10 +1606,10 @@ async def api_get_diagnostics(request):
     diag = keyboard.get_diagnostics() if keyboard else {"error": "no keyboard listener"}
     diag = dict(diag)
     km = _active_keymap()
-    seen = [kid for kid, _ in sorted(keymap_seen_unassigned.items(), key=lambda kv: -kv[1]) if kid not in km]
-    diag["keymap_unassigned_seen"] = seen     # pressed, but no function (FUNK-62)
+    seen = [kid for kid, _ in _seen_unassigned(km)]
+    diag["keymap_unassigned_seen"] = seen     # pressed, but no function of its own (FUNK-62, FUNK-106)
     if seen and isinstance(diag.get("logs"), list):
-        diag["logs"] = diag["logs"] + [f"Gedrückt ohne Wirkung: {', '.join(seen)}"]
+        diag["logs"] = diag["logs"] + [f"Gedrückt ohne eigene Wirkung: {', '.join(seen)}"]
     return web.json_response(diag)
 
 
@@ -3255,11 +3264,16 @@ def _builtin_for(raw):
     return keymap.default_label(key_name, has_content), keymap.default_kind(key_name, has_content)
 
 
+def _seen_unassigned(km):
+    """[(key_id, last press)] pressed without an effect of its own, the latest first."""
+    assigned = set(km) | {code for kid, code in _key_aliases().items() if kid in km}
+    return sorted(((kid, at) for kid, at in keymap_seen_unassigned.items() if kid not in assigned), key=lambda kv: -kv[1])
+
+
 def _keymap_payload():
     km = _active_keymap()
     pid = _keymap_profile()
     prof = profiles.get(pid, _custom_profiles())
-    seen = sorted(keymap_seen_unassigned.items(), key=lambda kv: -kv[1])
     defaults = {}
     for code in profiles.codes(prof):
         raw, _ = keymap.parse_key_id(code) if code not in profiles.SHIFT_CODES else (code, ())
@@ -3272,7 +3286,7 @@ def _keymap_payload():
         "describe": {kid: keymap.describe(a) for kid, a in km.items()},
         "functions": keymap.FUNCTIONS,
         "letters": list(keymap.LETTER_TARGETS),
-        "seen_unassigned": [{"id": kid, "at": at} for kid, at in seen if kid not in km],
+        "seen_unassigned": [{"id": kid, "at": at} for kid, at in _seen_unassigned(km)],
         "seen_codes": list(keyboard_seen),
         "defaults": defaults,
         # the state these defaults belong to: the UI installs a map only next to the same

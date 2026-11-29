@@ -26,6 +26,23 @@ def test_resolve_override_wins_and_falls_back_to_plain_key():
     assert km.resolve({}, "A") == (None, None) and km.resolve(None, "A") == (None, None)
 
 
+def test_resolve_finds_the_key_a_combination_belongs_to():
+    none, vol = {"action": "none"}, {"action": "func", "func": "volup"}
+    al = {"META+X": "CUT"}
+    # the key's own entry fires, before the plain letter's
+    assert km.resolve({"CUT": vol, "X": none}, "X", ("LEFTMETA",), al) == ("CUT", vol)
+    # an entry for exactly this combination still wins
+    assert km.resolve({"CUT": vol, "META+X": none}, "X", ("LEFTMETA",), al) == ("META+X", none)
+    # without one, the plain letter answers as before
+    assert km.resolve({"X": none}, "X", ("LEFTMETA",), al) == ("X", none)
+    assert km.resolve({}, "X", ("LEFTMETA",), al) == (None, None)
+    # other presses are untouched
+    assert km.resolve({"CUT": vol}, "X", (), al) == (None, None)
+    assert km.resolve({"CUT": vol}, "X", ("LEFTMETA", "LEFTALT"), al) == (None, None)
+    assert km.lookup_chain("X", ("LEFTMETA",), al) == ["META+X", "CUT", "X"]
+    assert km.lookup_chain("X", ("LEFTMETA",)) == ["META+X", "X"]
+
+
 # ── actions ──────────────────────────────────────────────────────────────────
 
 def test_validate_normalizes_every_action_kind():

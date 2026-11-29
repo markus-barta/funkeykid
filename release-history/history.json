@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T07:09:56Z",
+  "generated_at": "2026-11-29T10:21:45Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129070953.0.0.json",
+        "source": "release-notes/261129102143.0.0.json",
+        "snapshot_sha256": "ac62d2b7c3f73f2e73d8ab92a3e5549cd64eefd059259adeac8d9db73f6dd7d4",
+        "captured_at": "2026-11-29T10:21:43Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-101",
+            "pill_en": "Calm keyboard status",
+            "pill_de": "Ruhiger Tastatur-Status",
+            "benefit_en": "Parents see at a glance that the keyboard is only asleep and how to wake it.",
+            "benefit_de": "Eltern sehen sofort, dass die Tastatur nur schläft und wie man sie weckt.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Calm keyboard status",
+        "intro": ""
+      },
+      "version": "261129102143.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 41,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T10:21:43Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Calm keyboard status",
+      "tickets": [
+        "FUNK-101"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129070953.0.0:release-notes/261129070953.0.0.json",
         "snapshot_sha256": "d6a5748c8f9958164d996d9c497be26d045ce0a047a59a63cf1d9e66e6b10039",
         "captured_at": "2026-11-29T07:09:53Z",
         "release_revision": 0,
@@ -31,30 +83,40 @@
         "intro": ""
       },
       "version": "261129070953.0.0",
-      "tag": "",
+      "tag": "v261129070953.0.0",
       "release_channel": "stable",
       "release_sequence": 40,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T07:09:53Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T07:11:11Z",
       "published_at": null,
       "headline": "Readable heat keys",
       "tickets": [
         "FUNK-100"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "51c3f3336e1903d73fe9d4038186b719135428da",
+          "subject": "style: readable heat keys and switched-off language rows (FUNK-100) (#45)",
+          "type": "chore",
+          "scope": "",
+          "tickets": [
+            "FUNK-100"
+          ],
+          "at": "2026-11-29T08:11:04+01:00",
+          "group": "other"
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "51c3f3336e1903d73fe9d4038186b719135428da",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/51c3f3336e1903d73fe9d4038186b719135428da",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -2958,7 +3020,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129070953.0.0",
+    "base_version": "261129102143.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

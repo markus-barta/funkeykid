@@ -516,7 +516,17 @@ The UI uses Server-Sent Events (`/api/events`) for instant updates:
 
 `/api/status` keyboard fields: `connected`, `exclusive`, `grabbed`, `nodes[{path,name,grabbed}]`,
 `device_name`, `device_path`, `battery_level`, `battery_low`, `battery_low_threshold`,
-`keyboard_env_pinned`, `searching`, `last_key*`.
+`keyboard_env_pinned`, `searching`, `last_key*`, `last_seen_at`, `last_battery_level`,
+`settling`, `gen`, `seq`, `boot`. Each is one consistent snapshot. `seq` rises with every snapshot within one
+server process (`boot`): the page (`kbApply`) drops an older one, and one of another process that was asked for before the current process was accepted. After two
+failed polls without any accepted snapshot the page shows "Kein Status". `settling` is true
+from a (re)start until the first look for the device is done (at most 5 s); only a settled change shows a toast.
+`gen` is the listener run: `POST /api/reconnect` returns the snapshot after the restart, and a settled `connected`
+of that run or a later one is the result of the search.
+`last_seen_at` and `last_battery_level` outlive a disconnect (in memory only; gone with another device or a restart of funkeykid) and are not
+on MQTT. A sleeping keyboard is normal (FUNK-101): the page shows a gray dot with "Tastatur getrennt" and how to
+wake it, and a neutral toast. Amber and pulsing only while "Neu verbinden" looks for it (8 s, then it says whether
+it was found); red only when the listener itself does not run.
 
 Fallback: 10s polling for robustness.
 

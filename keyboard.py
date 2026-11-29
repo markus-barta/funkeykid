@@ -63,6 +63,7 @@ SELECT_TIMEOUT_SECONDS = 0.25   # keeps stop/restart responsive
 GRAB_RETRY_SECONDS = 5.0        # retry interval for a node another process holds
 BATTERY_REFRESH_SECONDS = 60.0
 RESTART_JOIN_SECONDS = 10.0     # the grab loop never blocks long; this is a safety cap
+SETTLE_SECONDS = 5.0            # the first look after a (re)start takes far less; a safety cap too
 
 _MAC_RE = re.compile(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
@@ -194,6 +195,13 @@ class KeyboardListener:
         self.last_raw_key = None
         self.last_key_at = 0
         self.battery_level = None
+        # Kept over a disconnect, in memory only (FUNK-101): when this device was last connected, and its
+        # last known battery level. A sleeping keyboard is normal; these help to tell it from an empty one.
+        self.last_seen_at = None
+        self.last_battery_level = None
+        # (re)started, the first look for the device has not finished yet
+        self._settling = False
+        self._settle_by = 0.0
 
     # ── public API ──────────────────────────────────────────────────────────
 
@@ -219,6 +227,8 @@ class KeyboardListener:
                 self._gen += 1
                 gen = self._gen
                 self._running = True
+                self._settling = True
+                self._settle_by = time.monotonic() + SETTLE_SECONDS
             listener = threading.Thread(target=self._run, args=(gen,), daemon=True,
                                         name=f"keyboard-{gen}")
             battery = threading.Thread(target=self._battery_loop, args=(gen,), daemon=True,
@@ -234,18 +244,31 @@ class KeyboardListener:
         listener must never claim to be connected or exclusive.
         """
         with self._lifecycle:
-            with self._lock:
-                self._gen += 1
-                self._running = False
-                was_connected = self.connected
-                self.connected = False
-                self.exclusive = False
-                self.nodes = []
-                self.device_path = None
-                self.battery_level = None
-                self._primary = None
-            if was_connected and self._connection_callback:
-                self._connection_callback(False, self.get_status())
+            self._halt()
+
+    def _halt(self, restart_to=None):
+        """stop(), or the first half of restart(): the listener's name, its generation and what is known
+        about the device change in one step, so no snapshot mixes two keyboards (FUNK-101)."""
+        with self._lock:
+            self._gen += 1
+            self._running = False
+            self._settling = restart_to is not None
+            self._settle_by = time.monotonic() + RESTART_JOIN_SECONDS + SETTLE_SECONDS
+            was_connected = self.connected
+            self.connected = False
+            self.exclusive = False
+            self.nodes = []
+            self.device_path = None
+            self.battery_level = None
+            self._primary = None
+            if restart_to and restart_to != self.device_name:     # another device: nothing is known about it
+                self.device_name = restart_to
+                self.last_seen_at = None
+                self.last_battery_level = None
+            elif was_connected:
+                self.last_seen_at = time.time()
+        if was_connected and self._connection_callback:
+            self._connection_callback(False, self.get_status())
 
     def set_device(self, device_name):
         """Request the listener to own ``device_name``; the latest request wins.
@@ -275,11 +298,8 @@ class KeyboardListener:
         on the latest desired device.
         """
         with self._lifecycle:
-            device_name = device_name or self._desired_device
-            if device_name:
-                self.device_name = device_name
             old = self._thread
-            self.stop()
+            self._halt(restart_to=device_name or self._desired_device or "")
             if old is not None:
                 deadline = time.monotonic() + RESTART_JOIN_SECONDS
                 while old.is_alive() and time.monotonic() < deadline:
@@ -294,21 +314,25 @@ class KeyboardListener:
             self.start()
 
     def get_status(self):
-        """Return current keyboard status for the web UI and MQTT."""
-        grabbed = sum(1 for n in self.nodes if n["grabbed"])
-        return {
-            "connected": self.connected,
-            "exclusive": self.exclusive,
-            "grabbed": grabbed,
-            "nodes": [dict(n) for n in self.nodes],
-            "device_name": self.device_name,
-            "device_path": self.device_path,
-            "last_key": self.last_key,
-            "last_raw_key": self.last_raw_key,
-            "last_key_at": self.last_key_at,
-            "battery_level": self.battery_level,
-            "searching": self._running and not self.connected,
-        }
+        """Return current keyboard status for the web UI and MQTT: one consistent snapshot."""
+        with self._lock:
+            return {
+                "connected": self.connected,
+                "exclusive": self.exclusive,
+                "grabbed": sum(1 for n in self.nodes if n["grabbed"]),
+                "nodes": [dict(n) for n in self.nodes],
+                "device_name": self.device_name,
+                "device_path": self.device_path,
+                "last_key": self.last_key,
+                "last_raw_key": self.last_raw_key,
+                "last_key_at": self.last_key_at,
+                "battery_level": self.battery_level,
+                "last_seen_at": self.last_seen_at,
+                "last_battery_level": self.last_battery_level,
+                "searching": self._running and not self.connected,
+                "settling": self._settling,
+                "gen": self._gen,        # the listener run; a restart raises it
+            }
 
     def get_diagnostics(self):
         """Return detailed diagnostics for troubleshooting (no MAC addresses)."""
@@ -427,10 +451,13 @@ class KeyboardListener:
             self.device_path = prim["path"] if prim else None
             if not self.connected:
                 self.battery_level = None
+                if prev[0]:
+                    self.last_seen_at = time.time()
             now = (self.connected, self.exclusive,
                    tuple((n["path"], n["open"], n["grabbed"]) for n in self.nodes))
-        if now == prev:
-            return
+            settled, self._settling = self._settling, False
+            if now == prev and not settled:
+                return
         if now[0] != prev[0]:
             if self._connection_callback:
                 self._connection_callback(self.connected, self.get_status())
@@ -442,6 +469,7 @@ class KeyboardListener:
         from the grab loop and never delay grabbing or a restart."""
         last = None
         while gen == self._gen:
+            self._settle_timeout(gen)
             prim = self._primary
             if self.connected and prim is not None:
                 if last is None or time.monotonic() - last >= BATTERY_REFRESH_SECONDS:
@@ -456,11 +484,22 @@ class KeyboardListener:
                 last = None
             time.sleep(0.5)
 
+    def _settle_timeout(self, gen):
+        """A first look that hangs must not leave every page searching (FUNK-101)."""
+        with self._lock:
+            if gen != self._gen or not self._settling or time.monotonic() < self._settle_by:
+                return
+            self._settling = False
+        if self._status_callback:
+            self._status_callback(self.get_status())
+
     def _set_battery(self, gen, level):
         with self._lock:
             if gen != self._gen or not self.connected or level == self.battery_level:
                 return
             self.battery_level = level
+            if level is not None:
+                self.last_battery_level = level
         if self._status_callback:
             self._status_callback(self.get_status())
 

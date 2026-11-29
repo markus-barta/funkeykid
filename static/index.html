@@ -300,10 +300,16 @@
     .ui-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ui-ok); box-shadow: 0 0 0 3px rgba(62,207,142,.18); flex: none; }
     .ui-dot.warn { background: var(--ui-warn); box-shadow: 0 0 0 3px rgba(245,185,65,.18); }
     .ui-dot.err { background: var(--ui-err); box-shadow: 0 0 0 3px rgba(255,97,112,.18); }
+    .ui-dot.idle { background: var(--ui-tx3); box-shadow: none; }  /* FUNK-101: no keyboard connected, which is normal */
     .ui-dot.pulse { animation: ui-blink 1s infinite; }
     .ui-dev-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ui-tx2); }
     .ui-dev-row .v { margin-left: auto; font-weight: 600; color: var(--ui-tx); }
     .ui-dev-row.low .v, .ui-dev-row .v.bad { color: var(--ui-err); }
+    .ui-kbhint { font-size: 12px; line-height: 1.4; color: var(--ui-tx2); margin: -4px 0 0 17px; }
+    .ui-kbhint p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ui-kbhelp { font-size: 13px; line-height: 1.5; color: var(--ui-tx2); margin: 0 0 10px; }
+    .ui-kbhelp p { margin: 0; }
+    .ui-kbhelp ol { margin: 4px 0; padding-left: 20px; list-style: decimal; }
     .ui-warnline { font-size: 12px; font-weight: 600; color: #ffb3ba; background: var(--ui-err-soft); border-radius: 8px; padding: 6px 8px; }
     .ui-vol { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
     .ui-app input[type=range].ui-range { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 99px; background: var(--ui-s4); flex: 1; min-width: 0; accent-color: var(--ui-pri-hi); }
@@ -923,10 +929,16 @@
     </nav>
     <section class="ui-device" aria-label="Gerät">
       <button type="button" class="ui-dev-h" @click="showDiag = !showDiag" :aria-expanded="showDiag ? 'true' : 'false'" title="Tastatur-Diagnose">
-        <span class="ui-dot" :class="hw.connected ? (hw.exclusive ? '' : 'warn') : hw.searching ? 'warn pulse' : 'err'"></span>
-        <span class="ui-trunc" x-text="hw.connected ? (hw.device_name || 'Tastatur') : hw.searching ? 'Suche Tastatur …' : 'Tastatur getrennt'"></span>
+        <span class="ui-dot" :class="kbDot()"></span>
+        <span class="ui-trunc" x-text="kbLabel()"></span>
         <span class="ui-faint" style="margin-left:auto;font-weight:500" x-text="hw.connected ? (hw.exclusive ? 'exklusiv' : '') : 'Diagnose'"></span>
       </button>
+      <div class="ui-kbhint" x-show="kbState() === 'away'" x-cloak>
+        <p>Taste drücken zum Aufwecken</p>
+        <p class="ui-faint" x-show="kbSeen()" x-text="kbSeen(true)"></p>
+        <p style="color:var(--ui-warn)" x-show="kbBattHint()" x-text="kbBattHint(true)"></p>
+      </div>
+      <div class="ui-kbhint" x-show="kbState() === 'unknown'" x-cloak><p>Der Server antwortet nicht</p></div>
       <div class="ui-warnline" x-show="hw.connected && !hw.exclusive" title="Exklusiver Zugriff fehlgeschlagen: Tastendrücke können den Host erreichen">Nicht exklusiv: Tasten erreichen auch den Rechner</div>
       <div class="ui-dev-row" :class="hw.battery_low && 'low'" x-show="hw.battery_level != null">
         <span x-html="ui.ic.batt" aria-hidden="true"></span>Tastatur-Akku
@@ -948,8 +960,8 @@
     <div class="ui-mtop">
       <div class="ui-logo" aria-hidden="true">f</div><b class="ui-brandtxt">funkeykid</b>
       <button type="button" class="ui-mdev" @click="showDiag = !showDiag" :aria-expanded="showDiag ? 'true' : 'false'">
-        <span class="ui-dot" :class="hw.connected ? (hw.exclusive ? '' : 'warn') : hw.searching ? 'warn pulse' : 'err'"></span>
-        <span x-text="hw.connected ? 'Tastatur' : hw.searching ? 'Suche …' : 'Getrennt'"></span>
+        <span class="ui-dot" :class="kbDot()"></span>
+        <span x-text="kbLabel(true)"></span>
         <span x-show="hw.battery_level != null" :style="hw.battery_low ? 'color:var(--ui-err);font-weight:700' : ''" x-text="'· ' + hw.battery_level + ' %'"></span>
       </button>
       <button type="button" class="ui-ibtn sm" @click="stopAll()" aria-label="Alles stoppen" title="Alles stoppen"><span x-html="ui.ic.stop"></span></button>
@@ -965,7 +977,7 @@
         <span class="w ui-trunc" x-show="hw.last_word" x-text="hw.last_word"></span>
         <span class="ui-faint" x-text="'· ' + (hw.last_key_ago || '')"></span>
       </div>
-      <span class="ui-faint" style="margin-left:auto;font-size:13px" x-show="!hw.last_key && !hw.searching">Noch keine Taste gedrückt</span>
+      <span class="ui-faint" style="margin-left:auto;font-size:13px" x-show="!hw.last_key && hw.searching === false">Noch keine Taste gedrückt</span>
     </header>
 
   <!-- Diagnostics Panel -->
@@ -973,10 +985,20 @@
     <div class="flex items-center justify-between mb-2">
       <h3 class="font-bold text-sm">Tastatur-Diagnose</h3>
       <div class="flex gap-2">
-        <button class="btn btn-xs btn-warning" @click="reconnectKeyboard()">Neu verbinden</button>
+        <button class="btn btn-xs btn-warning" :disabled="kbSearching" @click="reconnectKeyboard()" x-text="kbSearching ? 'Suche …' : 'Neu verbinden'"></button>
         <button class="btn btn-xs btn-ghost" @click="loadDiagnostics()">Aktualisieren</button>
         <button class="btn btn-xs btn-ghost" @click="showDiag=false">✕</button>
       </div>
+    </div>
+    <div class="ui-kbhelp" x-show="!hw.connected && ['away', 'search'].includes(kbState())">
+      <p>Die Tastatur ist nicht verbunden. Nach einer Pause schläft sie ein, das ist normal.</p>
+      <ol>
+        <li>Eine Taste drücken und ein paar Sekunden warten.</li>
+        <li>Nichts passiert? Den Schalter der Tastatur prüfen und sie laden.</li>
+        <li>Dann auf „Neu verbinden“ tippen.</li>
+      </ol>
+      <p class="ui-faint" x-show="kbSeen()" x-text="kbSeen()"></p>
+      <p style="color:var(--ui-warn)" x-show="kbBattHint()" x-text="kbBattHint()"></p>
     </div>
     <div class="grid md:grid-cols-3 gap-3 text-xs">
       <div class="bg-base-100 rounded p-2">
@@ -3204,9 +3226,11 @@ function funkeykid() {
     toast: '', toastType: 'success',
     hw: { connected:false, battery_level:null, last_key:null, last_key_at:0,
           last_key_ago:'', last_raw_key:null, device_path:null, device_name:'',
-          mqtt_connected:false, volume:100, searching:false,
+          mqtt_connected:false, volume:100, searching:null,   // null: no status yet (FUNK-101)
           exclusive:false, grabbed:0, nodes:[], battery_low:false,
+          last_seen_at:null, last_battery_level:null, settling:false, seq:0, gen:0, boot:'',
           battery_low_threshold:20, keyboard_env_pinned:false },
+    kbSearching: false, kbFails: 0, _kbWas: null, _kbFound: null, _kbObs: null, _kbBootAt: 0,
     showDiag: false,
     diag: {},
     appVersion: '?', appBuild: 'dev', appRepo: '', appBuildTime: null,
@@ -5767,6 +5791,9 @@ function funkeykid() {
 
     async init() {                            // Alpine calls this itself: never add x-init="init()" too (FUNK-96: it ran twice)
       this.$watch('ed?.sel', (n, o) => { if (n !== o) { this.plStop(); this._edPendingPlay = null; } });
+      // Fallback poll every 10s (SSE handles real-time, poll is backup); it does not wait for the loading below
+      this.pollStatus();
+      setInterval(() => this.pollStatus(), 10000);
       // Load version info
       try {
         const v = await fetch('/api/version').then(r => r.json());
@@ -5798,8 +5825,6 @@ function funkeykid() {
       const relHash = () => { if ((location.hash || '').startsWith('#/releases')) { if (this.tab !== 'releases') this.go('releases'); else this._relFromHash(); } };
       window.addEventListener('hashchange', relHash);
       relHash();
-      // Fallback poll every 10s (SSE handles real-time, poll is backup)
-      setInterval(() => this.pollStatus(), 10000);
       // Update "ago" text every second
       setInterval(() => this.updateAgo(), 1000);
       setInterval(() => { this.dashNow = performance.now(); }, 10000);   // "spielt gerade" (FUNK-42)
@@ -5809,8 +5834,10 @@ function funkeykid() {
 
     connectSSE() {
       const es = new EventSource('/api/events');
+      let opened = performance.now();          // FUNK-101: kbApply: what this stream says is of the process it opened to
       // every (re)connect: quiz and progress events may have been missed, or the server restarted
       es.onopen = () => {
+        opened = performance.now();
         this.loadQuiz(); this.loadProgress(); if (this.tab === 'overview') this.loadDashboard();
         this.loadCosts();                    // FUNK-52: another page may have spent meanwhile
         // FUNK-72: job ends and letter changes may have been missed while disconnected
@@ -5823,7 +5850,7 @@ function funkeykid() {
       };
       es.addEventListener('status', (e) => {
         const s = JSON.parse(e.data);
-        Object.assign(this.hw, s);
+        this.kbApply(s, opened);
         this.updateAgo();
       });
       es.addEventListener('rawkey', (e) => {
@@ -5859,9 +5886,7 @@ function funkeykid() {
       });
       es.addEventListener('connection', (e) => {
         const s = JSON.parse(e.data);
-        Object.assign(this.hw, s);
-        const msg = s.connected ? 'Tastatur verbunden! ✓' : 'Tastatur getrennt ✗';
-        this.showToast(msg, s.connected ? 'success' : 'error');
+        this.kbApply(s, opened);
         if (this.showDiag) this.loadDiagnostics();
       });
       es.addEventListener('volume', (e) => {
@@ -5999,12 +6024,40 @@ function funkeykid() {
     },
 
     async pollStatus() {
+      const asked = performance.now();
       try {
-        const s = await fetch('/api/status').then(r => r.json());
-        Object.assign(this.hw, s);
+        const r = await fetch('/api/status', { signal: AbortSignal.timeout(5000) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        this.kbApply(await r.json(), asked);
+        this.kbFails = 0;
         this.updateAgo();
         if (this.showDiag && !this._diagLoading) this.loadDiagnostics();
-      } catch {}
+      } catch { this.kbFails++; }
+    },
+
+    // FUNK-101: one door for every keyboard snapshot (events, polls, "Neu verbinden"). Within one server process a
+    // snapshot with a lower seq never replaces a newer one. Another process counts only if it was asked (poll,
+    // answer) or opened (event stream) after the current one was accepted: a late answer of an ended process
+    // never comes back, and no clock is compared. A listener that (re)starts is "settling": the state before
+    // counts until its first look is done. Only a settled change shows a message; falling asleep is no error.
+    kbApply(s, asOf) {
+      const h = this.hw;
+      const other = s.boot !== h.boot;
+      const late = other ? !!h.boot && asOf < this._kbBootAt : s.seq <= h.seq;
+      if (this._kbObs && s.connected && !s.settling && !(other && late)) { this._kbObs.push({ boot: s.boot, gen: s.gen }); if (this._kbFound) this._kbFound(); }
+      if (late) {
+        if (!other) for (const k of ['volume', 'mqtt_connected']) if (k in s) h[k] = s[k];
+        return;
+      }
+      if (other) this._kbBootAt = performance.now();
+      this.kbFails = 0;
+      const next = { ...s };
+      if (!other && next.last_key_at < h.last_key_at) for (const k of ['last_key', 'last_raw_key', 'last_key_at']) delete next[k];   // a key event came meanwhile
+      Object.assign(h, next);
+      if (h.settling) return;
+      const was = this._kbWas;
+      this._kbWas = h.connected;
+      if (was !== null && was !== h.connected) this.showToast(h.connected ? 'Tastatur verbunden' : 'Tastatur getrennt. Eine Taste drücken weckt sie auf.');
     },
 
     keyboardChoices() {
@@ -6023,14 +6076,68 @@ function funkeykid() {
     },
 
     async reconnectKeyboard() {
-      this.showToast('Tastatur wird neu verbunden...', 'success');
+      if (this.kbSearching) return;
+      this.kbSearching = true;
+      const failed = (why) => this.showToast('Neu verbinden ging nicht: ' + why, 'error');
+      const asked = performance.now();
+      this._kbObs = [];                        // every settled "connected" from now on, also one seen before the answer
       try {
-        const r = await fetch('/api/reconnect', { method: 'POST' }).then(r => r.json());
-        this.showToast(r.message || r.error || 'Fertig');
-        setTimeout(() => this.loadDiagnostics(), 2000);
+        const r = await fetch('/api/reconnect', { method: 'POST', signal: AbortSignal.timeout(15000) });
+        const j = await r.json().catch(e => { if (r.ok) throw e; return {}; });
+        if (!r.ok || !j.status) return failed(j.error || 'HTTP ' + r.status);
+        this.kbApply(j.status, asked);
+        // only the restarted listener counts (its run, or a later one), or a server process started meanwhile
+        const found = () => this._kbObs.some(o => o.boot === j.status.boot ? o.gen >= j.status.gen : o.boot === this.hw.boot);
+        const seen = new Promise(res => { this._kbFound = () => { if (found()) res(); }; });
+        for (const end = Date.now() + 8000; !found() && Date.now() < end;) {
+          await Promise.race([seen, new Promise(res => setTimeout(res, 700))]);
+          if (!found()) await Promise.race([seen, this.pollStatus()]);
+        }
+        if (!found() && this.kbFails >= 2) failed('keine Verbindung zum Server');     // nobody could look
+        else if (!found()) this.showToast('Keine Tastatur gefunden. Eine Taste drücken und noch einmal versuchen.', 'error');
+        else this.showToast(this.hw.connected ? 'Tastatur verbunden' : 'Tastatur gefunden, aber schon wieder getrennt.');
       } catch (e) {
-        this.showToast('Fehler: ' + e.message, 'error');
+        console.warn('reconnect', e);
+        failed(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'der Server antwortet nicht' : 'keine Verbindung zum Server');
+      } finally {
+        this._kbObs = this._kbFound = null;
+        this.kbSearching = false;
+        if (this.showDiag) this.loadDiagnostics();
       }
+    },
+
+    // FUNK-101: no keyboard is the normal state for hours; only a stopped listener is an error
+    kbState() {
+      const h = this.hw;
+      if (this.kbSearching) return 'search';
+      if (this.kbFails >= 2) return 'unknown';               // the server does not answer: whatever was known may be old
+      if (h.settling) return 'search';
+      if (h.connected) return h.exclusive ? 'ok' : 'warn';
+      if (h.searching === null) return 'init';
+      return h.searching ? 'away' : 'off';
+    },
+    kbDot() { return { ok: '', warn: 'warn', search: 'warn pulse', init: 'idle', unknown: 'idle', away: 'idle', off: 'err' }[this.kbState()]; },
+    kbLabel(short = false) {
+      const st = this.kbState();
+      if (st === 'search') return short ? 'Suche …' : 'Suche Tastatur …';
+      if (st === 'init') return 'Tastatur …';
+      if (st === 'unknown') return 'Kein Status';
+      if (st === 'away') return short ? 'Getrennt' : 'Tastatur getrennt';
+      if (st === 'off') return short ? 'Aus' : 'Kein Dienst';
+      return short ? 'Tastatur' : this.hw.device_name || 'Tastatur';
+    },
+    kbSeen(short = false) {
+      const ts = this.hw.last_seen_at;
+      if (!ts || this.hw.connected) return '';
+      const t = new Date(ts * 1000), now = new Date(this.clockNow || Date.now());
+      const y = new Date(now); y.setDate(y.getDate() - 1);
+      const day = t.toDateString() === now.toDateString() ? 'heute'
+        : t.toDateString() === y.toDateString() ? 'gestern' : t.getDate() + '.' + (t.getMonth() + 1) + '.';
+      return (short ? 'Zuletzt ' : 'Zuletzt verbunden ') + day + ', ' + this.dashTime(ts);
+    },
+    kbBattHint(short = false) {
+      const b = this.hw.last_battery_level, th = this.hw.battery_low_threshold;
+      return !this.hw.connected && b != null && th > 0 && b <= th ? 'Akku zuletzt ' + b + ' %' + (short ? '' : ': vielleicht leer.') : '';
     },
 
     // ══ KI & Dienste (FUNK-90) ══

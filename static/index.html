@@ -3732,7 +3732,7 @@ function funkeykid() {
       else await this._reload();             // switched elsewhere meanwhile: load everything together
       return data;
     },
-    async kmSelect(id) {
+    async kmSelect(id, pressed = null) {
       this.kmSel = id;
       const prof = this.kmSelProfile = this.km.profile;
       const a = (this.km.map || {})[id];
@@ -3742,7 +3742,8 @@ function funkeykid() {
       this.kmSelDefault = '';
       // what the key does without an assignment depends on what it really sends (FUNK-106)
       const k = this.kbFindKey(id);
-      const sent = (k && k.code === id && this.kbIds(k).find(i => (this.km.seen_codes || []).includes(i))) || id;
+      const ids = k && k.code === id ? this.kbIds(k) : [id];
+      const sent = pressed || [this.kmLast?.id].concat((this.km.seen_codes || []).slice().reverse()).find(i => ids.includes(i)) || id;
       try {
         const r = await fetch('/api/press/' + encodeURIComponent(sent) + '?dry=1&without=' + encodeURIComponent(id), { method: 'POST' }).then(r => r.json());
         if (this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.describe || r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
@@ -3751,6 +3752,12 @@ function funkeykid() {
     kmSelInfo() {
       const d = (this.km.describe || {})[this.kmSel];
       return d ? 'Belegt: ' + d : 'Standard: ' + (this.kmSelDefault || '…');
+    },
+    // the server answered this press with an entry the page does not show (or the page shows one that is gone)
+    kmStale(d) {
+      const m = this.km.map || {};
+      if (d.matched) return JSON.stringify(m[d.matched]) !== JSON.stringify(d.action);
+      return !!(m[d.id] || (d.code && m[d.code]));
     },
     kmLastText() {
       const d = this.kmLast;
@@ -3946,13 +3953,15 @@ function funkeykid() {
       this.kbKeyEditFrom(k);
       if (k.code && !this.kbIsShift(k.code)) this.kmSelect(k.code); else this.kmSel = null;
     },
-    kbSelectId(id) {
+    // d: the press that selects it (learn mode); the server's answer says whether the exact id has an entry
+    kbSelectId(id, d = null) {
       if (this.kbLoading) return;
+      const exact = d ? d.matched === id : !!(this.km.map || {})[id];
       const k = this.kbFindKey(id);
       this.kbSelSlot = k ? k.slot : null;
       if (k) this.kbKeyEditFrom(k);
       if (this.kbIsShift(id)) this.kmSel = null;
-      else this.kmSelect(k && !(this.km.map || {})[id] ? k.code : id);   // an entry for exactly this id is edited itself
+      else this.kmSelect(k && !exact ? k.code : id, d ? id : null);   // an entry for exactly this id is edited itself
     },
     kbFlash(d) {
       const k = this.kbFindKey(d.id) || this.kbFindKey(d.raw);
@@ -5884,8 +5893,13 @@ function funkeykid() {
         // only the real keyboard confirms a guessed code, not Ausprobieren or the test keys
         if (d.id && !d.virtual && !(this.km.seen_codes || []).includes(d.id)) this.km.seen_codes = (this.km.seen_codes || []).concat([d.id]);
         if (this.tab === 'test') this.kbFlash(d);          // the key lights up in the drawn keyboard (FUNK-63)
-        if (this.kmLearn && this.tab === 'test' && d.id) this.kbSelectId(d.id);
-        if (d.unassigned || d.stand_in) this.loadKeymap();
+        const stale = this.kmStale(d);         // another tab changed the map: load it before selecting
+        const load = d.unassigned || d.stand_in || stale ? this.loadKeymap() : null;
+        if (this.kmLearn && this.tab === 'test' && d.id) {
+          const n = this._learnN = (this._learnN || 0) + 1;      // only the newest press selects
+          const select = () => { if (this.kmLearn && this._learnN === n) this.kbSelectId(d.id, d); };
+          if (stale) Promise.resolve(load).then(select); else select();
+        }
       });
       es.addEventListener('keypress', (e) => {
         const d = JSON.parse(e.data);

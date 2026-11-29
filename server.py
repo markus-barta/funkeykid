@@ -3386,6 +3386,25 @@ def _seen_unassigned(km):
     return sorted(out.items(), key=lambda kv: -kv[1])
 
 
+def _open_suggestions(prof, km):
+    """[(key, action)] of a profile's suggestions that are still open (FUNK-110): no entry for any id
+    the key sends, and no built-in function. Nothing is assigned until somebody asks for it."""
+    ids = {}
+    for kid, code in profiles.aliases(prof).items():
+        ids.setdefault(code, []).append(kid)
+    out, seen = [], set()
+    for key in profiles.iter_keys(prof):
+        code = key.get("code")
+        if not code or not key.get("suggest") or code in seen or code in profiles.SHIFT_CODES:
+            continue
+        seen.add(code)                     # two keys with the same code are one key here
+        if any(kid in km for kid in [code] + ids.get(code, [])):
+            continue
+        if _builtin_for(keymap.parse_key_id(code)[0])[0] is None:
+            out.append((key, key["suggest"]))
+    return out
+
+
 def _keymap_payload():
     km = _active_keymap()
     pid = _keymap_profile()
@@ -3404,6 +3423,8 @@ def _keymap_payload():
         "letters": list(keymap.LETTER_TARGETS),
         "seen_unassigned": [{"id": kid, "at": at} for kid, at in _seen_unassigned(km)],
         "seen_codes": list(keyboard_seen),
+        "suggestions": [{"id": key["code"], "name": key.get("name") or key["code"], "describe": keymap.describe(a)}
+                        for key, a in _open_suggestions(prof, km)],
         "defaults": defaults,
         # the state these defaults belong to: the UI installs a map only next to the same
         # language and "Standard" in its profile list (FUNK-64 review)
@@ -3460,6 +3481,32 @@ async def api_delete_keymap(request):
         save_settings()
         print(f"[keymap] {kid} back to built-in behaviour", flush=True)
     return web.json_response(_keymap_payload())
+
+
+async def api_apply_suggestions(request):
+    """Assign the suggestions the page showed ({"keys": [id, …]}), as far as they are still open, in one write."""
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    keys = data.get("keys") if isinstance(data, dict) else None
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
+        return web.json_response({"error": "keys: list of key ids expected"}, status=400)
+    if not request.query.get("profile"):
+        return web.json_response({"error": "profile missing"}, status=400)
+    # from here on no await: what is still open is decided in the same step as the write
+    mismatch = _profile_mismatch(request)
+    if mismatch:
+        return mismatch
+    pid = _keymap_profile()
+    wanted = set(keys)
+    new = {key["code"]: json.loads(json.dumps(a))
+           for key, a in _open_suggestions(profiles.get(pid, _custom_profiles()), _active_keymap(pid)) if key["code"] in wanted}
+    if new:
+        settings.setdefault("keymaps", {}).setdefault(pid, {}).update(new)
+        save_settings()
+        print(f"[keymap] suggestions assigned: {', '.join(sorted(new))}", flush=True)
+    return web.json_response(dict(_keymap_payload(), applied=sorted(new)))
 
 
 async def api_press(request):
@@ -6468,6 +6515,7 @@ def create_app():
     app.router.add_post("/api/test/{letter}", api_test_key)
     app.router.add_get("/api/layout/{name}", api_get_layout)
     app.router.add_get("/api/keymap", api_get_keymap)
+    app.router.add_post("/api/keymap-suggestions", api_apply_suggestions)
     app.router.add_put("/api/keymap/{key_id}", api_put_keymap)
     app.router.add_delete("/api/keymap/{key_id}", api_delete_keymap)
     app.router.add_get("/api/quiz", api_quiz_get)

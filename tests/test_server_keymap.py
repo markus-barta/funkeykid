@@ -160,6 +160,80 @@ def test_a_vanished_profile_is_no_error(sv):
     assert server._key_aliases("custom-gone") == {} and server._active_keymap("custom-gone") == {}
 
 
+class Post:
+    def __init__(self, body, **query):
+        self.body, self.query = body, query
+
+    async def json(self):
+        if isinstance(self.body, Exception):
+            raise self.body
+        return self.body
+
+
+def apply(body, **query):
+    r = asyncio.run(server.api_apply_suggestions(Post(body, **(query or {"profile": "acme-bk03"}))))
+    return r.status, json.loads(r.body)
+
+
+def offered():
+    return [s["id"] for s in server._keymap_payload()["suggestions"]]
+
+
+BK03 = ["PREVIOUSSONG", "PLAYPAUSE", "NEXTSONG", "MUTE", "VOLUMEDOWN", "VOLUMEUP"]
+
+
+@pytest.fixture
+def saves(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "save_settings", lambda: calls.append(1))
+    return calls
+
+
+def test_open_suggestions_are_offered_and_nothing_is_assigned_by_itself(sv):
+    (first, *_) = server._keymap_payload()["suggestions"]
+    assert offered() == BK03 and sv.map == {} and first["name"] == "Zurückspulen" and first["describe"] == "Voriger Ton"
+    sv.map["MUTE"] = NONE                                   # assigned, whatever to
+    sv.map["VOLUMEUP"] = VOL
+    assert offered() == ["PREVIOUSSONG", "PLAYPAUSE", "NEXTSONG", "VOLUMEDOWN"]
+    sv.st["keyboard_profile"] = "pc-de"
+    assert "MUTE" not in offered()                          # another keyboard has its own
+
+
+def test_an_entry_for_another_id_of_the_key_counts(sv):
+    prof = profiles.duplicate(profiles.BUILTIN["acme-bk03"], "custom-k", "K")
+    key = next(k for k in profiles.iter_keys(prof) if k["slot"] == "mute")
+    key["also"] = ["META+M"]
+    key_vol = next(k for k in profiles.iter_keys(prof) if k["slot"] == "vold")
+    key_vol["code"] = "EQUAL"                               # built in: louder
+    open_ = [k["code"] for k, _ in server._open_suggestions(prof, {"META+M": NONE})]
+    assert "MUTE" not in open_ and "EQUAL" not in open_ and "VOLUMEUP" in open_
+
+
+def test_apply_assigns_what_is_still_open_in_one_write(sv, saves):
+    sv.map["MUTE"] = NONE                                   # assigned elsewhere after the page was loaded
+    status, d = apply({"keys": BK03 + ["CUT", "nonsense"]})
+    assert status == 200 and d["applied"] == sorted(set(BK03) - {"MUTE"}) and saves == [1]
+    assert sv.map["MUTE"] == NONE and sv.map["VOLUMEUP"] == {"action": "func", "func": "volup"} and "CUT" not in sv.map
+    assert d["suggestions"] == [] and offered() == []
+    assert apply({"keys": BK03})[1]["applied"] == [] and saves == [1]      # nothing open: nothing written
+    del sv.map["VOLUMEUP"]                                  # reset: offered again
+    assert offered() == ["VOLUMEUP"]
+    built_in = next(k for k in profiles.iter_keys(profiles.BUILTIN["acme-bk03"]) if k["slot"] == "vold")["suggest"]
+    assert sv.map["VOLUMEDOWN"] == built_in and sv.map["VOLUMEDOWN"] is not built_in      # a copy
+
+
+def test_apply_only_what_the_page_showed(sv, saves):
+    assert apply({"keys": ["MUTE"]})[1]["applied"] == ["MUTE"] and list(sv.map) == ["MUTE"]
+
+
+def test_apply_refuses_another_keyboard_and_wrong_bodies(sv, saves):
+    assert apply({"keys": ["MUTE"]}, profile="pc-de")[0] == 409
+    assert apply({"keys": ["MUTE"]}, other="x")[0] == 400
+    for bad in (None, [], {}, {"keys": []}, {"keys": "MUTE"}, {"keys": [1]}, ValueError("no json")):
+        assert apply(bad)[0] == 400
+    assert sv.map == {} and saves == []
+
+
 def test_the_diagnosis_names_the_key(sv, monkeypatch):
     class Kb:
         def get_diagnostics(self):

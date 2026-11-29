@@ -3740,24 +3740,26 @@ function funkeykid() {
         { action: 'default', letter: 'A', func: 'volup', file: (this.sounds || [])[0] || '', image: (this.images || [])[0] || '', word: '', volume: 100 },
         a ? JSON.parse(JSON.stringify(a)) : {});
       this.kmSelDefault = '';
+      const n = this._probeN = (this._probeN || 0) + 1;    // only the newest probe shows its answer
       // what the key does without an assignment depends on what it really sends (FUNK-106)
       const k = this.kbFindKey(id);
       const ids = k && k.code === id ? this.kbIds(k) : [id];
       const sent = pressed || [this.kmLast?.id].concat((this.km.seen_codes || []).slice().reverse()).find(i => ids.includes(i)) || id;
       try {
         const r = await fetch('/api/press/' + encodeURIComponent(sent) + '?dry=1&without=' + encodeURIComponent(id), { method: 'POST' }).then(r => r.json());
-        if (this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.describe || r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
+        if (this._probeN === n && this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.describe || r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
       } catch {}
     },
     kmSelInfo() {
       const d = (this.km.describe || {})[this.kmSel];
       return d ? 'Belegt: ' + d : 'Standard: ' + (this.kmSelDefault || '…');
     },
-    // the server answered this press with an entry the page does not show (or the page shows one that is gone)
+    // would the page's map have answered this press like the server did? (the order is keymap.lookup_chain)
     kmStale(d) {
+      if (this.kbIsShift(d.raw) || (d.key || '').startsWith('SHIFT_')) return false;   // never mapped
       const m = this.km.map || {};
-      if (d.matched) return JSON.stringify(m[d.matched]) !== JSON.stringify(d.action);
-      return !!(m[d.id] || (d.code && m[d.code]));
+      const local = [d.id, d.code, d.raw].find(i => i && m[i]) || null;
+      return local !== (d.matched || null) || (!!local && JSON.stringify(m[local]) !== JSON.stringify(d.action));
     },
     kmLastText() {
       const d = this.kmLast;

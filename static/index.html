@@ -331,6 +331,7 @@
     .ui-seg button { height: 32px; padding: 0 13px; border-radius: 9px; font-size: 13px; font-weight: 600; color: var(--ui-tx2); background: none; border: 0; cursor: pointer; white-space: nowrap; }
     .ui-seg button.on { background: var(--ui-s4); color: var(--ui-tx); box-shadow: 0 1px 2px rgba(0,0,0,.3); }
     .ui-seg .c { font-weight: 700; color: var(--ui-tx3); margin-left: 4px; }
+    .ui-seg .on .c { color: var(--ui-tx2); }                        /* FUNK-99: the selected tab is lighter (was 4.35:1) */
     .ui-sum { font-size: 13px; margin-left: auto; }
     .ui-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); gap: 14px; }
     .ui-tile { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 18px; background-color: var(--ui-s1);
@@ -383,7 +384,8 @@
     .ui-st svg.ui-i { width: 13px; height: 13px; }
     .ui-tile .today { margin-left: auto; font-size: 11.5px; color: var(--ui-tx3); font-weight: 600; }
     .ui-learned { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 700; color: #0c2a1c; background: var(--ui-ok); padding: 2px 8px; border-radius: 99px; }
-    .ui-tile.empty .ui-glyph { opacity: .35; }
+    .ui-tile.empty { border-style: dashed; }                        /* FUNK-99: empty = dashed border and "Noch keine Wörter", not only a faint letter */
+    .ui-tile.empty .ui-glyph { opacity: .92; }                      /* every letter color stays ≥ 3:1 (large text), also hovered; .35 left blue at 1.45 */
     .ui-tile.empty .ui-tile-words { font-style: italic; }
 
     /* editor */
@@ -979,23 +981,23 @@
       <div class="bg-base-100 rounded p-2">
         <div class="font-bold mb-1 opacity-60">Eingabegeräte</div>
         <template x-for="d in (diag.evdev_devices||[])" :key="d.path">
-          <div class="py-0.5" :class="d.grabbed ? 'text-success font-bold' : d.matched ? 'text-warning font-bold' : 'opacity-50'">
+          <div class="py-0.5" :class="d.grabbed ? 'text-success font-bold' : d.matched ? 'text-warning font-bold' : 'ui-faint'">
             <span x-text="d.path"></span>: <span x-text="d.name"></span>
             <span x-show="d.grabbed" class="opacity-70"> · exklusiv</span>
             <span x-show="d.matched && !d.grabbed" class="opacity-70"> · NICHT exklusiv</span>
           </div>
         </template>
-        <div class="opacity-30 mt-1" x-text="'/dev/input: ' + (diag.dev_input_files?.length || '?') + ' Dateien'"></div>
+        <div class="ui-faint mt-1" x-text="'/dev/input: ' + (diag.dev_input_files?.length || '?') + ' Dateien'"></div>
       </div>
       <div class="bg-base-100 rounded p-2">
         <div class="font-bold mb-1 opacity-60">Bluetooth</div>
         <template x-for="(v, k) in (diag.bluetooth||{})" :key="k">
           <div class="py-0.5">
-            <span class="opacity-50" x-text="k"></span>: <span x-text="v"
+            <span class="ui-faint" x-text="k"></span>: <span x-text="v"
               :class="k==='Connected'?(v==='yes'?'text-success':'text-error'):''"></span>
           </div>
         </template>
-        <div x-show="!diag.bluetooth||!Object.keys(diag.bluetooth||{}).length" class="opacity-40 italic">
+        <div x-show="!diag.bluetooth||!Object.keys(diag.bluetooth||{}).length" class="ui-faint italic">
           BT-Info nicht im Container verfügbar
         </div>
       </div>
@@ -1365,7 +1367,7 @@
                   <tbody>
                     <template x-for="(row, i) in dashTop()" :key="row.k">
                       <tr>
-                        <td class="opacity-50 tabular-nums dash-hide-sm" x-text="i + 1"></td>
+                        <td class="ui-faint tabular-nums dash-hide-sm" x-text="i + 1"></td>
                         <td><span class="dash-cap" x-text="row.k"></span></td>
                         <td class="text-right tabular-nums font-semibold" x-text="row.presses"></td>
                         <td class="dash-hide-sm"><div class="dash-mbar"><i :style="'width:' + row.w + '%'"></i></div></td>
@@ -1403,12 +1405,12 @@
                 <a class="ui-btn sm ui-btn-line" href="/api/progress/letters.csv" download>
                   <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>Tasten (CSV)</a>
               </div>
-              <p class="text-xs opacity-50">Sitzungen der letzten 90 Tage und die Summen jeder Taste, mit Semikolon getrennt: öffnen sich in Excel und Numbers.</p>
+              <p class="text-xs ui-faint">Sitzungen der letzten 90 Tage und die Summen jeder Taste, mit Semikolon getrennt: öffnen sich in Excel und Numbers.</p>
             </div>
           </div>
         </div>
 
-        <p class="text-xs opacity-50 px-1">Nur die echte Tastatur zählt, die Testtasten auf dieser Seite nicht. Eine Sitzung endet nach 5 Minuten ohne Taste; Spielzeit ist die Zeit von der ersten bis zur letzten Taste jeder Sitzung. Tage bleiben 30 Tage gespeichert, Sitzungen 90.</p>
+        <p class="text-xs ui-faint px-1">Nur die echte Tastatur zählt, die Testtasten auf dieser Seite nicht. Eine Sitzung endet nach 5 Minuten ohne Taste; Spielzeit ist die Zeit von der ersten bis zur letzten Taste jeder Sitzung. Tage bleiben 30 Tage gespeichert, Sitzungen 90.</p>
       </div>
     </div>
 
@@ -2220,10 +2222,10 @@
             </div>
 
             <template x-if="!integrations.elevenlabs">
-              <div class="text-xs opacity-30">Klicke "Testen" um den Status zu prüfen</div>
+              <div class="text-xs ui-faint">Klicke "Testen" um den Status zu prüfen</div>
             </template>
             <template x-if="integrations.elevenlabs?.status === 'not_configured'">
-              <div class="text-xs opacity-50">ELEVENLABS_API_KEY nicht gesetzt</div>
+              <div class="text-xs ui-faint">ELEVENLABS_API_KEY nicht gesetzt</div>
             </template>
             <template x-if="integrations.elevenlabs?.status === 'error'">
               <div class="text-xs text-error" x-text="integrations.elevenlabs.error"></div>
@@ -2232,7 +2234,7 @@
               <div class="text-xs space-y-1.5">
                 <div class="flex justify-between">
                   <span>Tier: <span class="font-semibold capitalize" x-text="integrations.elevenlabs.tier"></span></span>
-                  <span class="opacity-50" x-show="integrations.elevenlabs.next_reset"
+                  <span class="ui-faint" x-show="integrations.elevenlabs.next_reset"
                         x-text="'Reset: ' + new Date(integrations.elevenlabs.next_reset * 1000).toLocaleDateString('de')"></span>
                 </div>
                 <div class="flex justify-between">
@@ -2243,7 +2245,7 @@
                   :class="integrations.elevenlabs.status === 'warning' && 'warn'"
                   :value="integrations.elevenlabs.characters_used"
                   :max="integrations.elevenlabs.characters_limit"></progress>
-                <div class="flex justify-between opacity-40">
+                <div class="flex justify-between ui-faint">
                   <span x-text="integrations.elevenlabs.characters_used?.toLocaleString('de') + ' verwendet'"></span>
                   <span x-text="'von ' + integrations.elevenlabs.characters_limit?.toLocaleString('de')"></span>
                 </div>
@@ -2272,10 +2274,10 @@
             </div>
 
             <template x-if="!integrations.openrouter">
-              <div class="text-xs opacity-30">Klicke "Testen" um den Status zu prüfen</div>
+              <div class="text-xs ui-faint">Klicke "Testen" um den Status zu prüfen</div>
             </template>
             <template x-if="integrations.openrouter?.status === 'not_configured'">
-              <div class="text-xs opacity-50">OPENROUTER_API_KEY nicht gesetzt</div>
+              <div class="text-xs ui-faint">OPENROUTER_API_KEY nicht gesetzt</div>
             </template>
             <template x-if="integrations.openrouter?.status === 'error'">
               <div class="text-xs text-error" x-text="integrations.openrouter.error"></div>
@@ -2296,14 +2298,14 @@
                       :class="integrations.openrouter.status === 'warning' && 'warn'"
                       :value="integrations.openrouter.credits_used"
                       :max="integrations.openrouter.credits_limit"></progress>
-                    <div class="flex justify-between opacity-40">
+                    <div class="flex justify-between ui-faint">
                       <span x-text="usd(integrations.openrouter.credits_used) + ' verbraucht'"></span>
                       <span x-text="'Limit ' + usd(integrations.openrouter.credits_limit)"></span>
                     </div>
                   </div>
                 </template>
                 <template x-if="!integrations.openrouter.credits_limit">
-                  <div class="opacity-50">Kein Limit am Key: es wird vom Guthaben bezahlt.</div>
+                  <div class="ui-faint">Kein Limit am Key: es wird vom Guthaben bezahlt.</div>
                 </template>
                 <div class="flex flex-wrap gap-x-3 gap-y-0.5 opacity-60" x-show="orSpendLine()" x-text="orSpendLine()"></div>
               </div>
@@ -2398,7 +2400,7 @@
                 </details>
               </div>
             </template>
-            <div x-show="!aiLogEntries.length" class="text-center opacity-40 py-8">Noch keine KI-Anfragen</div>
+            <div x-show="!aiLogEntries.length" class="text-center ui-faint py-8">Noch keine KI-Anfragen</div>
           </div>
         </div>
       </div>
@@ -3423,8 +3425,10 @@ function funkeykid() {
     progTint(k) {
       const p = this.prog.letters[k]?.presses || 0, max = this.prog.max_presses || 0;
       if (!p || !max) return '';
-      const a = (0.06 + 0.30 * Math.log1p(p) / Math.log1p(max)).toFixed(3);
-      return `background-image: linear-gradient(rgba(249,115,22,${a}), rgba(249,115,22,${a}))`;
+      // FUNK-99: a 6 px bar at the bottom edge, stronger the more it was played. A wash over the whole tile
+      // (before) lowered the contrast of everything on it (the most-played B: 2.04:1).
+      const a = (0.35 + 0.55 * Math.log1p(p) / Math.log1p(max)).toFixed(3);
+      return `background-image: linear-gradient(rgba(249,115,22,${a}), rgba(249,115,22,${a})); background-size: 100% 6px; background-position: 0 100%; background-repeat: no-repeat`;
     },
     progLine(k) {
       const r = this.prog.letters[k];

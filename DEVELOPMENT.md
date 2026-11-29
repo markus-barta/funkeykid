@@ -427,7 +427,7 @@ The box plays a word (the entry's DE track) or a sound (FX), or either at random
 - **Questions:** a random letter of the active set with an enabled entry that has a word or sound file, never the same letter twice in a row. Optionally from a chosen subset; only letters of the keyboard language (Ä Ö Ü ß on German keyboards). The Pixoo shows "?", with the entry's picture as a hint if "Hilfe" is on.
 - **Settings** (`settings["quiz"]`): question type, number of questions (5/10/20/endless), letters, hint picture, and a reminder that repeats the question after 10/20/30 s without an answer (at most twice per question; a hard time limit would only punish toddlers).
 - **End:** after its questions, on Stop, or after 5 minutes without a key press. A finished session with at least one answer is recorded in `settings["quiz_history"]` (last 20): counts, letters that needed retries ("schwer"), how it ended.
-- **Keys while a quiz runs:** letter keys and key-map letter actions answer, Enter (and the "replay" function) repeats the question, Space stops the sound, and the volume keys and functions work. Every other key stays silent, so nothing plays over the question. The key-map function `quiz` ("Quiz starten/stoppen") starts the quiz with the saved settings, or stops it. Test-keyboard presses answer like real ones, but only real ones count for the progress (FUNK-40).
+- **Keys while a quiz runs:** letter keys and key-map letter actions answer, Enter (and the "replay" function) repeats the question, Space stops the sound, and the volume keys and functions work. Every other key stays silent, so nothing plays over the question; so does a `stand_in` press (the scissors key without an assignment is no answer "X", FUNK-107). The key-map function `quiz` ("Quiz starten/stoppen") starts the quiz with the saved settings, or stops it. Test-keyboard presses answer like real ones, but only real ones count for the progress (FUNK-40).
 
 - **Page (new design, FUNK-92):**
   - A status card: Bereit/Läuft, "Frage n von N" with a progress bar, the counts and the sought letter, start/repeat/stop, the last result, and how it works.
@@ -455,7 +455,7 @@ The cards show this:
 
 Settings → Fortschritt sets the threshold and resets everything after a confirmation. The threshold stays after a reset.
 
-`progress.py` holds the counters: pure, with its own lock, tested in `tests/test_progress.py`. They are stored in `settings["progress"]`: totals per letter, plus per-day counts (`p`/`a`/`r`/`f`, zeros left out) for the last 30 days. The days run on the container's clock (CET on hsb1).
+`progress.py` holds the counters: pure, with its own lock, tested in `tests/test_progress.py`. A `stand_in` press (FUNK-106: the scissors key plays X) is no press of that letter (FUNK-107); counts from before 2026-11-29 include such presses. They are stored in `settings["progress"]`: totals per letter, plus per-day counts (`p`/`a`/`r`/`f`, zeros left out) for the last 30 days. The days run on the container's clock (CET on hsb1).
 
 `server.py` exports them into settings at most every 10 s while keys are pressed, and at once on a parent change. Export and write run under the settings write lock, and the exported copy is never changed in place, so another save never writes half an update. A restart loses at most the last 10 s of presses. SSE sends a `progress` event (the snapshot, with `boot` and `rev`) at most once a second.
 

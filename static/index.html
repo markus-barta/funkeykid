@@ -949,7 +949,7 @@
       <div class="ui-vol">
         <span x-html="ui.ic.speaker" class="ui-faint" aria-hidden="true"></span>
         <input type="range" class="ui-range" min="0" max="100" step="5" x-model.number="settings.volume" @change="autoSave()" aria-label="Lautstärke">
-        <span class="num" style="width:38px;text-align:right" x-text="(settings.volume ?? hw.volume) + ' %'"></span>
+        <span class="num" style="width:42px;text-align:right;white-space:nowrap" x-text="(settings.volume ?? hw.volume) + ' %'"></span>
       </div>
       <button type="button" class="ui-stop" @click="stopAll()"><span x-html="ui.ic.stop" aria-hidden="true"></span>Alles stoppen</button>
     </section>
@@ -1283,7 +1283,7 @@
       <div class="max-w-6xl mx-auto flex flex-col gap-4">
         <div class="ui-bar" style="margin:0">
           <span class="ui-faint ui-sum" style="margin-left:0;display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px">
-            <span x-text="dash ? 'Gezählt seit ' + progDate(dash.since) : 'Lade …'"></span>
+            <span x-text="dash ? 'Gezählt seit ' + progDate(dash.since) : (dashError ? '' : 'Lade …')"></span>
             <span class="dash-live" x-show="dashLive()"><i></i>spielt gerade</span>
           </span>
           <span class="ui-sp"></span>
@@ -1295,7 +1295,13 @@
           </div>
         </div>
 
-        <div class="ui-errbox" style="margin-top:0" role="alert" x-show="dashError" x-text="'Übersicht: ' + dashError"></div>
+        <div class="ui-errbox" style="margin-top:0" role="alert" x-show="dashError">
+          <div>
+            <b x-text="dash ? 'Übersicht nicht aktualisiert' : 'Übersicht nicht geladen'"></b>
+            <p x-text="dashError + (dash ? ' · Du siehst den letzten Stand.' : '')"></p>
+            <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="loadDashboard()">Nochmal versuchen</button></div>
+          </div>
+        </div>
         <div class="dash-empty" x-show="dash && dashEmpty()">
           <div class="font-bold">Noch nichts gezählt</div>
           <div class="text-sm opacity-80">Sobald auf der Tastatur gespielt wird, füllt sich diese Übersicht, live und ohne Neuladen. Die Testtasten hier auf der Seite zählen nicht.</div>
@@ -1315,7 +1321,7 @@
           </template>
         </div>
 
-        <div class="grid gap-4 lg:grid-cols-2">
+        <div class="grid gap-4 lg:grid-cols-2" x-show="dash">
           <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
               <div class="flex flex-wrap items-center gap-2">
@@ -1376,7 +1382,7 @@
           </div>
         </div>
 
-        <div class="grid gap-4 lg:grid-cols-2">
+        <div class="grid gap-4 lg:grid-cols-2" x-show="dash">
           <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
               <div class="flex items-center gap-2">
@@ -1402,7 +1408,7 @@
                   </tbody>
                 </table>
               </div>
-              <div class="text-sm opacity-60 py-3 text-center" x-show="!dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch keine Taste gedrückt.'"></div>
+              <div class="text-sm opacity-60 py-3 text-center" x-show="dash && !dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch keine Taste gedrückt.'"></div>
             </div>
           </div>
 
@@ -3501,9 +3507,11 @@ function funkeykid() {
     },
     async _dashFetch() {
       let res, data = null;
-      try { res = await fetch('/api/dashboard'); }
-      catch (err) { this.dashError = 'keine Verbindung'; return; }
-      try { data = await res.json(); } catch (err) { data = null; }   // the body can fail too
+      const late = (err) => err?.name === 'TimeoutError';                // the deadline covers headers and body
+      try { res = await fetch('/api/dashboard', { signal: AbortSignal.timeout(15000) }); }
+      catch (err) { this.dashError = late(err) ? 'keine Antwort' : 'keine Verbindung'; return; }
+      try { data = await res.json(); }                                   // the body can fail too
+      catch (err) { if (late(err)) { this.dashError = 'keine Antwort'; return; } data = null; }
       if (res.ok && this._dashValid(data)) { this._dashInstall(data); this.dashError = ''; }
       else this.dashError = data?.error || (res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status);
     },
@@ -3629,7 +3637,7 @@ function funkeykid() {
     },
     dashTime(sec) { return new Date(sec * 1000).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' }); },
     dashSessionLine(x) {
-      const parts = [this.dashDur(x.seconds), x.keys === 1 ? '1 Taste' : this.dashNum(x.keys) + ' Tasten'];
+      const parts = [x.seconds ? this.dashDur(x.seconds) : '< 1 min', x.keys === 1 ? '1 Taste' : this.dashNum(x.keys) + ' Tasten'];
       if (x.asked) parts.push('Quiz ' + x.first + '/' + x.asked);
       return parts.join(' · ');
     },

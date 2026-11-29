@@ -64,6 +64,16 @@ def test_keys_during_the_quiz(fq, key, raw, want):
     assert fq.origins == ["keyboard"] * len(fq.origins)
 
 
+@pytest.mark.parametrize("virtual", [False, True])
+def test_the_scissors_key_is_no_answer(fq, monkeypatch, virtual):
+    server.handle_key("X", "X", ("LEFTMETA",), virtual=virtual)      # FUNK-107
+    assert fq.calls == ["touch"] and fq.played == []
+    # a letter assigned to it answers
+    monkeypatch.setattr(server, "_active_keymap", lambda pid=None: {"CUT": {"action": "letter", "letter": "S"}})
+    server.handle_key("X", "X", ("LEFTMETA",), virtual=virtual)
+    assert fq.calls == ["touch", "touch", ("answer", "S")] and fq.played == []
+
+
 def test_space_stops_sound_and_volume_keys_work(fq):
     server.handle_key("SPACE", "SPACE")
     server.handle_key("EQUAL", "RIGHTBRACE")

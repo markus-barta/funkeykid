@@ -1299,7 +1299,7 @@
           <div>
             <b x-text="dash ? 'Übersicht nicht aktualisiert' : 'Übersicht nicht geladen'"></b>
             <p x-text="dashError + (dash ? ' · Du siehst den letzten Stand.' : '')"></p>
-            <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="loadDashboard()">Nochmal versuchen</button></div>
+            <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" :disabled="dashLoading" @click="loadDashboard()" x-text="dashLoading ? 'Lade …' : 'Nochmal versuchen'"></button></div>
           </div>
         </div>
         <div class="dash-empty" x-show="dash && dashEmpty()">
@@ -1408,7 +1408,7 @@
                   </tbody>
                 </table>
               </div>
-              <div class="text-sm opacity-60 py-3 text-center" x-show="dash && !dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch keine Taste gedrückt.'"></div>
+              <div class="text-sm opacity-60 py-3 text-center" x-show="dash && !dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch ' + (dashR()?.keys ? 'kein Buchstabe und keine Ziffer gezählt.' : 'keine Taste gedrückt.')"></div>
             </div>
           </div>
 
@@ -3285,7 +3285,7 @@ function funkeykid() {
             letters: {}, max_presses: 0 },
     progBusy: false, _progQ: Promise.resolve(), _progEdits: 0, _progMastery: 3,
     // Übersicht (FUNK-42): the /api/dashboard snapshot, and what the tab shows of it
-    dash: null, dashError: '', dashRange: '7', dashMetric: 'presses', dashAll: false, dashHover: -1, dashKey: '',
+    dash: null, dashError: '', dashLoading: false, dashRange: '7', dashMetric: 'presses', dashAll: false, dashHover: -1, dashKey: '',
     dashNow: performance.now(), _dashQ: Promise.resolve(), _dashBusy: false, _dashAgain: false, _dashTimer: null,
     dashRanges: [{ id: '1', label: 'Heute' }, { id: '7', label: '7 Tage' }, { id: '30', label: '30 Tage' }],
     dashMetrics: [{ id: 'presses', label: 'Tasten' }, { id: 'play', label: 'Spielzeit' }, { id: 'quiz', label: 'Quiz' }],
@@ -3517,12 +3517,12 @@ function funkeykid() {
     },
     loadDashboard() {
       if (this._dashBusy) { this._dashAgain = true; return this._dashQ; }
-      this._dashBusy = true;
+      this._dashBusy = this.dashLoading = true;
       this._dashQ = (async () => {
         try {
           do { this._dashAgain = false; await this._dashFetch(); } while (this._dashAgain && this.tab === 'overview');
         } catch (err) { console.warn('[dashboard]', err); }
-        finally { this._dashBusy = false; this._dashAgain = false; }
+        finally { this._dashBusy = this.dashLoading = false; this._dashAgain = false; }
       })();
       return this._dashQ;
     },
@@ -3540,8 +3540,8 @@ function funkeykid() {
     dashNum(n) { return Number(n || 0).toLocaleString('de-AT'); },
     dashDur(sec) {
       if (!sec) return '0 min';
+      if (sec < 60) return '< 1 min';
       const m = Math.round(sec / 60);
-      if (m < 1) return '< 1 min';
       return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min';
     },
     // by the server's clock: seconds since the last key when the snapshot was made, counted on

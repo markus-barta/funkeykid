@@ -208,6 +208,16 @@ def test_silent_keys_are_bounded_and_the_longest_unused_goes_first(ps, now):
     assert ids["K0"][0] == 2
 
 
+def test_load_keeps_the_latest_silent_keys(clock, now):
+    stored = {f"K{i}": {"n": 1, "at": T0 - i} for i in range(progress.SILENT_MAX + 1)}      # the oldest is the last one
+    q = progress.Progress(keymap.LETTER_TARGETS, today=clock, now=now)
+    q.load({"silent": stored})
+    assert len(q.silent_keys()) == len(q.export()[1]["silent"]) == progress.SILENT_MAX
+    assert "K0" in q.silent_keys() and f"K{progress.SILENT_MAX}" not in q.silent_keys()
+    q.key("NEW")                                            # the longest unused one makes room
+    assert f"K{progress.SILENT_MAX - 1}" not in q.silent_keys() and "K0" in q.silent_keys()
+
+
 @pytest.mark.parametrize("raw", [
     [], "x", {"A": 3}, {"A": {"n": 0, "at": T0}}, {"A": {"n": -2, "at": T0}}, {"A": {"n": True, "at": T0}},
     {"A": {"n": 2}}, {"A": {"n": 2, "at": 10**30}}, {"A": {"n": 2, "at": "now"}}, {"": {"n": 2, "at": T0}},

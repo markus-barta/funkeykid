@@ -172,7 +172,7 @@ class Progress:
             for kid, c in silent.items():
                 if isinstance(c, dict) and 0 < len(kid) <= SILENT_ID_MAX and _count(c.get("n")) and _second(c.get("at")):
                     self.silent[kid] = {"n": c["n"], "at": c["at"]}
-            self.silent = dict(sorted(self.silent.items(), key=lambda kv: kv[1]["at"]))
+            self.silent = dict(sorted(self.silent.items(), key=lambda kv: kv[1]["at"])[-SILENT_MAX:])     # the latest last
             self._prune(self._today())
 
     def export(self):

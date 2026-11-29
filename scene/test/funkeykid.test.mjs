@@ -110,6 +110,13 @@ test("unsafe outranks low battery; the producer's flag decides, not the level; l
   assert.equal(f.state(), "ready");
   await f.info({ battery_level: 80, battery_low: true });
   assert.equal(f.state(), "lowbat");
+  await f.info({ battery_level: null, battery_low: true });             // the flag counts without a level; no icon
+  assert.equal(f.state(), "lowbat");
+  await f.render();
+  assert.deepEqual(f.at(52, 1), [0, 0, 0]);
+  await f.info({ battery_low: true });
+  await f.render();
+  assert.notDeepEqual(f.at(52, 1), [0, 0, 0]);
   await f.info({ exclusive: false, battery_low: true });
   assert.equal(f.state(), "unsafe");
   await f.info({ exclusive: undefined });
@@ -143,6 +150,8 @@ test("volume totals: valid ones keep their geometry, others become 10, a bad fil
     assert.deepEqual([f.s._volumeBar.bars_total, f.s._volumeBar.bars_filled], [10, 6], total);
     assert.equal(await f.render(), 60);
   }
+  await f.key({ bar: true, bars_filled: 4, percent: 40 });                // no total at all
+  assert.deepEqual([f.s._volumeBar.bars_total, f.s._volumeBar.bars_filled], [10, 4]);
   await f.raw(DISPLAY, '{"bar":true,"bars_total":1e999,"bars_filled":20}');
   assert.equal(f.s._volumeBar.bars_filled, 10);
   await f.raw(DISPLAY, '{"bar":true,"bars_total":0}');
@@ -214,7 +223,9 @@ test("frame rates: key 200 ms, volume 60, idle picture 1000, start screen 60; vo
   await f.key({ bar: true, percent: 70, bars_total: 10, bars_filled: 7 });
   assert.equal(await f.render(), 60);
   assert.equal(f.s._currentLetter, "A");
-  f.advance(1500);
+  f.advance(1500);                                                      // the overlay ends: the warning is back, not the key
+  assert.equal(await f.render(), 60);
+  assert.deepEqual(await f.frame(), { buf: new Uint8Array(f.s._startPixels), texts: [] });
   await f.info();
   assert.equal(await f.render(), 200);
   f.advance(6000);

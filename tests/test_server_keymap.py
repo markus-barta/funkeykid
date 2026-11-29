@@ -238,14 +238,36 @@ def test_apply_only_what_the_page_showed_for_that_key(sv, saves):
     assert status == 200 and d["applied"] == ["VOLUMEUP"] and list(sv.map) == ["VOLUMEUP"]
 
 
-def test_a_failed_save_leaves_nothing_assigned(sv, monkeypatch):
-    sv.map["CUT"] = VOL
+@pytest.fixture
+def disk(sv, monkeypatch, tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(sv.st))
+    monkeypatch.setattr(server, "SETTINGS_PATH", str(path))
+    return lambda: json.loads(path.read_text())["keymaps"]["acme-bk03"]
 
+
+def test_a_failed_save_leaves_nothing_assigned(sv, disk, monkeypatch):
     def full():
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(server, "save_settings", full)
     status, d = apply(shown(*BK03))
-    assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {"CUT": VOL} and offered() == BK03
+    assert status == 500 and "nichts wurde geändert" in d["error"]
+    assert sv.map == {} == disk() and offered() == BK03
+
+
+def test_a_save_that_fails_after_the_rename_is_taken_back_on_disk_too(sv, disk, monkeypatch):
+    real = server.save_settings
+
+    def late():
+        real()
+        raise OSError(5, "fsync of the directory failed")
+    monkeypatch.setattr(server, "save_settings", late)
+    status, d = apply(shown(*BK03))
+    assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {} == disk()
+    # … and if that is impossible, memory says what the file says
+    monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
+    status, d = apply(shown("MUTE"))
+    assert status == 500 and "gilt jetzt" in d["error"] and list(sv.map) == ["MUTE"] == list(disk())
 
 
 def test_apply_refuses_another_keyboard_and_wrong_bodies(sv, saves):

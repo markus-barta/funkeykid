@@ -3504,16 +3504,26 @@ async def api_apply_suggestions(request):
            for key, a in _open_suggestions(profiles.get(pid, _custom_profiles()), _active_keymap(pid)) if shown.get(key["code"]) == a}
     if new:
         with _settings_write_lock:
+            try:
+                with open(SETTINGS_PATH, "rb") as f:
+                    before = f.read()
+            except OSError:
+                before = None
             km = settings.setdefault("keymaps", {}).setdefault(pid, {})
             km.update(new)
             try:
                 save_settings()
-            except Exception as e:             # memory never keeps a change the file does not have
+            except Exception as e:             # memory and file never differ: a save can fail after the rename, too
                 for kid, action in new.items():
                     if km.get(kid) is action:
                         del km[kid]
-                print(f"[keymap] suggestions not saved, undone: {e}", flush=True)
-                return web.json_response(_SAVE_FAILED, status=500)
+                if _settings_file_unchanged(before) or _restore_settings_file(before):
+                    print(f"[keymap] suggestions not saved, undone: {e}", flush=True)
+                    return web.json_response(_SAVE_FAILED, status=500)
+                km.update(new)                 # the file may have them: then they count now as after a restart
+                print(f"[keymap] suggestions saved, but the save reported: {e}", flush=True)
+                return web.json_response({"error": "Das Speichern meldete einen Fehler und ließ sich nicht zurücknehmen; "
+                                                   "die Belegung gilt jetzt. Bitte die Tasten prüfen."}, status=500)
         print(f"[keymap] suggestions assigned: {', '.join(sorted(new))}", flush=True)
     return web.json_response(dict(_keymap_payload(), applied=sorted(new)))
 

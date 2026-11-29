@@ -762,6 +762,7 @@ A push to `main` only publishes `:<commit-sha>`. hsb1 runs `:latest`, which move
 1. Run `scripts/reserve_version.py` and merge through a PR.
 2. Tag `v<version>`. CI publishes `:<version>`, the release manifest, then `:latest`.
 3. Roll only funkeykid on hsb1, under the stack lock, with a dry run first.
+4. If the release changed `scene/funkeykid.js`: deploy the scene too. It is a separate file on hsb1 that the roll does not touch, so `/api/version` can be right while the display runs the old scene. Then check its checksum and the display (DEPLOY.md § The Pixoo scene).
 
 The exact commands are in DEPLOY.md § Versioning and § "Normal: Release → CI → locked roll on hsb1". Never run compose from `~/docker`; hsb1's compose file is rendered from nixcfg.
 

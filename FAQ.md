@@ -135,6 +135,7 @@ A push to main does **not** reach hsb1: it only publishes `:<commit-sha>`. hsb1 
 1. **Released?** Follow DEPLOY.md § Release procedure: reserve the version, merge, then tag `v<version>`. Check that the release job is green: `gh run list --limit 3`.
 2. **Rolled?** Use the locked single-service roll in DEPLOY.md § Normal (pull, dry run, `up -d --no-deps funkeykid`). A plain `docker restart` keeps the old image.
 3. **Right version running?** `curl -s http://hsb1.lan:8081/api/version` must show the release's version, and the image digest must equal its `release-manifest.json`.
+4. **Display still looks old?** The Pixoo scene is a separate file that a roll does not touch. If the release changed `scene/funkeykid.js`, deploy it too and compare its checksum (DEPLOY.md § The Pixoo scene).
 
 ### Hotfix lost after update
 

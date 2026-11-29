@@ -97,7 +97,7 @@ The scene of pixoo-189 is `scene/funkeykid.js` in this repository (start screen,
   ssh mba@hsb1.lan 'bash -s' -- ghcr.io/markus-barta/funkeykid@sha256:<release digest> \
     "$(shasum -a 256 scene/funkeykid.js | cut -c1-64)" < scripts/deploy_scene.sh
   ```
-- **Roll back** with the same command, the previous release's digest and its scene's checksum; that works back to the first release with the scene in its image (FUNK-102, 261129111306.0.0). pixdcon no longer has a copy of its own (removed 2026-11-29, pixdcon PR #47), so there is no older way back. Tell MAC-OPS, as for a roll.
+- **Roll back** with the same command, the previous release's digest and its scene's checksum; that works for releases from 261129111306.0.0 (FUNK-102) on, the first with the scene in its image. The old fallback, setting `scenes.funkeykid.path` back to pixdcon's copy, is retired: pixdcon removed its copy on 2026-11-29 (pixdcon PR #47), and its images from that merge on do not contain it. Older pixdcon images and git history still do, but going back to them is the pixdcon project's and MAC-OPS's decision. Tell MAC-OPS, as for a roll.
 - **Pictures:** put images only into `~/docker/mounts/funkeykid/images/`; there is no second copy. pixdcon caches decoded pictures per process, so after *replacing* one under the same name restart the instance that drives pixoo-189: `ssh mba@hsb1.lan "docker restart pixdcon2-edge"`. A new name shows at once.
 - **pixdcon itself** (controller, drivers, fonts, home scenes) goes through pixdcon's own CI and is digest-pinned in nixcfg. When that pin moves, set `scene/PIXDCON2_IMAGE` to the same reference, so CI tests the scene against the runtime that runs it.
 
@@ -182,7 +182,7 @@ EOS
 curl -s http://hsb1.lan:8081/api/version                         # version + version_scheme must match the release
 ```
 
-Verify that the running image digest equals `release-manifest.json`, and that the container stays `Up` for ≥ 2 min. The weekly `compose-hsb1-update.timer` (Saturdays 05:00) also pulls `:latest`, which only ever points at a release.
+Verify that the running image digest equals `release-manifest.json`, and that the container stays `Up` for ≥ 2 min. If the release changed `scene/funkeykid.js`, deploy the scene now (§ The Pixoo scene): neither this roll nor the weekly timer touches it, so `/api/version` can be right while the display runs the old scene. Then check that the file on hsb1 has the release's checksum, and look at the display. The weekly `compose-hsb1-update.timer` (Saturdays 05:00) also pulls `:latest`, which only ever points at a release.
 
 ### Releases that migrate settings or data (FUNK-86)
 

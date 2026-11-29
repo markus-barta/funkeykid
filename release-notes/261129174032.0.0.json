@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129174032.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T17:40:32Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-109",
+      "pill_en": "Honest loading states",
+      "pill_de": "Ehrliches Laden",
+      "benefit_en": "When data cannot be loaded, a page says so and tries again instead of looking as if all words, files or quiz letters were gone.",
+      "benefit_de": "Wenn Daten nicht geladen werden können, sagt die Seite das und versucht es nochmal, statt auszusehen, als wären alle Wörter, Dateien oder Quizbuchstaben weg.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

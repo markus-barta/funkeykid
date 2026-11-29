@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T16:35:12Z",
+  "generated_at": "2026-11-29T17:40:34Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129163510.0.0.json",
+        "source": "release-notes/261129174032.0.0.json",
+        "snapshot_sha256": "169eff77d43079a8d75be00cb67ad0b5090eb284a1f7b63e00c1ef4485254fee",
+        "captured_at": "2026-11-29T17:40:32Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-109",
+            "pill_en": "Honest loading states",
+            "pill_de": "Ehrliches Laden",
+            "benefit_en": "When data cannot be loaded, a page says so and tries again instead of looking as if all words, files or quiz letters were gone.",
+            "benefit_de": "Wenn Daten nicht geladen werden können, sagt die Seite das und versucht es nochmal, statt auszusehen, als wären alle Wörter, Dateien oder Quizbuchstaben weg.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Honest loading states",
+        "intro": ""
+      },
+      "version": "261129174032.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 46,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T17:40:32Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Honest loading states",
+      "tickets": [
+        "FUNK-109"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129163510.0.0:release-notes/261129163510.0.0.json",
         "snapshot_sha256": "c143a5f5ceff0b1c4af410606ff11b34e5a7e2f969c3f2340859fe95fed444f8",
         "captured_at": "2026-11-29T16:35:10Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261129163510.0.0",
-      "tag": "",
+      "tag": "v261129163510.0.0",
       "release_channel": "stable",
       "release_sequence": 45,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T16:35:10Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T16:36:44Z",
       "published_at": null,
       "headline": "Settings stay safe",
       "tickets": [
         "FUNK-108"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "a784450f227452b5c7808362f997a65b839d55e3",
+          "subject": "fix: a page that did not load never overwrites the settings (FUNK-108) (#52)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-108"
+          ],
+          "at": "2026-11-29T17:36:38+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-108",
+              "pill_en": "Settings stay safe",
+              "pill_de": "Einstellungen bleiben sicher",
+              "benefit_en": "A page opened during a restart can no longer overwrite settings such as the AI prompts, and a save only changes what you changed.",
+              "benefit_de": "Eine während eines Neustarts geöffnete Seite kann Einstellungen wie die KI-Anweisungen nicht mehr überschreiben, und Speichern ändert nur das Geänderte.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "a784450f227452b5c7808362f997a65b839d55e3",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/a784450f227452b5c7808362f997a65b839d55e3",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3330,7 +3402,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129163510.0.0",
+    "base_version": "261129174032.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

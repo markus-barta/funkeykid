@@ -3299,7 +3299,7 @@ function funkeykid() {
     outdated: null, _outdatedSeq: 0, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
     rel: { loading: false, error: '', data: null, sel: '', lang: 'de', fresh: [], copied: '', seq: 0 },  // FUNK-88
     files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, confirm: '' },   // FUNK-78
-    _fileUsageSeq: 0,
+    _fileUsageSeq: 0, _fileUsageBusy: 0,
     dlg: null, _dlgReturn: null,   // FUNK-80
     vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
     fileFilters: [{ id: 'all', label: 'Alle' }, { id: 'used', label: 'Benutzt' }, { id: 'unused', label: 'Unbenutzt' }],
@@ -3375,18 +3375,18 @@ function funkeykid() {
       }
       for (const k of ['history', 'alphabet', 'available', 'options']) if (d[k] !== undefined) this.quiz[k] = d[k];
       if (d.config !== undefined && this._quizEdits === 0) this.quiz.config = d.config;
-      if (this._isObj(d.config) && this._isObj(d.available) && Array.isArray(d.alphabet) && Array.isArray(d.history) && this._isObj(d.options)) this.quizOk = true;
       return wasActive && !this.quiz.active;
     },
     async _quizRequest(method, url, body) {
       const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
                                      body: body === undefined ? undefined : JSON.stringify(body) });
       const data = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return {}; });
-      this._quizInstall(data);
-      if (res.ok) this.quizErr = this.quizOk ? '' : 'keine gültige Antwort';
-      else if (!this.quizOk) this.quizErr = data.error || 'Fehler ' + res.status;       // the page says it (FUNK-109)
-      else this.showToast('Quiz: ' + (data.error || res.status), 'error');
-      return res.ok;
+      const ok = this._okQuiz(data);         // answers carry the whole state, also a 409
+      if (ok) { this._quizInstall(data); this.quizOk = true; }
+      const error = res.ok ? (ok ? '' : 'keine gültige Antwort') : data.error || 'Fehler ' + res.status;
+      this.quizErr = this.quizOk ? '' : error;                        // without data the page says it (FUNK-109)
+      if (error && this.quizOk) this.showToast('Quiz: ' + error, 'error');
+      return res.ok && ok;
     },
     loadQuiz() {
       return this.quizQueue(async () => {
@@ -3882,7 +3882,7 @@ function funkeykid() {
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
           const [km, kb] = await Promise.all([this._getKeymap(), this._getJson('/api/keyboards', d => this._isObj(d) && Array.isArray(d.profiles))]);
-          const p = await this._getJson('/api/keyboards/' + encodeURIComponent(km.profile), d => this._isObj(d));
+          const p = await this._getJson('/api/keyboards/' + encodeURIComponent(km.profile), d => this._okDrawing(d));
           // the three answers must describe the same moment: else something switched between them
           if (!p || !p.keys || p.id !== km.profile || kb.active !== km.profile || kb.language !== km.language
               || kb.default !== km.default || kb.selected !== km.selected) continue;
@@ -4239,10 +4239,12 @@ function funkeykid() {
     // only the answer to the newest request is shown: an older one never brings back "nicht benutzt"
     async loadFileUsage() {
       const my = ++this._fileUsageSeq;
+      this._fileUsageBusy++;                 // the 10 s poll never overtakes a load that is still under way (FUNK-109)
       try {
         const u = await this._getJson('/api/files/usage', d => this._isObj(d) && this._isObj(d.sounds) && this._isObj(d.images));
         if (my === this._fileUsageSeq) { this.files.usage = u; this.files.usageErr = ''; }
       } catch (err) { if (my === this._fileUsageSeq) this.files.usageErr = this._netErr(err); }
+      finally { this._fileUsageBusy--; }
     },
     fileKind(k) { this.files.kind = k; this.files.limit = 200; this.files.confirm = ''; },
     fileUses(f) { const u = this.files.usage; return (u && u[this.files.kind] && u[this.files.kind][f]) || []; },
@@ -5940,7 +5942,7 @@ function funkeykid() {
       setInterval(() => this.updateAgo(), 1000);
       setInterval(() => { this.dashNow = performance.now(); }, 10000);   // "spielt gerade" (FUNK-42)
       // Dateien (FUNK-78): key maps, imports and scripts change what uses a file without an event
-      setInterval(() => { if (this.tab === 'files' && document.visibilityState === 'visible') this.loadFileUsage(); }, 10000);
+      setInterval(() => { if (this.tab === 'files' && document.visibilityState === 'visible' && !this._fileUsageBusy) this.loadFileUsage(); }, 10000);
     },
 
     connectSSE() {
@@ -6105,6 +6107,26 @@ function funkeykid() {
       return d;
     },
     _isObj(d) { return !!d && typeof d === 'object' && !Array.isArray(d); },
+    // the shapes the page relies on (FUNK-109): what does not fit never becomes data
+    _okSet(d) {
+      return this._isObj(d) && !('error' in d) && Array.isArray(d.track_order) && (d.numbers == null || this._isObj(d.numbers))
+        && (d.letters == null || (this._isObj(d.letters) && Object.values(d.letters).every(c => this._isObj(c) && (c.entries == null || Array.isArray(c.entries)))));
+    },
+    _okSets(d) { return this._isObj(d) && Object.values(d).every(m => this._isObj(m) && typeof m.name === 'string'); },
+    _okQuiz(d) {
+      return this._isObj(d) && typeof d.rev === 'number' && typeof d.boot === 'string' && typeof d.phase === 'string'
+        && this._isObj(d.config) && Array.isArray(d.config.letters) && this._isObj(d.available) && Array.isArray(d.alphabet)
+        && Array.isArray(d.history) && this._isObj(d.options) && Array.isArray(d.options.questions) && Array.isArray(d.options.remind_seconds);
+    },
+    _okDrawing(d) {
+      return this._isObj(d) && typeof d.id === 'string' && d.width > 0 && d.height > 0 && Array.isArray(d.keys) && d.keys.length > 0
+        && d.keys.every(k => this._isObj(k) && typeof k.slot === 'string' && typeof k.code === 'string' && [k.x, k.y, k.w, k.h].every(Number.isFinite));
+    },
+    _okCosts(d) {
+      const per = (p) => this._isObj(p) && this._isObj(p.elevenlabs) && this._isObj(p.openrouter) && this._isObj(p.openrouter.by)
+        && ['image', 'suggest', 'translate'].every(a => this._isObj(p.openrouter.by[a]));
+      return this._isObj(d) && [d.today, d.month, d.prev_month].every(per);
+    },
     _netErr(err) { return err?.name === 'TimeoutError' ? 'keine Antwort vom Gerät' : err instanceof TypeError ? 'keine Verbindung zum Gerät' : (err?.message || 'Fehler'); },
     _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && (this._isObj(d.voice_languages) || this._isObj(d.sets))); },   // one of them is always there
     async refresh() {
@@ -6112,13 +6134,13 @@ function funkeykid() {
         const setRev = this._setRevN, setN = ++this._setLoads;
         const [s, sets, snd, img] = await Promise.all([
           this._getSettings(),
-          this._getJson('/api/sets', d => this._isObj(d)),
+          this._getJson('/api/sets', d => this._okSets(d)),
           this._getJson('/api/sounds', Array.isArray),
           this._getJson('/api/images', Array.isArray),
         ]);
         const setId = s.active_set || Object.keys(sets)[0] || '';
         const rev0 = this._setWriteRev, prevSid = this.activeSetId;
-        const setData = setId ? await this._getJson(`/api/sets/${setId}`, d => this._isObj(d)) : null;
+        const setData = setId ? await this._getJson(`/api/sets/${setId}`, d => this._okSet(d)) : null;
         // id and content change together: an editor opening meanwhile never pairs
         // one set's content with another set's id (FUNK-62 review)
         if (setRev === this._setRevN && !this.setSaving) this._setInstall(s, setN);
@@ -6358,7 +6380,7 @@ function funkeykid() {
     async loadCosts() {
       const seq = ++this._costsSeq;
       try {
-        const d = await this._getJson('/api/ai-costs', d => this._isObj(d) && this._isObj(d.today));
+        const d = await this._getJson('/api/ai-costs', d => this._okCosts(d));
         if (seq === this._costsSeq) { this.costs = d; this.costsErr = ''; }
       } catch (err) { if (seq === this._costsSeq) this.costsErr = this._netErr(err); }
     },
@@ -6816,8 +6838,8 @@ function funkeykid() {
         const sid = this.activeSetId, rev = this._setWriteRev;
         if (this._orderSaving) { this._scheduleSetReload(); return; }
         try {
-          const data = await fetch(`/api/sets/${encodeURIComponent(sid)}`).then(r => r.ok ? r.json() : null);
-          if (!data || sid !== this.activeSetId) return;
+          const data = await this._getJson(`/api/sets/${encodeURIComponent(sid)}`, d => this._okSet(d));
+          if (sid !== this.activeSetId) return;
           if (rev !== this._setWriteRev || this._orderSaving) { this._scheduleSetReload(); return; }   // a write came meanwhile
           this.activeSet = data;
         } catch {}

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129163510.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T16:35:10Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-108",
+      "pill_en": "Settings stay safe",
+      "pill_de": "Einstellungen bleiben sicher",
+      "benefit_en": "A page opened during a restart can no longer overwrite settings such as the AI prompts, and a save only changes what you changed.",
+      "benefit_de": "Eine während eines Neustarts geöffnete Seite kann Einstellungen wie die KI-Anweisungen nicht mehr überschreiben, und Speichern ändert nur das Geänderte.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

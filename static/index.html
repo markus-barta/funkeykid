@@ -698,6 +698,8 @@
     .ui-scard input[type=range].ui-range { width: 100%; flex: none; margin: 8px 0 2px; }
     .ui-scard .ui-field label { gap: 12px; } .ui-scard .ui-field label span { text-align: right; }
     .ui-cols { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
+    .ui-wait { padding: 22px 24px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .ui-wait p { margin: 0; font-size: 13.5px; color: var(--ui-tx2); overflow-wrap: anywhere; }
     .ui-card { background: var(--ui-s2); border: 1px solid var(--ui-line); border-radius: 20px; }
     .ui-pic { padding: 14px; }
     .ui-picbox { position: relative; aspect-ratio: 1; border-radius: 16px; overflow: hidden; background: var(--ui-s3); }
@@ -1038,8 +1040,15 @@
 
   <div class="ui-content">
 
+    <!-- FUNK-109: a page whose data is not there says so; it never looks empty instead -->
+    <div class="ui-card ui-wait" x-show="pageWait()" x-cloak :role="pageWaitErr() ? 'alert' : 'status'">
+      <b x-text="pageWaitErr() ? 'Nicht geladen' : 'Lade …'"></b>
+      <p x-show="pageWaitErr()" x-text="pageWaitErr() + ' · wird automatisch nochmal versucht'"></p>
+      <button type="button" class="ui-btn sm ui-btn-line" x-show="pageWaitErr()" :disabled="waitBusy" @click="pageRetry()" x-text="waitBusy ? 'Lade …' : 'Nochmal versuchen'"></button>
+    </div>
+
     <!-- ═══ LETTERS TAB (FUNK-72): one tile per letter, how complete it is, what was played ═══ -->
-    <section x-show="tab === 'letters'" x-cloak>
+    <section x-show="tab === 'letters' && libOk" x-cloak>
       <div class="ui-bar">
         <div class="ui-seg" role="tablist" aria-label="Filter">
           <template x-for="f in ui.letterFilters" :key="f.id">
@@ -1126,7 +1135,7 @@
     </section>
 
     <!-- ═══ ZAHLEN TAB (FUNK-76): the same tiles as Buchstaben; a click opens the same editor ═══ -->
-    <section x-show="tab === 'numbers'" x-cloak>
+    <section x-show="tab === 'numbers' && libOk" x-cloak>
       <div class="ui-bar">
         <span class="ui-muted" style="font-size:13px">Ziffer drücken: dein Kind hört das Wort und sieht die Ziffer auf einem Hintergrund. Nochmal drücken wechselt den Hintergrund. <span class="ui-faint">Shift + Ziffer = Favorit</span></span>
         <span class="ui-faint ui-sum" x-text="numberSummary()"></span>
@@ -1161,7 +1170,7 @@
 
     <!-- ═══ QUIZ TAB (FUNK-39) ═══ -->
     <!-- ═══ QUIZ (FUNK-39; new design FUNK-92): status, settings, letters, history ═══ -->
-    <div x-show="tab === 'quiz'" x-cloak>
+    <div x-show="tab === 'quiz' && quizOk" x-cloak>
       <section class="ui-card ui-quiz-st" :class="quiz.active && 'on'" aria-labelledby="qz-state">
         <div class="ui-quiz-st-h">
           <div class="tx">
@@ -1446,7 +1455,7 @@
     </div>
 
     <!-- ═══ SETS TAB (FUNK-81): set cards, one main action, the rest in a menu; how the active set plays ═══ -->
-    <div x-show="tab === 'sets'" x-cloak>
+    <div x-show="tab === 'sets' && libOk" x-cloak>
       <div class="ui-bar">
         <button type="button" class="ui-btn sm ui-btn-pri" @click="createSet()"><span x-html="ui.ic.plus" aria-hidden="true"></span>Neues Set</button>
         <button type="button" class="ui-btn sm ui-btn-line" :disabled="setImportBusy" @click="$refs.setImportFile.click()">
@@ -1510,7 +1519,7 @@
     </div>
 
     <!-- ═══ TEST TAB ═══ -->
-    <div x-show="tab === 'test'" x-cloak>
+    <div x-show="tab === 'test' && !!kbProfile" x-cloak>
       <!-- Key map (FUNK-62) on a drawn keyboard, per keyboard profile (FUNK-63) -->
       <div class="max-w-6xl mx-auto mb-6 flex flex-col gap-4">
         <div class="ui-card">
@@ -2156,7 +2165,7 @@
     </div>
 
     <!-- ═══ DATEIEN TAB (FUNK-78): every picture and sound, what uses it, what is left over ═══ -->
-    <section x-show="tab === 'files'" x-cloak>
+    <section x-show="tab === 'files' && libOk" x-cloak>
       <div class="ui-bar">
         <div class="ui-seg" role="tablist" aria-label="Art">
           <button type="button" role="tab" :class="files.kind === 'sounds' && 'on'" :aria-selected="files.kind === 'sounds' ? 'true' : 'false'" @click="fileKind('sounds')">Töne<span class="c num" x-text="sounds.length"></span></button>
@@ -2164,7 +2173,7 @@
         </div>
         <div class="ui-seg" role="tablist" aria-label="Filter">
           <template x-for="f in fileFilters" :key="f.id">
-            <button type="button" role="tab" :class="files.use === f.id && 'on'" :aria-selected="files.use === f.id ? 'true' : 'false'" @click="files.use = f.id; files.limit = 200"><span x-text="f.label"></span><span class="c num" x-text="fileCount(f.id)"></span></button>
+            <button type="button" role="tab" :class="files.use === f.id && 'on'" :aria-selected="files.use === f.id ? 'true' : 'false'" :disabled="f.id !== 'all' && !files.usage" @click="files.use = f.id; files.limit = 200"><span x-text="f.label"></span><span class="c num" x-text="fileCount(f.id)"></span></button>
           </template>
         </div>
         <input class="ui-inp ui-fsearch" type="search" x-model="files.q" @input="files.limit = 200" placeholder="Suchen …" aria-label="Dateien suchen">
@@ -2369,7 +2378,9 @@
         </h3>
         <p class="ui-errbox ui-capwarn" style="margin:0 0 8px" role="alert" x-show="costs && costs.over_cap"
            x-text="costs ? 'Tageslimit erreicht: heute ' + costUsd(costs.today.openrouter.usd) + ' bei OpenRouter, Limit ' + costUsd(costs.daily_cap_usd) + '.' : ''"></p>
-        <p class="ui-hint" x-show="!costs">Kosten werden geladen …</p>
+        <p class="ui-hint" x-show="!costs && !costsErr">Kosten werden geladen …</p>
+        <div class="ui-hint" x-show="!costs && costsErr" role="alert"><span x-text="'Kosten nicht geladen: ' + costsErr"></span>
+          <button type="button" class="ui-btn xs ui-btn-line" style="margin-left:8px" @click="loadCosts()">Nochmal versuchen</button></div>
         <template x-if="costs">
           <div style="overflow-x:auto">
             <table class="ui-costs-t">
@@ -3245,6 +3256,7 @@ function funkeykid() {
   return {
     tab: 'letters',
     settings: { ai_prompts: { suggest_model: '', suggest: '', sound: '', image: '' } },
+    libOk: false, quizOk: false, quizErr: '', kbErr: '', costsErr: '', waitBusy: false,      // FUNK-109: what is there
     setOk: false, setErr: '', setSaving: false, libErr: '',          // FUNK-108: nothing is saved before the settings were loaded
     _setSeen: {}, _setDirty: {}, _setSent: {}, _setQ: Promise.resolve(), _setRevN: 0, _volN: 0, _setLoads: 0, _setLoaded: 0, _setTimer: null, _libTries: 0, _libTimer: null,
     sets: {},
@@ -3286,7 +3298,7 @@ function funkeykid() {
     fill: null, _fillSeq: 0, fillAsk: false, fillBusy: false, fillHidden: '',   // FUNK-75; fillAsk: false | 'missing' | 'redo' (FUNK-87)
     outdated: null, _outdatedSeq: 0, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
     rel: { loading: false, error: '', data: null, sel: '', lang: 'de', fresh: [], copied: '', seq: 0 },  // FUNK-88
-    files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, archiveOpen: false, archive: null, confirm: '' },   // FUNK-78
+    files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, confirm: '' },   // FUNK-78
     _fileUsageSeq: 0,
     dlg: null, _dlgReturn: null,   // FUNK-80
     vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
@@ -3363,17 +3375,25 @@ function funkeykid() {
       }
       for (const k of ['history', 'alphabet', 'available', 'options']) if (d[k] !== undefined) this.quiz[k] = d[k];
       if (d.config !== undefined && this._quizEdits === 0) this.quiz.config = d.config;
+      if (this._isObj(d.config) && this._isObj(d.available) && Array.isArray(d.alphabet) && Array.isArray(d.history) && this._isObj(d.options)) this.quizOk = true;
       return wasActive && !this.quiz.active;
     },
     async _quizRequest(method, url, body) {
-      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' },
+      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
                                      body: body === undefined ? undefined : JSON.stringify(body) });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return {}; });
       this._quizInstall(data);
-      if (!res.ok) this.showToast('Quiz: ' + (data.error || res.status), 'error');
+      if (res.ok) this.quizErr = this.quizOk ? '' : 'keine gültige Antwort';
+      else if (!this.quizOk) this.quizErr = data.error || 'Fehler ' + res.status;       // the page says it (FUNK-109)
+      else this.showToast('Quiz: ' + (data.error || res.status), 'error');
       return res.ok;
     },
-    loadQuiz() { return this.quizQueue(() => this._quizRequest('GET', '/api/quiz')); },
+    loadQuiz() {
+      return this.quizQueue(async () => {
+        try { return await this._quizRequest('GET', '/api/quiz'); }
+        catch (err) { this.quizErr = this._netErr(err); if (this.quizOk) throw err; return false; }
+      });
+    },
     quizSet(patch) {
       Object.assign(this.quiz.config, patch);              // shown at once
       this._quizEdits++;
@@ -3738,7 +3758,7 @@ function funkeykid() {
       return this.kbQueue(async () => { this._kmLoadQueued = false; await this._loadKeymap(); });
     },
     async _loadKeymap() {
-      const km = await fetch('/api/keymap').then(r => r.json());
+      const km = await this._getKeymap();
       // profile, language or "Standard" changed elsewhere: reload drawing, list and map together
       if (this.kbProfile && !this._kmMatches(km)) return this._reload();
       this.km = km;
@@ -3854,22 +3874,25 @@ function funkeykid() {
                    sundim: 'Helligkeit runter', sun: 'Helligkeit rauf', windows: 'Mission Control', mic: 'Mikrofon', moon: 'Mond',
                    touchid: 'Touch ID', doc: 'Dokument', home: 'Pos1', end: 'Ende' },
     kbReload() { return this.kbQueue(() => this._reload()); },
+    _getKeymap() { return this._getJson('/api/keymap', d => this._isObj(d) && typeof d.profile === 'string' && this._isObj(d.map)); },
     // Drawing, key map and profile list come from one reload and are installed together.
     async _reload() {
       this.kbSelSlot = null; this.kmSel = null;
       this.kbLoading = true;                 // the old drawing takes no clicks while the new one loads
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
-          const [km, kb] = await Promise.all([fetch('/api/keymap').then(r => r.json()), fetch('/api/keyboards').then(r => r.json())]);
-          const p = await fetch('/api/keyboards/' + encodeURIComponent(km.profile)).then(r => r.json());
+          const [km, kb] = await Promise.all([this._getKeymap(), this._getJson('/api/keyboards', d => this._isObj(d) && Array.isArray(d.profiles))]);
+          const p = await this._getJson('/api/keyboards/' + encodeURIComponent(km.profile), d => this._isObj(d));
           // the three answers must describe the same moment: else something switched between them
           if (!p || !p.keys || p.id !== km.profile || kb.active !== km.profile || kb.language !== km.language
               || kb.default !== km.default || kb.selected !== km.selected) continue;
-          this.km = km; this.kb = kb; this.kbProfile = p;
+          this.km = km; this.kb = kb; this.kbProfile = p; this.kbErr = '';
           this.kbSelSlot = null; this.kmSel = null;   // nothing selected on the old drawing survives
           return true;
         }
-      } catch {
+        this.kbErr = 'keine zusammenpassenden Antworten';
+      } catch (err) {
+        this.kbErr = this._netErr(err);
       } finally {
         this.kbLoading = false;
       }
@@ -3878,7 +3901,7 @@ function funkeykid() {
     // A list response only updates the profile list. Language, "Standard" and the
     // selection are installed by _reload() together with the key map they belong to.
     _applyList(data) { if (data && Array.isArray(data.profiles)) this.kb = Object.assign({}, this.kb, { profiles: data.profiles }); },
-    async _refreshList() { this._applyList(await fetch('/api/keyboards').then(r => r.json())); },
+    async _refreshList() { this._applyList(await this._getJson('/api/keyboards', d => this._isObj(d))); },
     // install a profile snapshot and keep the selection consistent with it, whoever saved
     _installProfile(p, savedSlot) {
       this.kbProfile = p;
@@ -4149,11 +4172,22 @@ function funkeykid() {
       else if ((location.hash || '').startsWith('#/releases')) history.replaceState(null, '', location.pathname + location.search);
       window.scrollTo({ top: 0 });
     },
+    // FUNK-109: the data a page needs, what it waits for, and how to get it
+    pageNeed() { return { letters: 'lib', numbers: 'lib', sets: 'lib', files: 'lib', quiz: 'quiz', test: 'kb' }[this.tab] || ''; },
+    pageWait() { const n = this.pageNeed(); return n === 'lib' ? !this.libOk : n === 'quiz' ? !this.quizOk : n === 'kb' ? !this.kbProfile : false; },
+    pageWaitErr() { return { lib: this.libErr, quiz: this.quizErr, kb: this.kbErr }[this.pageNeed()] || ''; },
+    async pageRetry() {
+      if (this.waitBusy) return;
+      const n = this.pageNeed();
+      this.waitBusy = true;
+      try { await (n === 'lib' ? this.libRetryNow() : n === 'quiz' ? this.loadQuiz() : n === 'kb' ? this.kbReload() : null); }
+      finally { this.waitBusy = false; }
+    },
     pageMeta() {
       const set = this.sets[this.activeSetId]?.name || '';
       const t = this.letterTotals();
       const pages = {
-        letters: ['Buchstaben', `${t.words} Wörter in ${this.letterAlphabet().filter(l => this.getEntries(l).length).length} Buchstaben` + (set ? ` · Set „${set}“` : '')],
+        letters: ['Buchstaben', !this.libOk ? '' : `${t.words} Wörter in ${this.letterAlphabet().filter(l => this.getEntries(l).length).length} Buchstaben` + (set ? ` · Set „${set}“` : '')],
         numbers: ['Zahlen', '0 bis 9: Wort, Menge und Hintergrund'],
         quiz: ['Quiz', 'Hören und die richtige Taste finden'],
         overview: ['Übersicht', 'Was dein Kind gespielt hat'],
@@ -4206,9 +4240,9 @@ function funkeykid() {
     async loadFileUsage() {
       const my = ++this._fileUsageSeq;
       try {
-        const u = await fetch('/api/files/usage').then(r => r.json());
-        if (my === this._fileUsageSeq && u && u.sounds && u.images) this.files.usage = u;
-      } catch {}
+        const u = await this._getJson('/api/files/usage', d => this._isObj(d) && this._isObj(d.sounds) && this._isObj(d.images));
+        if (my === this._fileUsageSeq) { this.files.usage = u; this.files.usageErr = ''; }
+      } catch (err) { if (my === this._fileUsageSeq) this.files.usageErr = this._netErr(err); }
     },
     fileKind(k) { this.files.kind = k; this.files.limit = 200; this.files.confirm = ''; },
     fileUses(f) { const u = this.files.usage; return (u && u[this.files.kind] && u[this.files.kind][f]) || []; },
@@ -4222,12 +4256,13 @@ function funkeykid() {
     fileList() { return this.fileListAll().slice(0, this.files.limit); },
     fileCount(id) {
       const kind = this.files.kind, list = kind === 'sounds' ? this.sounds : this.images;
-      if (id === 'all' || !this.files.usage) return list.length;
+      if (id === 'all') return list.length;
+      if (!this.files.usage) return '';        // not known (FUNK-109)
       const used = list.filter(f => this._fileUsesIn(kind, f).length).length;
       return id === 'used' ? used : list.length - used;
     },
     filesNote() {
-      if (!this.files.usage) return 'Lädt, was welche Datei benutzt …';
+      if (!this.files.usage) return this.files.usageErr ? 'Nicht geladen, was welche Datei benutzt: ' + this.files.usageErr + '. Wird nochmal versucht.' : 'Lädt, was welche Datei benutzt …';
       const n = this.fileCount('all'), unused = this.fileCount('unused'), what = this.files.kind === 'sounds' ? 'Töne' : 'Bilder';
       return `${n} ${what} · ${n - unused} benutzt · ${unused} nicht benutzt. Klick auf ein Wort öffnet es. Nur nicht benutzte Dateien lassen sich archivieren.`;
     },
@@ -4280,7 +4315,7 @@ function funkeykid() {
     },
     filesArchiveToggle() { this.files.archiveOpen = !this.files.archiveOpen; if (this.files.archiveOpen) this._loadArchive(); },
     async _loadArchive() {
-      try { const d = await fetch('/api/archive').then(r => r.json()); if (d) this.files.archive = d; } catch {}
+      try { this.files.archive = await this._getJson('/api/archive', d => this._isObj(d)); } catch (err) { this.showToast('Archiv nicht geladen: ' + this._netErr(err), 'error'); }
     },
 
     // ══ Fehlende Stimmen erzeugen (FUNK-75) ══
@@ -4441,7 +4476,7 @@ function funkeykid() {
     },
     async loadFill() {
       try {
-        const d = await fetch('/api/fill').then(r => r.json());
+        const d = await this._getJson('/api/fill', x => this._isObj(x));
         if (!d || typeof d.seq !== 'number' || d.seq < this._fillSeq) return;
         if (!d.run && this.fill && this.fill.status === 'running') {   // a run only vanishes in a restart
           this._fillSeq = d.seq;
@@ -5265,9 +5300,9 @@ function funkeykid() {
     },
     async _refreshLists() {
       try {
-        const [snd, img] = await Promise.all([fetch('/api/sounds').then(r => r.json()), fetch('/api/images').then(r => r.json())]);
-        if (Array.isArray(snd)) this.sounds = snd;
-        if (Array.isArray(img)) this.images = img;
+        const [snd, img] = await Promise.all([this._getJson('/api/sounds', Array.isArray), this._getJson('/api/images', Array.isArray)]);
+        this.sounds = snd;
+        this.images = img;
       } catch {}
     },
 
@@ -5488,11 +5523,9 @@ function funkeykid() {
     _vlang(code) { return (this.vlangs.languages || []).find(x => x.code === code); },
     async _loadVoiceLangsNow() {
       try {
-        const res = await this._api('/api/voice-languages');
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        this.vlangs = await res.json();
+        this.vlangs = await this._getJson('/api/voice-languages', d => this._isObj(d) && Array.isArray(d.languages) && Array.isArray(d.models));
         this.vlangsError = '';
-      } catch (err) { this.vlangsError = err.message || 'Keine Verbindung'; }
+      } catch (err) { this.vlangsError = this._netErr(err); }
     },
     voiceNameFor(kind) {
       const l = (this.vlangs.languages || []).find(x => x.kind === kind);
@@ -5863,14 +5896,9 @@ function funkeykid() {
       });
     },
 
-    async init() {                            // Alpine calls this itself: never add x-init="init()" too (FUNK-96: it ran twice)
-      this.$watch('ed?.sel', (n, o) => { if (n !== o) { this.plStop(); this._edPendingPlay = null; } });
-      // Fallback poll every 10s (SSE handles real-time, poll is backup); it does not wait for the loading below
-      this.pollStatus();
-      setInterval(() => this.pollStatus(), 10000);
-      // Load version info
+    async _loadVersion() {
       try {
-        const v = await fetch('/api/version').then(r => r.json());
+        const v = await this._getJson('/api/version', d => this._isObj(d) && typeof d.version === 'string');
         this.appVersion = v.version;
         this.appBuild = v.build;
         this.appRepo = v.repo;
@@ -5878,8 +5906,17 @@ function funkeykid() {
           try { this.appBuildTime = new Date(v.build_time).toLocaleString('de-AT', {dateStyle:'short', timeStyle:'short'}); } catch {}
         }
       } catch {}
+    },
+    async init() {                            // Alpine calls this itself: never add x-init="init()" too (FUNK-96: it ran twice)
+      this.$watch('ed?.sel', (n, o) => { if (n !== o) { this.plStop(); this._edPendingPlay = null; } });
+      // Fallback poll every 10s (SSE handles real-time, poll is backup); it does not wait for the loading below
+      this.pollStatus();
+      setInterval(() => this.pollStatus(), 10000);
+      // FUNK-109: quiz and keyboard try again while their page waits (the library has its own retry)
+      setInterval(() => { if (document.visibilityState === 'visible' && this.pageWait() && this.pageNeed() !== 'lib') this.pageRetry(); }, 5000);
+      this._loadVersion();                   // not awaited: a version that hangs must not hold up the library (FUNK-109)
       await this.refresh();
-      try { this.favorites = await fetch('/api/favorites').then(r => r.json()); } catch {}
+      try { this.favorites = await this._getJson('/api/favorites', Array.isArray); } catch {}
       await this.kbReload();                 // key map + keyboard drawing (FUNK-62/63)
       this.loadQuiz();                       // FUNK-39: a quiz may already run
       this.loadProgress();                   // FUNK-40
@@ -6007,13 +6044,7 @@ function funkeykid() {
         if (d.batch) return;                                // a fill run's word: its banner reports it (FUNK-75)
         if (d.status === 'done') {
           this.showToast((d.type === 'sound' ? 'Sound' : 'Bild') + ' "' + d.word + '" fertig ✓');
-          Promise.all([
-            fetch('/api/sounds').then(r => r.json()),
-            fetch('/api/images').then(r => r.json()),
-          ]).then(([snd, img]) => {
-            this.sounds = snd;
-            this.images = img;
-          }).catch(() => {});
+          this._refreshLists();
         } else if (d.status === 'error') {
           this.showToast(d.word + ': ' + d.error, 'error');
         }
@@ -6066,8 +6097,8 @@ function funkeykid() {
     },
 
     // an error answer is not data (FUNK-108): {"error": …} once became the settings and was saved back
-    async _getJson(url, ok) {
-      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    async _getJson(url, ok, ms = 15000) {
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(ms) });
       const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
       if (!res.ok) throw new Error((d && d.error) || 'Fehler ' + res.status);
       if (!ok(d)) throw new Error('keine gültige Antwort');
@@ -6099,10 +6130,11 @@ function funkeykid() {
         if (setData && ((rev0 === this._setWriteRev && !this._orderSaving) || setId !== prevSid)) this.activeSet = setData;
         else if (setData) this._scheduleSetReload();
         this.libErr = '';
+        this.libOk = true;
         if (this._libTries) { this._libTries = 0; this._libLate(); }
       } catch (e) {
         this.libErr = this._netErr(e);
-        if (this.setOk) this.showToast('Nicht aktualisiert: ' + this.libErr, 'error');
+        if (this.libOk) this.showToast('Nicht aktualisiert: ' + this.libErr, 'error');
         else this._libRetry();
       }
     },
@@ -6110,12 +6142,13 @@ function funkeykid() {
     _libRetry() {
       this._libTries++;
       clearTimeout(this._libTimer);
-      this._libTimer = setTimeout(() => { this._libTimer = null; if (!this.setOk) this.refresh(); }, Math.min(15000, 1000 * 2 ** this._libTries));
+      this._libTimer = setTimeout(() => { this._libTimer = null; if (!this.setOk || !this.libOk) this.refresh(); }, Math.min(15000, 1000 * 2 ** this._libTries));
     },
     libRetryNow() { clearTimeout(this._libTimer); this._libTimer = null; return this.refresh(); },
     _libLate() {                             // what init() asked for in vain
       this._getJson('/api/favorites', Array.isArray).then(f => { this.favorites = f; }).catch(() => {});
       if (!this.kbProfile) this.kbReload();
+      if (this.appVersion === '?') this._loadVersion();
       this.loadQuiz(); this.loadProgress(); this.loadDiagnostics(); this.loadVoiceLangs(); this.loadOutdated(); this.loadCosts();
       if (this.tab === 'overview') this.loadDashboard();
     },
@@ -6211,9 +6244,9 @@ function funkeykid() {
     async loadDiagnostics() {
       this._diagLoading = true;
       try {
-        this.diag = await fetch('/api/diagnostics').then(r => r.json());
+        this.diag = await this._getJson('/api/diagnostics', d => this._isObj(d), 30000);
       } catch (e) {
-        this.diag = { logs: ['Fehler: ' + e.message] };
+        this.diag = { logs: ['Nicht geladen: ' + this._netErr(e)] };
       }
       this._diagLoading = false;
     },
@@ -6325,10 +6358,9 @@ function funkeykid() {
     async loadCosts() {
       const seq = ++this._costsSeq;
       try {
-        const r = await fetch('/api/ai-costs', { cache: 'no-store' });
-        const d = await r.json();
-        if (r.ok && seq === this._costsSeq) this.costs = d;
-      } catch {}
+        const d = await this._getJson('/api/ai-costs', d => this._isObj(d) && this._isObj(d.today));
+        if (seq === this._costsSeq) { this.costs = d; this.costsErr = ''; }
+      } catch (err) { if (seq === this._costsSeq) this.costsErr = this._netErr(err); }
     },
     async costSet(key, input) {
       if (input.validity && input.validity.badInput) {          // what was typed is not a number: never "remove" because of it
@@ -6393,12 +6425,12 @@ function funkeykid() {
       try { return new Date(m + '-01T00:00:00Z').toLocaleDateString('de-AT', { month: 'long', timeZone: 'UTC' }); } catch { return m; }
     },
     async loadAiLog() {
-      try { this.aiLogEntries = (await fetch('/api/ai-log').then(r => r.json())).reverse(); } catch {}
+      try { this.aiLogEntries = (await this._getJson('/api/ai-log', Array.isArray)).reverse(); } catch {}
     },
     async loadIntegrations() {
       this.integrationsLoading = true;
-      try { this.integrations = await fetch('/api/integrations/status').then(r => r.json()); }
-      catch { this.integrations = { elevenlabs: { status: 'error', error: 'Netzwerkfehler' }, openrouter: { status: 'error', error: 'Netzwerkfehler' } }; }
+      try { this.integrations = await this._getJson('/api/integrations/status', d => this._isObj(d) && this._isObj(d.elevenlabs) && this._isObj(d.openrouter), 45000); }
+      catch (err) { const error = this._netErr(err); this.integrations = { elevenlabs: { status: 'error', error }, openrouter: { status: 'error', error } }; }
       this.integrationsLoading = false;
     },
 

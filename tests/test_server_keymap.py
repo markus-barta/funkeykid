@@ -175,6 +175,12 @@ def apply(body, **query):
     return r.status, json.loads(r.body)
 
 
+def shown(*ids, **more):
+    prof = profiles.get(server._keymap_profile(), server._custom_profiles())
+    acts = {k["code"]: k["suggest"] for k in profiles.iter_keys(prof) if k.get("suggest")}
+    return {"suggestions": {**{i: dict(acts[i]) for i in ids}, **more}}
+
+
 def offered():
     return [s["id"] for s in server._keymap_payload()["suggestions"]]
 
@@ -211,11 +217,11 @@ def test_an_entry_for_another_id_of_the_key_counts(sv):
 
 def test_apply_assigns_what_is_still_open_in_one_write(sv, saves):
     sv.map["MUTE"] = NONE                                   # assigned elsewhere after the page was loaded
-    status, d = apply({"keys": BK03 + ["CUT", "nonsense"]})
+    status, d = apply(shown(*BK03, CUT=VOL, nonsense=VOL))
     assert status == 200 and d["applied"] == sorted(set(BK03) - {"MUTE"}) and saves == [1]
     assert sv.map["MUTE"] == NONE and sv.map["VOLUMEUP"] == {"action": "func", "func": "volup"} and "CUT" not in sv.map
     assert d["suggestions"] == [] and offered() == []
-    assert apply({"keys": BK03})[1]["applied"] == [] and saves == [1]      # nothing open: nothing written
+    assert apply(shown(*BK03))[1]["applied"] == [] and saves == [1]      # nothing open: nothing written
     del sv.map["VOLUMEUP"]                                  # reset: offered again
     assert offered() == ["VOLUMEUP"]
     built_in = next(k for k in profiles.iter_keys(profiles.BUILTIN["acme-bk03"]) if k["slot"] == "vold")["suggest"]
@@ -223,13 +229,29 @@ def test_apply_assigns_what_is_still_open_in_one_write(sv, saves):
 
 
 def test_apply_only_what_the_page_showed(sv, saves):
-    assert apply({"keys": ["MUTE"]})[1]["applied"] == ["MUTE"] and list(sv.map) == ["MUTE"]
+    assert apply(shown("MUTE"))[1]["applied"] == ["MUTE"] and list(sv.map) == ["MUTE"]
+
+
+def test_apply_only_what_the_page_showed_for_that_key(sv, saves):
+    # a custom keyboard was edited meanwhile: MUTE is now another key with another suggestion
+    status, d = apply({"suggestions": {"MUTE": {"action": "func", "func": "volup"}, "VOLUMEUP": {"action": "func", "func": "volup"}}})
+    assert status == 200 and d["applied"] == ["VOLUMEUP"] and list(sv.map) == ["VOLUMEUP"]
+
+
+def test_a_failed_save_leaves_nothing_assigned(sv, monkeypatch):
+    sv.map["CUT"] = VOL
+
+    def full():
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server, "save_settings", full)
+    status, d = apply(shown(*BK03))
+    assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {"CUT": VOL} and offered() == BK03
 
 
 def test_apply_refuses_another_keyboard_and_wrong_bodies(sv, saves):
-    assert apply({"keys": ["MUTE"]}, profile="pc-de")[0] == 409
-    assert apply({"keys": ["MUTE"]}, other="x")[0] == 400
-    for bad in (None, [], {}, {"keys": []}, {"keys": "MUTE"}, {"keys": [1]}, ValueError("no json")):
+    assert apply(shown("MUTE"), profile="pc-de")[0] == 409
+    assert apply(shown("MUTE"), other="x")[0] == 400
+    for bad in (None, [], {}, {"suggestions": {}}, {"suggestions": ["MUTE"]}, {"suggestions": {"MUTE": 1}}, ValueError("no json")):
         assert apply(bad)[0] == 400
     assert sv.map == {} and saves == []
 

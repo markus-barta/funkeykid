@@ -3423,7 +3423,7 @@ def _keymap_payload():
         "letters": list(keymap.LETTER_TARGETS),
         "seen_unassigned": [{"id": kid, "at": at} for kid, at in _seen_unassigned(km)],
         "seen_codes": list(keyboard_seen),
-        "suggestions": [{"id": key["code"], "name": key.get("name") or key["code"], "describe": keymap.describe(a)}
+        "suggestions": [{"id": key["code"], "name": key.get("name") or key["code"], "describe": keymap.describe(a), "action": a}
                         for key, a in _open_suggestions(prof, km)],
         "defaults": defaults,
         # the state these defaults belong to: the UI installs a map only next to the same
@@ -3484,14 +3484,15 @@ async def api_delete_keymap(request):
 
 
 async def api_apply_suggestions(request):
-    """Assign the suggestions the page showed ({"keys": [id, …]}), as far as they are still open, in one write."""
+    """Assign the suggestions the page showed ({"suggestions": {id: action}}), in one write: those that are
+    still open and still the same (a custom keyboard may have been edited meanwhile)."""
     try:
         data = await request.json()
     except ValueError:
         data = None
-    keys = data.get("keys") if isinstance(data, dict) else None
-    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
-        return web.json_response({"error": "keys: list of key ids expected"}, status=400)
+    shown = data.get("suggestions") if isinstance(data, dict) else None
+    if not isinstance(shown, dict) or not shown or not all(isinstance(a, dict) for a in shown.values()):
+        return web.json_response({"error": "suggestions: {key id: action} expected"}, status=400)
     if not request.query.get("profile"):
         return web.json_response({"error": "profile missing"}, status=400)
     # from here on no await: what is still open is decided in the same step as the write
@@ -3499,12 +3500,20 @@ async def api_apply_suggestions(request):
     if mismatch:
         return mismatch
     pid = _keymap_profile()
-    wanted = set(keys)
     new = {key["code"]: json.loads(json.dumps(a))
-           for key, a in _open_suggestions(profiles.get(pid, _custom_profiles()), _active_keymap(pid)) if key["code"] in wanted}
+           for key, a in _open_suggestions(profiles.get(pid, _custom_profiles()), _active_keymap(pid)) if shown.get(key["code"]) == a}
     if new:
-        settings.setdefault("keymaps", {}).setdefault(pid, {}).update(new)
-        save_settings()
+        with _settings_write_lock:
+            km = settings.setdefault("keymaps", {}).setdefault(pid, {})
+            km.update(new)
+            try:
+                save_settings()
+            except Exception as e:             # memory never keeps a change the file does not have
+                for kid, action in new.items():
+                    if km.get(kid) is action:
+                        del km[kid]
+                print(f"[keymap] suggestions not saved, undone: {e}", flush=True)
+                return web.json_response(_SAVE_FAILED, status=500)
         print(f"[keymap] suggestions assigned: {', '.join(sorted(new))}", flush=True)
     return web.json_response(dict(_keymap_payload(), applied=sorted(new)))
 

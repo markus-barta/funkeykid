@@ -4092,13 +4092,13 @@ function funkeykid() {
     },
     // every suggestion on screen at once (FUNK-110); the server assigns those still open, in one write
     async kbApplyAll() {
-      const keys = (this.km.suggestions || []).map(s => s.id), profile = this.km.profile;
-      if (!keys.length || this.kbSugBusy) return;
+      const suggestions = Object.fromEntries((this.km.suggestions || []).map(s => [s.id, s.action])), profile = this.km.profile;
+      if (!Object.keys(suggestions).length || this.kbSugBusy) return;
       this.kbSugBusy = true;
       try {
         await this.kbQueue(async () => {
           let data;
-          try { data = await this._keymapPost('/api/keymap-suggestions', profile, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys }), signal: AbortSignal.timeout(15000) }); }
+          try { data = await this._keymapPost('/api/keymap-suggestions', profile, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ suggestions }), signal: AbortSignal.timeout(15000) }); }
           catch (err) { this.showToast('Nicht gespeichert: ' + this._netErr(err), 'error'); return; }
           if (!data) return;
           const n = (data.applied || []).length;

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129221933.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T22:19:33Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-112",
+      "pill_en": "Quiz gives help",
+      "pill_de": "Quiz gibt Hilfe",
+      "benefit_en": "After a wrong try the display shows the letter to look for, so a small child can find the key instead of guessing again, and the question stays visible while the child thinks.",
+      "benefit_de": "Nach einem Fehlversuch zeigt das Display den gesuchten Buchstaben. So findet das Kind die Taste, statt noch einmal zu raten, und die Frage bleibt beim Nachdenken sichtbar.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

@@ -217,6 +217,23 @@ def test_an_entry_for_another_id_of_the_key_counts(sv):
     assert "MUTE" not in open_ and "EQUAL" not in open_ and "NEXTSONG" not in open_ and "VOLUMEUP" in open_
 
 
+def test_a_plain_keys_entry_counts_for_a_combination(sv, saves):
+    prof = profiles.duplicate(profiles.BUILTIN["acme-bk03"], "custom-k", "K")
+    prof = profiles.edit_key(prof, "mute", {"code": "CTRL+VOLUMEUP"})
+    sv.st["keyboard_profiles"] = {"custom-k": prof}
+    sv.st["keyboard_profile"] = "custom-k"
+    sv.st["keymaps"]["custom-k"] = {}
+    server._customs_cache = None
+    try:
+        assert "CTRL+VOLUMEUP" in offered()
+        page = shown("CTRL+VOLUMEUP", "VOLUMEDOWN")
+        sv.st["keymaps"]["custom-k"]["VOLUMEUP"] = VOL       # meanwhile: Ctrl+VOLUMEUP now plays it, too
+        assert "CTRL+VOLUMEUP" not in offered()
+        assert apply(page, profile="custom-k")[1]["applied"] == ["VOLUMEDOWN"]
+    finally:
+        server._customs_cache = None
+
+
 def test_apply_assigns_what_is_still_open_in_one_write(sv, saves):
     sv.map["MUTE"] = NONE                                   # assigned elsewhere after the page was loaded
     status, d = apply(shown(*BK03, CUT=VOL, nonsense=VOL))

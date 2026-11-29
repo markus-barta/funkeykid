@@ -3387,21 +3387,24 @@ def _seen_unassigned(km):
 
 
 def _open_suggestions(prof, km):
-    """[(key, action)] of a profile's suggestions that are still open (FUNK-110): no entry for any id
-    the key sends, and no built-in function behind any of them. Nothing is assigned until somebody asks for it."""
+    """[(key, action)] of a profile's suggestions that are still open (FUNK-110): a press of any id the
+    key sends finds neither an entry nor a built-in function. Nothing is assigned until somebody asks for it."""
+    aliases = profiles.aliases(prof)
     ids = {}
-    for kid, code in profiles.aliases(prof).items():
+    for kid, code in aliases.items():
         ids.setdefault(code, []).append(kid)
+
+    def does_something(kid):               # like a press: exact, its key, then the plain key, then built in
+        raw, mods = keymap.parse_key_id(kid)
+        return keymap.resolve(km, raw, mods, aliases)[0] is not None or _builtin_for(raw)[0] is not None
     out, seen = [], set()
     for key in profiles.iter_keys(prof):
         code = key.get("code")
         if not code or not key.get("suggest") or code in seen or code in profiles.SHIFT_CODES:
             continue
         seen.add(code)                     # two keys with the same code are one key here
-        sends = [code] + ids.get(code, [])
-        if any(kid in km or _builtin_for(keymap.parse_key_id(kid)[0])[0] is not None for kid in sends):
-            continue                       # assigned, or one of its ids already does something
-        out.append((key, key["suggest"]))
+        if not any(does_something(kid) for kid in [code] + ids.get(code, [])):
+            out.append((key, key["suggest"]))
     return out
 
 

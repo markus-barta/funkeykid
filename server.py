@@ -1068,7 +1068,7 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
         "key": key_name, "raw": raw_key, "id": kid, "mods": list(keymap.canonical_mods(mods)),
         "matched": matched, "action": action, "describe": keymap.describe(action),
         "default": keymap.default_label(key_name, has_content), "unassigned": unassigned,
-        "code": code, "stand_in": stand_in, "virtual": virtual, "timestamp": time.time(),
+        "profile": _keymap_profile(), "code": code, "stand_in": stand_in, "virtual": virtual, "timestamp": time.time(),
     })
     if not virtual:                     # FUNK-42: any real key keeps the play session going
         _progress_key()

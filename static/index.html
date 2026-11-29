@@ -5905,9 +5905,11 @@ function funkeykid() {
         const old = this.kbStale(d), stale = old || this.kmStale(d);     // another tab changed something: load before selecting
         const load = old ? this.kbReload() : (d.unassigned || d.stand_in || stale ? this.loadKeymap() : null);
         if (this.kmLearn && this.tab === 'test' && d.id) {
-          const n = this._learnN = (this._learnN || 0) + 1;      // only the newest press selects
-          const select = () => { if (this.kmLearn && this._learnN === n) this.kbSelectId(d.id, d); };
-          if (stale) Promise.resolve(load).then(select); else select();
+          // after every load and save under way; only the newest press selects, and only on the keyboard it was made on
+          const n = this._learnN = (this._learnN || 0) + 1;
+          Promise.resolve(load || this._kbQ).then(() => {
+            if (this.kmLearn && this._learnN === n && d.profile === this.km.profile && d.profile === this.kbProfile?.id) this.kbSelectId(d.id, d);
+          });
         }
       });
       es.addEventListener('keypress', (e) => {

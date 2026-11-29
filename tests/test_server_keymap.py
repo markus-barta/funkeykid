@@ -134,6 +134,7 @@ def test_a_combination_outside_the_profile_is_what_it_was(sv):
     sv.st["keyboard_profile"] = next(p for p in profiles.BUILTIN if p != "acme-bk03")
     d = press(sv, "X", ("LEFTMETA",))
     assert (d["code"], d["stand_in"]) == (None, False) and sv.played == ["X"] and seen() == []
+    assert d["profile"] == sv.st["keyboard_profile"]         # learn mode binds a press to it
     sv.st["keyboard_profile"] = "acme-bk03"
     d = press(sv, "B", ("LEFTMETA",))
     assert d["code"] is None and sv.played[-1] == "B"

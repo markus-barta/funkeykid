@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129153415.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T15:34:15Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-107",
+      "pill_en": "Truthful overview",
+      "pill_de": "Ehrliche Übersicht",
+      "benefit_en": "The overview and the quiz no longer count presses of the scissors, copy and paste keys as the letters X, C and V.",
+      "benefit_de": "Die Übersicht und das Quiz zählen die Schere-, Kopieren- und Einfügen-Taste nicht mehr als X, C und V.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

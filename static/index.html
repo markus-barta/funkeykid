@@ -4100,7 +4100,7 @@ function funkeykid() {
           let data;
           try { data = await this._keymapPost('/api/keymap-suggestions', profile, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ suggestions }), signal: AbortSignal.timeout(15000) }); }
           catch (err) { this.showToast('Nicht gespeichert: ' + this._netErr(err), 'error'); return; }
-          if (!data) return;
+          if (!data) { await this._loadKeymap(); return; }     // after an uncertain save: what the server has now
           const n = (data.applied || []).length;
           this.showToast(n === 0 ? 'Nichts übernommen: Belegung oder Vorschläge wurden inzwischen geändert' : n === 1 ? '1 Taste belegt' : n + ' Tasten belegt');
           const sel = this.kmSel;                   // the key shown in the panel may be one of them

@@ -3517,7 +3517,8 @@ async def api_apply_suggestions(request):
                 for kid, action in new.items():
                     if km.get(kid) is action:
                         del km[kid]
-                if _settings_file_unchanged(before) or _restore_settings_file(before):
+                # a restore can report an error after its own rename: what counts is what the file holds
+                if _settings_file_unchanged(before) or _restore_settings_file(before) or _settings_file_unchanged(before):
                     print(f"[keymap] suggestions not saved, undone: {e}", flush=True)
                     return web.json_response(_SAVE_FAILED, status=500)
                 km.update(new)                 # the file may have them: then they count now as after a restart

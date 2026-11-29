@@ -264,6 +264,16 @@ def test_a_save_that_fails_after_the_rename_is_taken_back_on_disk_too(sv, disk, 
     monkeypatch.setattr(server, "save_settings", late)
     status, d = apply(shown(*BK03))
     assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {} == disk()
+    # the restore's own directory fsync fails as well: the file is back, so nothing counts
+    monkeypatch.setattr(server, "save_settings", real)
+
+    def no_dir_fsync(folder):
+        raise OSError(5, "fsync of the directory failed")
+    with monkeypatch.context() as m:
+        m.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)
+        status, d = apply(shown(*BK03))
+        assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {} == disk()
+    monkeypatch.setattr(server, "save_settings", late)
     # … and if that is impossible, memory says what the file says
     monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
     status, d = apply(shown("MUTE"))

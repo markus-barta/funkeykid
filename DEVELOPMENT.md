@@ -487,6 +487,10 @@ The page has one design system: CSS tokens (`--ui-*`) and `ui-` classes in the `
 - From 1024 px: a sidebar with the navigation in groups (Inhalte, Lernen, Gerät, Medien & KI), the active set, and a device card (keyboard state and exclusive grab, battery, MQTT, volume, "Alles stoppen"; the card's title opens the keyboard diagnosis). The top bar shows the page's title and the last key with its word, live (`rawkey` / `keypress`).
 - Below 1024 px: a top bar (brand, keyboard state, stop) and a bottom navigation with five places; "Mehr" opens the rest.
 - `go(tab)` switches tabs and loads what a tab needs (quiz, dashboard, AI log).
+- Text and targets (FUNK-98):
+  - Secondary text uses `--ui-tx2` / `--ui-tx3`, never a low opacity. `--ui-tx3` measures 5.66:1 on the cards; Tailwind's `opacity-30/40` gave about 2–3:1.
+  - Anything tappable outside a sentence is at least 24 px high on phones. Inline links inside a sentence are exempt, as WCAG allows.
+  - The footer's version (the shared INSPR adapter's copy button) only gets padding; its renderer stays untouched.
 
 ### Phone layout (FUNK-68)
 

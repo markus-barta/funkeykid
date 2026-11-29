@@ -536,6 +536,14 @@
     .ui-badge.ok { background: rgba(62,207,142,.14); color: #8ce8bf; }
     .ui-badge.warn { background: rgba(245,185,65,.14); color: var(--ui-warn); }
     .ui-badge.line { background: none; border-color: var(--ui-line2); }
+    /* FUNK-98: phones — the AI log rows wrap, small toggles and the footer links are real tap targets */
+    .ui-ailog-h { flex-wrap: wrap; row-gap: 4px; }
+    .ui-ailog-model { min-width: 0; overflow-wrap: anywhere; color: var(--ui-tx3); }      /* readable, not 40 % opacity */
+    .ui-ailog-time { color: var(--ui-tx3); font-variant-numeric: tabular-nums; }
+    .ui-ailog-more { padding: 5px 0; color: var(--ui-tx2); }
+    .ui-ailog-more:hover { color: var(--ui-tx); }
+    .ui-foot-a { display: inline-flex; align-items: center; min-height: 24px; padding: 0 2px; }
+    #fk-version { padding: 4px 0; }   /* the shared adapter's copy button (role=button): ≥ 24 px tall, its renderer untouched */
     /* FUNK-52: Kosten */
     .ui-costs-t { width: 100%; min-width: 420px; border-collapse: collapse; font-size: 13px; }
     .ui-costs-t th, .ui-costs-t td { padding: 7px 8px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -601,7 +609,7 @@
     .ui-quiz-last.done { background: rgba(62,207,142,.12); color: #c9f2df; }
     .ui-quiz-last b { margin-right: 6px; color: var(--ui-tx); }
     .ui-quiz-how { border-top: 1px solid var(--ui-line); padding-top: 10px; font-size: 13px; color: var(--ui-tx2); }
-    .ui-quiz-how summary { cursor: pointer; font-weight: 650; }
+    .ui-quiz-how summary { cursor: pointer; font-weight: 650; padding: 6px 0; }      /* FUNK-98: ≥ 24 px to tap */
     .ui-quiz-how p { margin: 8px 0 0; line-height: 1.5; }
     .ui-quiz-letters { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 6px; }
     .ui-quiz-letters button { height: 42px; border-radius: 11px; border: 1px solid var(--ui-line2); background: var(--ui-s3); color: var(--ui-tx);
@@ -809,10 +817,11 @@
       .ui-mtop { display: flex; position: sticky; top: 0; z-index: 25; align-items: center; gap: 10px; padding: 10px 14px; background: rgba(12,14,18,.92);
         backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--ui-line); }
       .ui-mtop .ui-logo { width: 30px; height: 30px; font-size: 16px; }
-      .ui-mdev { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ui-tx2); background: none; border: 0; cursor: pointer; }
+      .ui-mdev { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ui-tx2); background: none; border: 0; cursor: pointer; min-height: 32px; }  /* FUNK-98: a real tap target */
       .ui-top { position: static; padding: 16px 16px 10px; border: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; flex-wrap: wrap; }
       .ui-top .ui-live { order: 3; margin-left: 0; width: 100%; }
-      .ui-content { padding: 8px 16px 110px; }
+      .ui-content { padding: 8px 16px 24px; }
+      footer.ui-foot { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }   /* FUNK-98: the fixed bottom bar never covers the footer */
       .ui-bnav { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
         background: rgba(19,22,28,.95); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--ui-line); }
       .ui-bnav button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0; font-size: 11px; font-weight: 600; color: var(--ui-tx3); border-radius: 10px; background: none; border: 0; cursor: pointer; }
@@ -2369,17 +2378,17 @@
           <div class="overflow-y-auto max-h-70vh space-y-2">
             <template x-for="(log, i) in aiLogEntries" :key="i">
               <div class="rounded bg-base-200 p-2 text-xs">
-                <div class="flex items-center gap-2 mb-1">
+                <div class="flex items-center gap-2 mb-1 ui-ailog-h">
                   <span class="ui-badge"
                         :class="log.status === 'ok' ? 'ok' : (log.status === 'error' || log.status === 'parse_error') ? 'err' : log.status === 'rejected' ? 'warn' : 'pri'"
                         x-text="aiStatusLabel(log.status)" :title="log.status"></span>
                   <span class="font-semibold" x-text="aiActionLabel(log.action)" :title="log.action"></span>
-                  <span class="opacity-40" x-text="log.model"></span>
+                  <span class="ui-ailog-model" x-text="log.model"></span>
                   <span class="ui-badge" x-show="log.cost_usd != null || log.chars" x-text="log.cost_usd != null ? costUsd(log.cost_usd) : log.chars + ' Zeichen'"></span>
-                  <span class="opacity-30 ml-auto" x-text="aiLogTime(log.timestamp)" :title="new Date(log.timestamp * 1000).toLocaleString('de-AT')"></span>
+                  <span class="ml-auto ui-ailog-time" x-text="aiLogTime(log.timestamp)" :title="new Date(log.timestamp * 1000).toLocaleString('de-AT')"></span>
                 </div>
                 <details>
-                  <summary class="cursor-pointer opacity-50 hover:opacity-80">Prompt & Antwort anzeigen</summary>
+                  <summary class="cursor-pointer ui-ailog-more">Prompt & Antwort anzeigen</summary>
                   <div class="mt-1 space-y-1">
                     <div class="bg-base-300 rounded p-1.5 font-mono text-2xs whitespace-pre-wrap max-h-32 overflow-y-auto" x-text="log.prompt"></div>
                     <div class="bg-base-300 rounded p-1.5 font-mono text-2xs whitespace-pre-wrap max-h-32 overflow-y-auto"
@@ -2398,8 +2407,8 @@
   </div>
 
   <!-- Footer -->
-  <footer class="flex items-center justify-center flex-wrap gap-x-3 gap-y-1 text-center py-4 border-t border-base-content/5 mt-8"
-          style="font-size:10px; letter-spacing:0.04em; color:oklch(var(--bc) / 0.25)">
+  <footer class="flex items-center justify-center flex-wrap gap-x-3 gap-y-1 text-center py-4 border-t border-base-content/5 mt-8 ui-foot"
+          style="font-size:11.5px; letter-spacing:0.04em; color:var(--ui-tx3)">
     <span><strong style="letter-spacing:0.08em">funkeykid</strong>
       <!-- INSPR CalVer3 version (FUNK-60): rendered by the shared adapter below; Alpine must not touch it -->
       <span class="text-primary" id="fk-version" x-ignore>…</span>
@@ -2408,10 +2417,10 @@
         <option value="pretty">Pretty</option>
         <option value="reduced">SemVer</option>
       </select>
-      <a href="#/releases" @click.prevent="go('releases')" style="color:inherit;text-decoration:underline;margin-left:4px">Versionen</a>
+      <a href="#/releases" @click.prevent="go('releases')" class="ui-foot-a" style="color:inherit;text-decoration:underline;margin-left:4px">Versionen</a>
     </span>
     <span style="opacity:0.4">&bull;</span>
-    <span x-show="appBuildTime" style="text-transform:uppercase; font-weight:600; font-size:9px; letter-spacing:0.1em">
+    <span x-show="appBuildTime" style="text-transform:uppercase; font-weight:600; font-size:10.5px; letter-spacing:0.1em">
       Deployed <span style="text-transform:none; font-weight:400" x-text="appBuildTime || ''"></span>
     </span>
     <span x-show="appBuildTime" style="opacity:0.4">&bull;</span>
@@ -2419,8 +2428,8 @@
               ? appRepo + '/commit/' + appBuild
               : appRepo"
        target="_blank" rel="noopener"
-       style="display:inline-flex; align-items:center; gap:0.3rem; color:oklch(var(--bc) / 0.35); text-decoration:none"
-       class="hover:opacity-100">
+       style="display:inline-flex; align-items:center; gap:0.3rem; color:inherit; text-decoration:none"
+       class="hover:opacity-100 ui-foot-a">
       <svg class="inline" style="width:12px; height:12px" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       <span style="font-variant-numeric:tabular-nums" x-text="appBuild && appBuild !== 'dev' ? '#' + appBuild.substring(0, 7) : 'dev'"></span>
     </a>

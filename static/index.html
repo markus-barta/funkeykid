@@ -6270,15 +6270,15 @@ function funkeykid() {
       for (const f of SET_PATHS) this._setSeen[f] = JSON.stringify(this._setGet(f));
       this.setOk = true;
     },
-    _setReload() {
+    _setReload(wait = 500) {
       clearTimeout(this._setTimer);
       this._setTimer = setTimeout(async () => {
         const rev = this._setRevN, n = ++this._setLoads;
         try {
           const s = await this._getSettings();
           if (rev === this._setRevN && !this.setSaving) this._setInstall(s, n); else this._setReload();
-        } catch { if (!this.setOk) this._libRetry(); }
-      }, 500);
+        } catch { if (this.setOk) this._setReload(Math.min(wait * 2, 30000)); else this._libRetry(); }     // FUNK-111: what is shown may be old until a read works
+      }, wait);
     },
 
     async pollStatus() {

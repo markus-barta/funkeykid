@@ -80,6 +80,18 @@ test("the first snapshot is no wake-up, heartbeats do not restart it, unsafe end
   assert.equal(f.state(), "ready");
 });
 
+test("the animation follows the time, not the number of frames", async (t) => {
+  const f = await scene(t);
+  for (const [name, body, wait] of [["searching", { connected: false }, 450], ["waking", {}, 900], ["ready", {}, 4000],
+    ["lowbat", { battery_low: true }, 300], ["unsafe", { exclusive: false }, 800], ["offline", { online: false }, 900]]) {
+    await f.info(body);
+    f.advance(wait);
+    assert.equal(f.state(), name);
+    const first = await f.frame();
+    for (let i = 0; i < 4; i += 1) assert.deepEqual(await f.frame(), first, name);
+  }
+});
+
 test("an unusable heartbeat falls back to 10 s", async (t) => {
   for (const beat of [0, -1, "10", null, 1e308]) {
     const f = await scene(t);

@@ -3744,8 +3744,8 @@ function funkeykid() {
       const k = this.kbFindKey(id);
       const sent = (k && k.code === id && this.kbIds(k).find(i => (this.km.seen_codes || []).includes(i))) || id;
       try {
-        const r = await fetch('/api/press/' + encodeURIComponent(sent) + '?dry=1', { method: 'POST' }).then(r => r.json());
-        if (this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
+        const r = await fetch('/api/press/' + encodeURIComponent(sent) + '?dry=1&without=' + encodeURIComponent(id), { method: 'POST' }).then(r => r.json());
+        if (this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.describe || r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
       } catch {}
     },
     kmSelInfo() {
@@ -3932,7 +3932,7 @@ function funkeykid() {
       return ks.find(k => k.code === id) || ks.find(k => k.code && (k.also || []).includes(id)) || null;
     },
     kbIds(k) { return (k.also || []).length ? [k.code].concat(k.also.filter(id => this.kbFindKey(id) === k)) : [k.code]; },
-    // where a key's assignment is stored: its code, or an older entry for one of its other ids
+    // the entry a key shows: its code's, or one made for another id it sends. New ones go to its code.
     kbEntryId(k) { const m = this.km.map || {}; return m[k.code] ? k.code : (this.kbIds(k).find(id => m[id]) || k.code); },
     kbInPicture(d) { return !!(this.kbFindKey(d.id) || this.kbFindKey(d.raw)); },
     kbNameFor(id) { const k = this.kbFindKey(id); return k ? k.name + ' (' + id + ')' : id; },
@@ -3944,7 +3944,7 @@ function funkeykid() {
       if (this.kbLoading) return;
       this.kbSelSlot = k.slot;
       this.kbKeyEditFrom(k);
-      if (k.code && !this.kbIsShift(k.code)) this.kmSelect(this.kbEntryId(k)); else this.kmSel = null;
+      if (k.code && !this.kbIsShift(k.code)) this.kmSelect(k.code); else this.kmSel = null;
     },
     kbSelectId(id) {
       if (this.kbLoading) return;
@@ -3952,7 +3952,7 @@ function funkeykid() {
       this.kbSelSlot = k ? k.slot : null;
       if (k) this.kbKeyEditFrom(k);
       if (this.kbIsShift(id)) this.kmSel = null;
-      else this.kmSelect(k && !(this.km.map || {})[id] ? this.kbEntryId(k) : id);
+      else this.kmSelect(k && !(this.km.map || {})[id] ? k.code : id);   // an entry for exactly this id is edited itself
     },
     kbFlash(d) {
       const k = this.kbFindKey(d.id) || this.kbFindKey(d.raw);

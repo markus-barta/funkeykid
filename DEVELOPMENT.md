@@ -214,8 +214,8 @@ Every key of the kids' keyboard can do something. The pure logic is in `keymap.p
   - `func` (`keymap.FUNCTIONS`: volume ±, mute, stop, replay, favourite, next set, random sound, navigation);
   - `none` (silent).
 - **Learn mode:** every press sends the `rawkey` SSE event with `id`, `matched`, `action`, `default`, `unassigned`, `code` (the profile key behind an `also` id, else null) and `stand_in` (that key has no entry of its own, so the plain key answered). In learn mode the UI selects the pressed key.
-- **Unassigned presses:** a press with neither an entry nor a built-in role is remembered in memory, and so is a `stand_in` press (under its key's code). It appears in "Gedrückt, aber ohne eigene Wirkung" and in `/api/diagnostics` as `keymap_unassigned_seen`.
-- **Virtual press:** `POST /api/press/{id}` presses a key by id, exactly like the keyboard. `?dry=1` only resolves it, so you can check a mapping without a sound. The virtual test keyboard (`/api/test/{letter}`) goes through the same path, via the inverse layout.
+- **Unassigned presses:** a press with neither an entry nor a built-in role is remembered in memory, and so is a `stand_in` press. The list is made for the active profile and its map when it is read (a `stand_in` press under its key's code). It appears in "Gedrückt, aber ohne eigene Wirkung" and in `/api/diagnostics` as `keymap_unassigned_seen`.
+- **Virtual press:** `POST /api/press/{id}` presses a key by id, exactly like the keyboard. `?dry=1` only resolves it, so you can check a mapping without a sound; `&without=<id>` then leaves one entry out (what a reset would leave). The virtual test keyboard (`/api/test/{letter}`) goes through the same path, via the inverse layout.
 - **Shift** cannot be mapped (`LEFTSHIFT`, `RIGHTSHIFT`): Shift + digit is the favourite shortcut.
 
 ### Keyboard profiles (FUNK-63)

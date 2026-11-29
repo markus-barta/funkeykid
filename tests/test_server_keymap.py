@@ -78,6 +78,50 @@ def test_without_an_entry_the_letter_answers_and_the_key_is_listed(sv):
     assert press(sv, "X", ("LEFTMETA",))["stand_in"] is True
 
 
+def test_another_mode_without_an_entry_stays_listed(sv):
+    sv.map["META+X"] = VOL               # only for one mode
+    press(sv, "X", ("LEFTMETA",))
+    assert seen() == []
+    assert press(sv, "X", ("LEFTCTRL",))["stand_in"] is True
+    assert seen() == ["CUT"]             # Ctrl+X still plays the letter
+    sv.map["CUT"] = VOL
+    assert seen() == []
+
+
+def test_the_list_belongs_to_the_active_profile(sv):
+    press(sv, "X", ("LEFTMETA",))
+    press(sv, "BACKSLASH")
+    sv.st["keyboard_profile"] = "pc-de"
+    assert seen() == ["BACKSLASH"]       # there META+X is no scissors key, it just plays X
+    sv.st["keyboard_profile"] = "acme-bk03"
+    assert seen() == ["BACKSLASH", "CUT"]
+
+
+def test_an_entry_for_the_plain_key_is_an_effect_for_ordinary_combinations(sv):
+    press(sv, "BACKSLASH", ("LEFTMETA",))
+    assert seen() == ["META+BACKSLASH"]
+    sv.map["BACKSLASH"] = VOL
+    assert seen() == []
+
+
+def dry(kid, **q):
+    class R:
+        match_info = {"key_id": kid}
+        query = {"dry": "1", **q}
+    return json.loads(asyncio.run(server.api_press(R())).body)
+
+
+def test_dry_press_tells_what_is_left_without_an_entry(sv):
+    sv.map.update({"CUT": VOL, "X": NONE})
+    assert dry("META+X")["matched"] == "CUT"
+    left = dry("META+X", without="CUT")
+    assert (left["matched"], left["describe"]) == ("X", "Nichts")      # resetting the scissors leaves X's entry
+    del sv.map["X"]
+    left = dry("META+X", without="CUT")
+    assert (left["matched"], left["default"]) == (None, "Buchstabe X (Set-Inhalt)")
+    assert sv.played == [] and sv.events == []
+
+
 @pytest.mark.parametrize("kid", ["CUT", "META+X"])
 def test_the_list_forgets_a_key_once_it_is_assigned(sv, kid):
     press(sv, "X", ("LEFTMETA",))

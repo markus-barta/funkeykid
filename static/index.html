@@ -3188,8 +3188,7 @@ const SET_NAME_MAX = 60;   // FUNK-80: a set name as the dialog takes it (sets f
 // what PUT /api/settings accepts from this page (FUNK-108), and the prompt fields inside ai_prompts
 const SET_TYPES = { keyboard_device: 'string', volume: 'number', random_sounds_enabled: 'boolean', display_mode: 'string', pixoo_ip: 'string',
                     debounce_seconds: 'number', battery_low_threshold: 'number', audio_normalize: 'boolean', audio_normalize_lufs: 'number' };
-const SET_FIELDS = Object.keys(SET_TYPES);
-const SET_PROMPTS = ['suggest_model', 'suggest', 'sound', 'image'];
+const SET_PATHS = [...Object.keys(SET_TYPES), ...['suggest_model', 'suggest', 'sound', 'image'].map(p => 'ai_prompts.' + p)];
 const FK_CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('');   // this page, for SSE echoes            // one AudioContext for waveforms; not part of Alpine's state
 const FK_UI = {
   ic: {
@@ -3247,7 +3246,7 @@ function funkeykid() {
     tab: 'letters',
     settings: { ai_prompts: { suggest_model: '', suggest: '', sound: '', image: '' } },
     setOk: false, setErr: '', setSaving: false, libErr: '',          // FUNK-108: nothing is saved before the settings were loaded
-    _setBase: null, _setQ: Promise.resolve(), _setRevN: 0, _volN: 0, _setTimer: null, _libTries: 0, _libTimer: null,
+    _setSeen: {}, _setDirty: {}, _setSent: {}, _setQ: Promise.resolve(), _setRevN: 0, _volN: 0, _setLoads: 0, _setLoaded: 0, _setTimer: null, _libTries: 0, _libTimer: null,
     sets: {},
     activeSetId: '',
     activeSet: null,
@@ -5888,7 +5887,7 @@ function funkeykid() {
       this.loadJobs(true);                   // FUNK-72: AI jobs still running after a reload
       window.addEventListener('beforeunload', (ev) => {       // FUNK-72: changes still on their way
         this._edFlushText();
-        if (this._edOps.length || Object.keys(this._edDeb).length || this._orderPending || this.setSaving || Object.keys(this._setDiff()).length) { ev.preventDefault(); ev.returnValue = ''; }
+        if (this._edOps.length || Object.keys(this._edDeb).length || this._orderPending || this._setUnsaved()) { ev.preventDefault(); ev.returnValue = ''; }
       });
       this.loadDiagnostics();  // fills the keyboard picker in Settings
       this.loadVoiceLangs();   // FUNK-85
@@ -5971,9 +5970,7 @@ function funkeykid() {
         const d = JSON.parse(e.data);
         this.hw.volume = d.volume;
         this._setRevN++; this._volN++;         // settings that are being loaded may be from before
-        const base = this._setBase, mine = base && this.settings.volume !== base.volume;
-        if (base) base.volume = d.volume;
-        if (!mine) this.settings.volume = d.volume;   // a volume not saved yet on this page stays
+        if (this.setOk) { this._setMark(); if (!this._setMine('volume')) this._setPut('volume', d.volume); }   // one edited here stays
       });
       es.addEventListener('active_set', async (e) => {
         // set switched by the keyboard ("Nächstes Set") or another browser (FUNK-62)
@@ -6081,7 +6078,7 @@ function funkeykid() {
     _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && (this._isObj(d.voice_languages) || this._isObj(d.sets))); },   // one of them is always there
     async refresh() {
       try {
-        const setRev = this._setRevN;
+        const setRev = this._setRevN, setN = ++this._setLoads;
         const [s, sets, snd, img] = await Promise.all([
           this._getSettings(),
           this._getJson('/api/sets', d => this._isObj(d)),
@@ -6093,7 +6090,7 @@ function funkeykid() {
         const setData = setId ? await this._getJson(`/api/sets/${setId}`, d => this._isObj(d)) : null;
         // id and content change together: an editor opening meanwhile never pairs
         // one set's content with another set's id (FUNK-62 review)
-        if (setRev === this._setRevN && !this.setSaving) this._setInstall(s);
+        if (setRev === this._setRevN && !this.setSaving) this._setInstall(s, setN);
         else this._setReload();              // settings are or were written meanwhile: these may be from before
         this.sets = sets;
         this.sounds = snd;
@@ -6123,42 +6120,48 @@ function funkeykid() {
       if (this.tab === 'overview') this.loadDashboard();
     },
 
-    // ── settings (FUNK-108): only what was changed on this page is sent, and only once they were loaded ──
-    _setPick(s) {
-      const o = { ai_prompts: {} };
-      for (const f of SET_FIELDS) o[f] = s[f] ?? null;
-      for (const p of SET_PROMPTS) o.ai_prompts[p] = s.ai_prompts?.[p] ?? '';
-      return JSON.parse(JSON.stringify(o));
+    // ── settings (FUNK-108): only what was edited on this page is sent, and only once they were loaded ──
+    // Edits are tracked, not guessed from values: _setSeen is what this page was given (or has noted as an
+    // edit), _setDirty the fields edited and not saved, _setSent those a save under way carries. A value the
+    // user goes back to is an edit too, whatever a load or a volume event brings meanwhile.
+    _setGet(f) { return f.startsWith('ai_prompts.') ? (this.settings.ai_prompts?.[f.slice(11)] ?? '') : (this.settings[f] ?? null); },
+    _setPut(f, v) {
+      if (f.startsWith('ai_prompts.')) this.settings.ai_prompts[f.slice(11)] = v; else this.settings[f] = v;
+      this._setSeen[f] = JSON.stringify(v);
     },
-    _setDiff() {
-      const out = {}, base = this._setBase;
-      if (!base) return out;
-      const cur = this._setPick(this.settings), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-      for (const f of SET_FIELDS) if (!same(cur[f], base[f])) out[f] = cur[f];
-      for (const p of SET_PROMPTS) if (!same(cur.ai_prompts[p], base.ai_prompts[p])) (out.ai_prompts ||= {})[p] = cur.ai_prompts[p];
-      return out;
+    _setMark() {                             // note what the user edited since the last look
+      for (const f of SET_PATHS) {
+        const v = JSON.stringify(this._setGet(f));
+        if (this._setSeen[f] !== undefined && v !== this._setSeen[f]) { this._setDirty[f] = true; this._setSeen[f] = v; }
+      }
     },
-    // the server's settings: what this page changed and has not saved yet stays
-    _setInstall(s) {
+    _setMine(f) { return !!(this._setDirty[f] || this._setSent[f]); },
+    _setUnsaved() { if (this.setOk) this._setMark(); return Object.keys(this._setDirty).length + Object.keys(this._setSent).length > 0; },
+    // the server's settings; fields edited here and not stored yet stay. n: when this load began
+    _setInstall(s, n) {
+      if (n <= this._setLoaded) return;      // a load that began later is already on the page
+      this._setLoaded = n;
+      if (this.setOk) this._setMark();
       // a value of the wrong type (an older page stored "" for an emptied number) counts as missing
-      for (const f of SET_FIELDS) if (s[f] != null && typeof s[f] !== SET_TYPES[f]) delete s[f];
+      for (const f of Object.keys(SET_TYPES)) if (s[f] != null && typeof s[f] !== SET_TYPES[f]) delete s[f];
       s.ai_prompts = Object.assign({ suggest_model: 'openai/gpt-4.1-mini', suggest: '', sound: '', image: '' },
         Object.fromEntries(Object.entries(this._isObj(s.ai_prompts) ? s.ai_prompts : {}).filter(([, v]) => typeof v === 'string')));
-      if (s.audio_normalize === undefined) s.audio_normalize = true;                  // FUNK-1
-      if (s.audio_normalize_lufs === undefined) s.audio_normalize_lufs = -16;
-      if (s.battery_low_threshold === undefined) s.battery_low_threshold = 20;        // FUNK-58, 0 = off
-      const { ai_prompts: mineP = {}, ...mine } = this._setDiff();
-      this._setBase = this._setPick(s);
-      this.settings = Object.assign(s, mine, { ai_prompts: Object.assign(s.ai_prompts, mineP) });
+      if (s.audio_normalize == null) s.audio_normalize = true;                        // FUNK-1
+      if (s.audio_normalize_lufs == null) s.audio_normalize_lufs = -16;
+      if (s.battery_low_threshold == null) s.battery_low_threshold = 20;              // FUNK-58, 0 = off
+      const mine = SET_PATHS.filter(f => this._setMine(f)).map(f => [f, this._setGet(f)]);
+      this.settings = s;
+      for (const [f, v] of mine) { if (f.startsWith('ai_prompts.')) s.ai_prompts[f.slice(11)] = v; else s[f] = v; }
+      for (const f of SET_PATHS) this._setSeen[f] = JSON.stringify(this._setGet(f));
       this.setOk = true;
     },
     _setReload() {
       clearTimeout(this._setTimer);
       this._setTimer = setTimeout(async () => {
-        const rev = this._setRevN;
+        const rev = this._setRevN, n = ++this._setLoads;
         try {
           const s = await this._getSettings();
-          if (rev === this._setRevN && !this.setSaving) this._setInstall(s); else this._setReload();
+          if (rev === this._setRevN && !this.setSaving) this._setInstall(s, n); else this._setReload();
         } catch { if (!this.setOk) this._libRetry(); }
       }, 500);
     },
@@ -6685,60 +6688,60 @@ function funkeykid() {
     // ── Settings (auto-save) ──
     _autoSaveTimer: null,
     autoSave() {
+      if (this.setOk) this._setMark();
       // Debounce: save 300ms after last change
       clearTimeout(this._autoSaveTimer);
       this._autoSaveTimer = setTimeout(() => this.saveSettings(), 300);
     },
-    // one write at a time, each with what is changed when it is sent
+    // one write at a time, each with what is edited when it is sent
     saveSettings() {
       if (!this.setOk) {
         this.showToast('Die Einstellungen sind noch nicht geladen: nichts gespeichert', 'error');
         return Promise.resolve(false);
       }
+      this._setMark();
       const run = this._setQ.then(() => this._setWrite());
       this._setQ = run.catch(() => {});
       return run;
     },
     async _setWrite() {
-      const sent = this._setDiff();
-      if (!Object.keys(sent).length) { this.setErr = ''; return true; }
+      this._setMark();
+      const fields = Object.keys(this._setDirty);
+      if (!fields.length) { this.setErr = ''; return true; }
+      const sent = {}, body = {};
+      for (const f of fields) {
+        sent[f] = JSON.parse(JSON.stringify(this._setGet(f)));
+        if (f.startsWith('ai_prompts.')) (body.ai_prompts ||= {})[f.slice(11)] = sent[f]; else body[f] = sent[f];
+      }
+      this._setSent = sent;
+      this._setDirty = {};                   // edited again from here on: a new edit
       this._setRevN++;
       this.setSaving = true;
       const volN = this._volN;
       try {
         const res = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                                                   body: JSON.stringify(sent), signal: AbortSignal.timeout(15000) });
+                                                   body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
         const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
         if (!res.ok || !d?.ok) throw new Error(d?.error || 'Fehler ' + res.status);
-        this._setAccept(sent, d.settings || {}, volN !== this._volN);
+        this._setMark();
+        for (const f of fields) {            // as the server stored it, unless edited again meanwhile
+          const v = f.startsWith('ai_prompts.') ? d.settings?.ai_prompts?.[f.slice(11)] : d.settings?.[f];
+          if (!this._setDirty[f] && v !== undefined) this._setPut(f, v);
+        }
+        if ('volume' in sent && volN !== this._volN) this._setReload();   // the keyboard changed it meanwhile: before or after? ask
         this.setErr = '';
         this.showToast('Gespeichert ✓');
         return true;
       } catch (err) {
+        for (const f of fields) this._setDirty[f] = true;     // still an edit: the next save sends it again
         this.setErr = this._netErr(err);
         this.showToast('Nicht gespeichert: ' + this.setErr, 'error');
         return false;
       } finally {
+        this._setSent = {};
         this._setRevN++;
         this.setSaving = false;
       }
-    },
-    // the server has these now; what was changed again meanwhile stays a change
-    _setAccept(sent, got, volMoved) {
-      if (volMoved && 'volume' in sent) {    // the keyboard changed the volume meanwhile: before or after this save? ask
-        const { volume, ...others } = sent;
-        if (this.settings.volume === volume) this.settings.volume = this._setBase.volume;   // not changed again here
-        sent = others;
-        this._setReload();
-      }
-      const put = (cur, base, from, val) => { for (const f of Object.keys(from)) {
-        const v = val && f in val ? val[f] : from[f];
-        base[f] = v;
-        if (JSON.stringify(cur[f] ?? null) === JSON.stringify(from[f])) cur[f] = v;
-      } };
-      const { ai_prompts: p, ...rest } = sent;
-      put(this.settings, this._setBase, rest, got);
-      if (p) put(this.settings.ai_prompts, this._setBase.ai_prompts, p, got.ai_prompts);
     },
 
     // ── Test mode ──

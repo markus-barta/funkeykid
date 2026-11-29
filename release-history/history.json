@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-28T23:17:07Z",
+  "generated_at": "2026-11-29T00:33:44Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261128231705.0.0.json",
+        "source": "release-notes/261129003342.0.0.json",
+        "snapshot_sha256": "18507b47632119137038e558054dc07e4b8ba9dd16dd9aca1e6649349a3de5f0",
+        "captured_at": "2026-11-29T00:33:42Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-98",
+            "pill_en": "Smoother on phones",
+            "pill_de": "Besser am Handy",
+            "benefit_en": "On a phone the AI request list fits the screen, small buttons are easier to tap, and the footer with the version is readable.",
+            "benefit_de": "Am Handy passt die Liste der KI-Anfragen auf den Bildschirm, kleine Schaltflächen lassen sich leichter tippen und die Fußzeile mit der Version ist lesbar.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Smoother on phones",
+        "intro": ""
+      },
+      "version": "261129003342.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 38,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T00:33:42Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Smoother on phones",
+      "tickets": [
+        "FUNK-98"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261128231705.0.0:release-notes/261128231705.0.0.json",
         "snapshot_sha256": "c0c8b65f6ef32532b8fe517da9c1ef6c8c9c4baf8c45e0f6141694fb3bf6252a",
         "captured_at": "2026-11-28T23:17:05Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261128231705.0.0",
-      "tag": "",
+      "tag": "v261128231705.0.0",
       "release_channel": "stable",
       "release_sequence": 37,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-28T23:17:05Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-28T23:18:32Z",
       "published_at": null,
       "headline": "Honest cost periods",
       "tickets": [
         "FUNK-97"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "75504d72ae45290a1d408fb2156a1ed529f6dc75",
+          "subject": "fix: costs before counting began show \"nicht erfasst\", not $0 (FUNK-97) (#42)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-97"
+          ],
+          "at": "2026-11-29T00:18:21+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-97",
+              "pill_en": "Honest cost periods",
+              "pill_de": "Ehrliche Kostenzeiträume",
+              "benefit_en": "The cost overview no longer shows $0 for days and months before the counting began; it says they were not recorded and from when it counts.",
+              "benefit_de": "Die Kostenübersicht zeigt für Tage und Monate vor Beginn der Zählung nicht mehr $0 an, sondern dass sie nicht erfasst wurden und ab wann gezählt wird.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "75504d72ae45290a1d408fb2156a1ed529f6dc75",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/75504d72ae45290a1d408fb2156a1ed529f6dc75",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -2762,7 +2834,7 @@
     }
   ],
   "pending": {
-    "base_version": "261128231705.0.0",
+    "base_version": "261129003342.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

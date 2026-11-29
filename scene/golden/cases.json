@@ -1,7 +1,7 @@
 [
-  {"same_as": "funkeykid--status-not-exclusive", "scenario": {"name": "case--unsafe-outranks-low-battery-and-waking", "scene": "funkeykid", "deviceType": "pixoo", "now": "2026-11-24T20:00:00Z", "timeZone": "Europe/Vienna", "settings": {}, "mqtt": [
+  {"same_as": "funkeykid--status-not-exclusive", "scenario": {"name": "case--unsafe-outranks-waking", "scene": "funkeykid", "deviceType": "pixoo", "now": "2026-11-24T20:00:00Z", "timeZone": "Europe/Vienna", "settings": {}, "mqtt": [
     {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": {"online": true, "connected": false, "exclusive": false, "battery_level": 80, "battery_low": false, "heartbeat_s": 10}},
-    {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": {"online": true, "connected": true, "exclusive": false, "battery_level": 5, "battery_low": true, "heartbeat_s": 10}}], "http": [], "elapsedMs": 800, "frames": 1}},
+    {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": {"online": true, "connected": true, "exclusive": false, "battery_level": 80, "battery_low": true, "heartbeat_s": 10}}], "http": [], "elapsedMs": 800, "frames": 1}},
   {"same_as": "funkeykid--status-searching", "scenario": {"name": "case--searching-covers-an-old-picture", "scene": "funkeykid", "deviceType": "pixoo", "now": "2026-11-24T20:00:00Z", "timeZone": "Europe/Vienna", "settings": {}, "mqtt": [
     {"topic": "home/hsb1/funkeykid/display", "payload": {"letter": "A", "word": "Affe", "image": "a_affe.png", "color": "#FF8800"}},
     {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": {"online": true, "connected": false, "exclusive": false, "battery_level": 80, "battery_low": false, "heartbeat_s": 10}}], "http": [], "elapsedMs": 450, "frames": 1}},

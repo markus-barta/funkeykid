@@ -789,7 +789,7 @@ python3 scripts/scene_goldens.py            # CI job "scene"; needs docker and P
 python3 scripts/scene_goldens.py --update   # after an intended change: write the frames, look at them, commit
 ```
 
-`scene/golden/fixtures/` holds one scenario per picture (pixdcon's scenario format: frozen time, MQTT messages, optional `elapsedMs`) and `scene/golden/frames/` its picture. `scene/golden/cases.json` holds contract cases that must look exactly like an existing golden (unsafe outranks low battery, decomposed umlauts, malformed messages …). `scene/golden/images/` has only what the scenarios show. Runtime behaviour around a scene (loading, MQTT ownership, render loop) is pixdcon's and tested there.
+`scene/golden/fixtures/` holds one scenario per picture (pixdcon's scenario format: frozen time, MQTT messages, optional `elapsedMs`) and `scene/golden/frames/` its picture. `scene/golden/cases.json` holds contract cases that must look exactly like an existing golden (unsafe outranks waking, decomposed umlauts, malformed messages …). `scene/golden/images/` has only what the scenarios show. Runtime behaviour around a scene (loading, MQTT ownership, render loop) is pixdcon's and tested there.
 
 **home scene** (`scenes/pixoo/home.js`) on pixoo-159:
 - Subscribes to `home/hsb1/funkeykid/keyboard-info` (retained)

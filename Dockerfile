@@ -34,6 +34,8 @@ open('/app/build-provenance.json','w'),indent=1)"
 COPY atomicwrite.py keyboard.py keymap.py profiles.py progress.py quiz.py setbundle.py display.py server.py version.py versioning.py versioning_bundle.py releasehistory.py version.json ./
 COPY release-history/ ./release-history/
 COPY static/ ./static/
+# The Pixoo scene (FUNK-102): scripts/deploy_scene.sh takes it from here to the display host
+COPY scene/funkeykid.js ./scene/
 COPY settings.json /app/defaults/settings.json
 # Source evidence from the build gate (python3 scripts/source_manifest.py). Mandatory:
 # without it the build fails; with it, the bundle must equal the git-tracked set.

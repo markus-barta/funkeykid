@@ -105,8 +105,8 @@ The keyboard language is `"de"` (QWERTZ) or `"us"`. Set it in Einstellungen, or 
 ### Letter not showing on Pixoo
 
 1. **Check MQTT connection**: Container logs should show `[display] MQTT connected`
-2. **Check pixdcon is running**: `docker ps | grep pixdcon`. `pixdcon2-edge` drives the displays; v1 `pixdcon` is the fallback.
-3. **Check pixdcon scene**: pixoo-189 must run the `funkeykid` scene. Check it in the pixdcon2-edge UI at http://hsb1.lan:8082; its config is `~/docker/mounts/pixdcon2-edge/config.json` and belongs to the pixdcon project.
+2. **Check pixdcon is running**: `docker ps | grep pixdcon2-edge`. It drives the displays.
+3. **Check the scene**: pixoo-189 must run the `funkeykid` scene (this repo's `scene/funkeykid.js`, on hsb1 in `~/docker/mounts/funkeykid-scene/`). Check it in the pixdcon2-edge UI at http://hsb1.lan:8082; its config is `~/docker/mounts/pixdcon2-edge/config.json` and belongs to the pixdcon project.
 4. **Check MQTT message arrives**:
    ```bash
    mosquitto_sub -h hsb1.lan -u smarthome -P '***' -t 'home/hsb1/funkeykid/display' -v

@@ -44,6 +44,26 @@ jobs:
       - name: Tests
         run: python3 -m pytest -q tests
 
+  scene:
+    # The Pixoo scene in the pinned pixdcon2 image that runs it (FUNK-102): every golden, pixel by pixel.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow==13.0.0
+      - name: Goldens
+        run: python3 scripts/scene_goldens.py --out scene-diff
+      - name: Keep what differs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scene-diff
+          path: scene-diff
+
   rollback-gate:
     # Exact-artifact rollback: the migration anchor's last legacy release must
     # still be restorable by its immutable digest and serve its version.
@@ -106,7 +126,7 @@ jobs:
 
   build-main:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, rollback-gate]
+    needs: [test, rollback-gate, scene]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -143,7 +163,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [test, rollback-gate]
+    needs: [test, rollback-gate, scene]
     runs-on: ubuntu-latest
     concurrency:
       group: funkeykid-release      # one publisher at a time, across all tags

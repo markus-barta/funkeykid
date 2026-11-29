@@ -57,7 +57,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 - **Editable AI prompts** — system prompt for word suggestion, sound description template, image style prompt, all in Settings.
 - **Virtual keyboard** — QWERTZ + number row with ⌫ + Ü/Ö/Ä/ß + ↵ Enter + Tab ★ favorite + Space + −/+ volume + ◀▲▼▶ arrows. Clicking any key calls the same handler as the physical keyboard.
 
-### Pixoo 64 display (via pixdcon, separate repo)
+### Pixoo 64 display (scene/ in this repo, run by pixdcon)
 - `display.publish_letter(letter, word, image)` → scene draws the bg image + letter + word.
 - `display.publish_volume(volume)` → scene renders a **vertical VU-meter** overlay (FUNK-2): 10 tapered segments from narrow-green at the bottom to wide-red at the top, with "VOLUME" label and `NN%` in neutral gray. TTL 1.5 s; any letter press cancels the overlay.
 - `display.publish_keyboard_status(status)` → retained `keyboard-info` (`online`, `connected`, `exclusive`, `battery_level`, `battery_low`, …), re-published every 10 s, with an MQTT last-will that flips it to `online: false` if funkeykid dies. It feeds the home scene's status dots and the funkeykid scene's start screen (PIXD-122). Contract: `display.py` docstring / DEVELOPMENT.md § MQTT Topics.
@@ -90,7 +90,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 /data/
 ├── settings.json            # All config: sets, letters, numbers, track_order, AI prompts, voices, quiz, progress
 ├── sounds/                  # Active mp3s (normalized, served to paplay + browser preview)
-├── images/                  # Active 64×64 pngs (served to pixdcon + letters UI)
+├── images/                  # Active 64×64 pngs (shown by the Pixoo scene + letters UI)
 ├── ai-generated/
 │   ├── sounds/              # Pre-normalization originals + _original backups
 │   ├── images-original/     # Raw AI output (512×512)

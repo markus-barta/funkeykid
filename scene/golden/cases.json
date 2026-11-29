@@ -1,0 +1,16 @@
+[
+  {"same_as": "funkeykid--status-not-exclusive", "scenario": {"name": "case--unsafe-outranks-low-battery-and-waking", "scene": "funkeykid", "deviceType": "pixoo", "now": "2026-11-24T20:00:00Z", "timeZone": "Europe/Vienna", "settings": {}, "mqtt": [
+    {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": {"online": true, "connected": false, "exclusive": false, "battery_level": 80, "battery_low": false, "heartbeat_s": 10}},
+    {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": {"online": true, "connected": true, "exclusive": false, "battery_level": 5, "battery_low": true, "heartbeat_s": 10}}], "http": [], "elapsedMs": 800, "frames": 1}},
+  {"same_as": "funkeykid--status-searching", "scenario": {"name": "case--searching-covers-an-old-picture", "scene": "funkeykid", "deviceType": "pixoo", "now": "2026-11-24T20:00:00Z", "timeZone": "Europe/Vienna", "settings": {}, "mqtt": [
+    {"topic": "home/hsb1/funkeykid/display", "payload": {"letter": "A", "word": "Affe", "image": "a_affe.png", "color": "#FF8800"}},
+    {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": {"online": true, "connected": false, "exclusive": false, "battery_level": 80, "battery_low": false, "heartbeat_s": 10}}], "http": [], "elapsedMs": 450, "frames": 1}},
+  {"same_as": "funkeykid--letter-ae-with-word", "scenario": {"name": "case--decomposed-umlauts", "scene": "funkeykid", "deviceType": "pixoo", "now": "2026-11-16T12:42:07+01:00", "timeZone": "Europe/Vienna", "settings": {}, "mqtt": [
+    {"topic": "home/hsb1/funkeykid/display", "payload": {"letter": "Ä", "word": "Äpfel", "color": "#FF3232"}}], "http": [], "frames": 1}},
+  {"same_as": "funkeykid--letter-a-with-picture", "scenario": {"name": "case--malformed-messages-change-nothing", "scene": "funkeykid", "deviceType": "pixoo", "now": "2026-11-16T12:42:07+01:00", "timeZone": "Europe/Vienna", "settings": {}, "mqtt": [
+    {"topic": "home/hsb1/funkeykid/display", "payload": {"letter": "A", "word": "Affe", "image": "a_affe.png", "color": "#FF8800"}},
+    {"topic": "home/hsb1/funkeykid/display", "payload": "not json"},
+    {"topic": "home/hsb1/funkeykid/display", "payload": {"letter": 7, "word": []}},
+    {"topic": "home/hsb1/funkeykid/display", "payload": {"bar": true, "bars_filled": "many"}},
+    {"topic": "home/hsb1/funkeykid/keyboard-info", "payload": "[]"}], "http": [], "frames": 1}}
+]

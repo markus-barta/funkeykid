@@ -415,7 +415,7 @@ GET  /api/files/usage Returns: {"sounds": {name: [use]}, "images": {name: [use]}
 | Übersicht | What the child played: tiles, 30-day chart, keyboard heat map, top keys, play sessions, CSV export (FUNK-42) |
 | Sets | Set cards (FUNK-81): Aktiv badge, counts, "Aktivieren", a ⋯ menu with Duplizieren / Umbenennen / Exportieren (ZIP) / Löschen (not the last set); "So spielt dieses Set": the track order of the active set with up/down and on/off, numbered by play position; Neues Set and ZIP import in the bar |
 | Tastatur | Key map on the drawn keyboard, keyboard profiles, virtual QWERTZ keyboard for testing |
-| Einstellungen | Five cards (FUNK-82): Tastatur (language, device with refresh, debounce, battery warning), Ton (volume, random sounds, loudness normalization with target and normalize-all), Pixoo-Anzeige (mode, IP), KI-Anweisungen (sound/picture prompts, suggestion model and prompt), Fortschritt (mastery, reset). Every change saves by itself (autoSave) |
+| Einstellungen | Five cards (FUNK-82): Tastatur (language, device with refresh, debounce, battery warning), Ton (volume, random sounds, loudness normalization with target and normalize-all), Pixoo-Anzeige (mode, IP), KI-Anweisungen (sound/picture prompts, suggestion model and prompt), Fortschritt (mastery, reset). Every change saves by itself (autoSave): the page sends only the fields edited on it (`_setDirty`; edits are tracked, not guessed from values), one write at a time, never before the settings were loaded; what a failed save carried stays an edit and is sent again with the next one or by „Nochmal speichern“. Loading is retried until it works (FUNK-108) |
 | Dateien | Töne and Bilder: what uses each file (click opens it), filters Alle, Benutzt and Unbenutzt, search, upload; archive only unused files (FUNK-78) |
 | KI & Dienste | AI log and integration status |
 
@@ -923,7 +923,7 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | GET | `/api/status` | Keyboard + system status |
 | GET | `/api/diagnostics` | BT + device diagnostics |
 | POST | `/api/reconnect` | Restart keyboard listener |
-| GET/PUT | `/api/settings` | Global settings |
+| GET/PUT | `/api/settings` | Global settings. PUT changes only the fields it is sent (`SETTING_CHECKS`), all of them or, with 400, none; `ai_prompts` is merged field by field, and a blank prompt means the default. The answer has the stored values (FUNK-108) |
 | GET/POST | `/api/sets` | List/create sets |
 | GET/PUT/DELETE | `/api/sets/{id}` | Set CRUD |
 | POST | `/api/sets/{id}/activate` | Switch active set |

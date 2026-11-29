@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T11:13:08Z",
+  "generated_at": "2026-11-29T15:07:02Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129111306.0.0.json",
+        "source": "release-notes/261129150700.0.0.json",
+        "snapshot_sha256": "1489163b64e62db16922f194c3a0d51da0cd2eb2b4409bb7e6984c189a041b1e",
+        "captured_at": "2026-11-29T15:07:00Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-106",
+            "pill_en": "Icon keys recognized",
+            "pill_de": "Symboltasten erkannt",
+            "benefit_en": "The scissors, copy and paste keys of the kids' keyboard are recognized, so a sound or picture assigned to them in the keyboard picture plays.",
+            "benefit_de": "Die Schere-, Kopieren- und Einfügen-Taste der Kindertastatur wird erkannt. Ein Ton oder Bild, das ihr im Tastaturbild zugewiesen ist, wird abgespielt.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Icon keys recognized",
+        "intro": ""
+      },
+      "version": "261129150700.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 43,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T15:07:00Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Icon keys recognized",
+      "tickets": [
+        "FUNK-106"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129111306.0.0:release-notes/261129111306.0.0.json",
         "snapshot_sha256": "198c6ba23b9402190d1f837d64e55da56e7064f376694a2b3bee987f44f92859",
         "captured_at": "2026-11-29T11:13:06Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261129111306.0.0",
-      "tag": "",
+      "tag": "v261129111306.0.0",
       "release_channel": "stable",
       "release_sequence": 42,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T11:13:06Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T11:15:49Z",
       "published_at": null,
       "headline": "Pixoo scene moves here",
       "tickets": [
         "FUNK-102"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "72b4121093512d19db765b34f6aa1083787fb35f",
+          "subject": "feat: the Pixoo scene lives in this repository (FUNK-102) (#47)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-102"
+          ],
+          "at": "2026-11-29T12:15:38+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-102",
+              "pill_en": "Pixoo scene moves here",
+              "pill_de": "Pixoo-Szene zieht um",
+              "benefit_en": "The display scene and its pictures ship with funkeykid, without a pixdcon release.",
+              "benefit_de": "Die Szene für das Display und ihre Bilder kommen mit funkeykid, ohne eigenes pixdcon-Release.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "72b4121093512d19db765b34f6aa1083787fb35f",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/72b4121093512d19db765b34f6aa1083787fb35f",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3092,7 +3164,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129111306.0.0",
+    "base_version": "261129150700.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

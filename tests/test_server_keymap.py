@@ -1,0 +1,170 @@
+"""Key map wiring in server.py (FUNK-106): a press in another keyboard mode finds its key.
+
+server.py needs aiohttp; these tests run where aiohttp is present and are skipped elsewhere.
+"""
+import asyncio
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+
+pytest.importorskip("aiohttp")
+import profiles  # noqa: E402
+import server  # noqa: E402
+
+VOL = {"action": "func", "func": "volup"}
+NONE = {"action": "none"}
+
+
+@pytest.fixture
+def sv(monkeypatch):
+    st = {"keyboard_profile": "acme-bk03", "keymaps": {"acme-bk03": {}}, "keyboard_profiles": {},
+          "active_set": "s", "sets": {"s": {"letters": {}}}}
+    monkeypatch.setattr(server, "settings", st)
+    monkeypatch.setattr(server, "startup_time", 0)
+    monkeypatch.setattr(server, "keymap_seen_unassigned", {})
+    monkeypatch.setattr(server, "keyboard_seen", {})
+    for f in ("_progress_key", "_progress_press"):
+        monkeypatch.setattr(server, f, lambda *a, **k: None)
+    sv = type("S", (), {})()
+    sv.st, sv.map, sv.played, sv.events = st, st["keymaps"]["acme-bk03"], [], []
+    monkeypatch.setattr(server, "sse_broadcast", lambda name, data: sv.events.append((name, data)))
+    monkeypatch.setattr(server, "_handle_builtin", sv.played.append)
+    monkeypatch.setattr(server, "_run_keymap_action", lambda kid, action: sv.played.append((kid, action)))
+    return sv
+
+
+def press(sv, key, mods=(), **kw):
+    server.handle_key(key, key, mods, **kw)
+    (name, data) = sv.events[-1]
+    assert name == "rawkey"
+    return data
+
+
+def seen():
+    return [u["id"] for u in server._keymap_payload()["seen_unassigned"]]
+
+
+def test_an_assignment_on_the_scissors_fires_for_what_the_keyboard_sends(sv):
+    sv.map["CUT"] = VOL
+    for mods, want in [((), "CUT"), (("LEFTMETA",), "CUT")]:
+        d = press(sv, "CUT" if not mods else "X", mods)
+        assert sv.played[-1] == (want, VOL) and d["matched"] == "CUT" and d["stand_in"] is False
+    d = press(sv, "X", ("LEFTCTRL",))
+    assert sv.played[-1] == ("CUT", VOL) and (d["id"], d["code"], d["matched"]) == ("CTRL+X", "CUT", "CUT")
+    press(sv, "X")                       # the letter itself is not the scissors
+    assert sv.played[-1] == "X" and seen() == []
+
+
+def test_an_entry_for_the_combination_wins(sv):
+    sv.map.update({"CUT": VOL, "META+X": NONE})
+    d = press(sv, "X", ("LEFTMETA",))
+    assert sv.played[-1] == ("META+X", NONE) and d["matched"] == "META+X" and d["stand_in"] is False
+
+
+def test_without_an_entry_the_letter_answers_and_the_key_is_listed(sv):
+    d = press(sv, "X", ("LEFTMETA",))
+    assert sv.played == ["X"]            # as before FUNK-106
+    assert (d["code"], d["stand_in"], d["unassigned"]) == ("CUT", True, False)
+    press(sv, "X", ("LEFTCTRL",))
+    press(sv, "BACKSLASH")
+    assert seen() == ["BACKSLASH", "CUT"]          # under the key, once
+    assert server.keyboard_seen.keys() == {"META+X", "CTRL+X", "BACKSLASH"}
+    # a plain letter's own entry stands in as well: the scissors still have none
+    sv.map["X"] = NONE
+    assert press(sv, "X", ("LEFTMETA",))["stand_in"] is True
+
+
+def test_another_mode_without_an_entry_stays_listed(sv):
+    sv.map["META+X"] = VOL               # only for one mode
+    press(sv, "X", ("LEFTMETA",))
+    assert seen() == []
+    assert press(sv, "X", ("LEFTCTRL",))["stand_in"] is True
+    assert seen() == ["CUT"]             # Ctrl+X still plays the letter
+    sv.map["CUT"] = VOL
+    assert seen() == []
+
+
+def test_the_list_belongs_to_the_active_profile(sv):
+    press(sv, "X", ("LEFTMETA",))
+    press(sv, "BACKSLASH")
+    sv.st["keyboard_profile"] = "pc-de"
+    assert seen() == ["BACKSLASH"]       # there META+X is no scissors key, it just plays X
+    sv.st["keyboard_profile"] = "acme-bk03"
+    assert seen() == ["BACKSLASH", "CUT"]
+
+
+def test_an_entry_for_the_plain_key_is_an_effect_for_ordinary_combinations(sv):
+    press(sv, "BACKSLASH", ("LEFTMETA",))
+    assert seen() == ["META+BACKSLASH"]
+    sv.map["BACKSLASH"] = VOL
+    assert seen() == []
+
+
+def dry(kid, **q):
+    class R:
+        match_info = {"key_id": kid}
+        query = {"dry": "1", **q}
+    return json.loads(asyncio.run(server.api_press(R())).body)
+
+
+def test_dry_press_tells_what_is_left_without_an_entry(sv):
+    sv.map.update({"CUT": VOL, "X": NONE})
+    assert dry("META+X")["matched"] == "CUT"
+    left = dry("META+X", without="CUT")
+    assert (left["matched"], left["describe"]) == ("X", "Nichts")      # resetting the scissors leaves X's entry
+    del sv.map["X"]
+    left = dry("META+X", without="CUT")
+    assert (left["matched"], left["default"]) == (None, "Buchstabe X (Set-Inhalt)")
+    assert sv.played == [] and sv.events == []
+
+
+@pytest.mark.parametrize("kid", ["CUT", "META+X"])
+def test_the_list_forgets_a_key_once_it_is_assigned(sv, kid):
+    press(sv, "X", ("LEFTMETA",))
+    assert seen() == ["CUT"]
+    sv.map[kid] = VOL
+    assert seen() == []
+
+
+def test_a_combination_outside_the_profile_is_what_it_was(sv):
+    sv.st["keyboard_profile"] = next(p for p in profiles.BUILTIN if p != "acme-bk03")
+    d = press(sv, "X", ("LEFTMETA",))
+    assert (d["code"], d["stand_in"]) == (None, False) and sv.played == ["X"] and seen() == []
+    assert d["profile"] == sv.st["keyboard_profile"]         # learn mode binds a press to it
+    sv.st["keyboard_profile"] = "acme-bk03"
+    d = press(sv, "B", ("LEFTMETA",))
+    assert d["code"] is None and sv.played[-1] == "B"
+
+
+def test_a_press_belongs_to_the_keyboard_it_was_made_on(sv, monkeypatch):
+    real = server.keymap.resolve
+
+    def switch_meanwhile(*a, **k):                       # another browser switches while the press is handled
+        out = real(*a, **k)
+        sv.st["keyboard_profile"] = "pc-de"
+        return out
+    monkeypatch.setattr(server.keymap, "resolve", switch_meanwhile)
+    sv.map["CUT"] = VOL
+    d = press(sv, "X", ("LEFTMETA",))
+    assert (d["profile"], d["code"], d["matched"], d["stand_in"]) == ("acme-bk03", "CUT", "CUT", False)
+    monkeypatch.setattr(server.keymap, "resolve", real)
+    d = press(sv, "X", ("LEFTMETA",))
+    assert (d["profile"], d["code"], d["matched"]) == ("pc-de", None, None)
+
+
+def test_a_vanished_profile_is_no_error(sv):
+    assert server._key_aliases("custom-gone") == {} and server._active_keymap("custom-gone") == {}
+
+
+def test_the_diagnosis_names_the_key(sv, monkeypatch):
+    class Kb:
+        def get_diagnostics(self):
+            return {"logs": []}
+    monkeypatch.setattr(server, "keyboard", Kb())
+    press(sv, "C", ("LEFTMETA",))
+    body = json.loads(asyncio.run(server.api_get_diagnostics(None)).body)
+    assert body["keymap_unassigned_seen"] == ["COPY"] and body["logs"] == ["Gedrückt ohne eigene Wirkung: COPY"]

@@ -10,7 +10,7 @@ Row heights, widths and offsets are in key units (1 = one letter key).
 ``before`` is extra space above a row. An item is one of:
 
 - a key: ``{"slot", "code", "label", "name", "w", "h", "dy", "shift", "altgr",
-  "fn", "icon", "guess", "suggest"}``
+  "fn", "icon", "guess", "suggest", "also"}``
 - a gap: ``{"gap": 0.5}``
 - a stack: ``{"stack": [key, key], "w": 1}``. The keys share the row height
   (the BK03's half-height ↑ and ↓).
@@ -22,6 +22,9 @@ Its legends are positional: ``label`` in the middle, ``shift`` at the top left,
 ``altgr`` at the bottom left and ``fn`` at the bottom right, in red. ``guess``
 marks a code that is assumed and not yet confirmed by a real press.
 ``suggest`` is an optional key-map action the UI offers for an unassigned key.
+``also`` lists further ids the same key can send, because a keyboard's mode (the
+BK03's fn+Q/W/E) changes them: the scissors key sends ``META+X`` in one mode
+(FUNK-106). An assignment is stored under ``code`` and fires for all of them.
 
 Built-in profiles live here and are read-only. A custom profile is a copy,
 stored in ``settings["keyboard_profiles"]``, whose legends, codes and widths
@@ -48,13 +51,14 @@ DY_RANGE = (0.0, 2.0)
 GAP_RANGE = (0.05, 12.0)
 MAX_ROWS = 12
 MAX_KEYS = 200
+MAX_ALSO = 6
 MAX_CUSTOM = 20           # custom profiles (settings.json stays small)
 SHIFT_CODES = ("LEFTSHIFT", "RIGHTSHIFT")
 SUGGEST_ACTIONS = ("func", "letter", "none")
 _SLOT = re.compile(r"[a-z0-9_-]{1,24}")
 _CUSTOM_ID = re.compile(r"custom-[a-z0-9-]{1,40}")
 _KEY_FIELDS = ("slot", "code", "label", "name", "w", "h", "dy", "shift", "altgr",
-               "fn", "icon", "guess", "suggest")
+               "fn", "icon", "guess", "suggest", "also")
 EDITABLE = ("label", "name", "shift", "altgr", "fn", "icon", "code", "w")
 
 
@@ -122,6 +126,11 @@ def _bottom_letters(y=None, x=None):
                _k("minus", "SLASH", "-", "Minus", shift="_")])
 
 
+# What the BK03's clipboard keys send besides CUT/COPY/PASTE: the shortcut of the keyboard's mode.
+# META+X and META+C were seen on hsb1 on 2026-11-29 (FUNK-106); the others follow the same pattern.
+BK03_ALSO = {"cut": ("META+X", "CTRL+X"), "copy": ("META+C", "CTRL+C"), "paste": ("META+V", "CTRL+V")}
+
+
 def _acme_bk03():
     tw = 14.4 / 14
     top = [
@@ -143,6 +152,8 @@ def _acme_bk03():
         key = _k(slot, code, "", name, w=tw, icon=slot, fn=fn, guess=True)
         if sug:
             key["suggest"] = _fx(sug)
+        if slot in BK03_ALSO:
+            key["also"] = list(BK03_ALSO[slot])
         row0.append(key)
     row0.append(_k("ins", "INSERT", "einfg", "Einfügen-Taste (einfg)", w=tw))
     return {
@@ -484,6 +495,21 @@ def summary(profile):
     return out
 
 
+def aliases(profile):
+    """{further id a key can send: the key's code} (FUNK-106).
+
+    An id that is some key's own code belongs to that key; otherwise the first key wins.
+    """
+    own = set(codes(profile))
+    out = {}
+    for key in iter_keys(profile):
+        if key.get("code"):
+            for kid in key.get("also") or ():
+                if kid not in own:
+                    out.setdefault(kid, key["code"])
+    return out
+
+
 def codes(profile):
     """The distinct key-map ids the keys of a profile send (without "")."""
     seen = []
@@ -556,6 +582,24 @@ def _norm_key(key):
         if sug["action"] not in SUGGEST_ACTIONS:
             raise ProfileError("a suggestion must be a function, a letter or nothing")
         out["suggest"] = sug
+    also = _norm_also(key.get("also"), out["code"])
+    if also:
+        out["also"] = also
+    return out
+
+
+def _norm_also(also, code):
+    if also is None:
+        return []
+    if not isinstance(also, list) or len(also) > MAX_ALSO:
+        raise ProfileError(f"further codes must be a list of at most {MAX_ALSO} key ids")
+    out = []
+    for kid in also:
+        if not isinstance(kid, str) or not kid or kid in SHIFT_CODES:
+            raise ProfileError(f"invalid further key code {kid!r}")
+        valid_code(kid)
+        if kid != code and kid not in out:
+            out.append(kid)
     return out
 
 
@@ -699,6 +743,7 @@ def edit_key(profile, slot, patch):
         raise ProfileError("keys in a stack share the stack's width")
     if "code" in patch and patch["code"] != key.get("code"):
         key.pop("guess", None)
+        key.pop("also", None)               # the user says what it sends
     for f, value in patch.items():
         if f in ("shift", "altgr", "fn", "icon") and not value:
             key.pop(f, None)

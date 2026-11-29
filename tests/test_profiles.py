@@ -20,6 +20,59 @@ def _key(profile, slot):
 # ── built-in profiles ────────────────────────────────────────────────────────
 
 
+# ── further ids a key sends (FUNK-106) ───────────────────────────────────────
+
+def test_the_bk03_knows_what_its_clipboard_keys_send():
+    al = pf.aliases(pf.BUILTIN["acme-bk03"])
+    assert al["META+X"] == "CUT" and al["META+C"] == "COPY" and al["META+V"] == "PASTE"     # seen on hsb1: X and C
+    assert al["CTRL+X"] == "CUT" and len(al) == 6
+    assert all(pf.aliases(p) == {} for pid, p in pf.BUILTIN.items() if pid != "acme-bk03")
+    # the UI gets them with the drawing
+    drawn = {k["slot"]: k for k in pf.render(pf.BUILTIN["acme-bk03"])["keys"]}
+    assert drawn["cut"]["also"] == ["META+X", "CTRL+X"] and "also" not in drawn["globe"]
+
+
+def test_further_ids_survive_a_copy_an_export_and_an_import():
+    c = pf.duplicate(pf.BUILTIN["acme-bk03"], "custom-k", "K")
+    assert pf.aliases(c) == pf.aliases(pf.BUILTIN["acme-bk03"])
+    prof, _ = pf.import_bundle(pf.export_bundle(c, {}), "custom-i", "I")
+    assert pf.aliases(prof) == pf.aliases(c)
+    # a profile stored before FUNK-106 has none and loads
+    old = pf.duplicate(pf.BUILTIN["acme-bk03"], "custom-old", "Alt")
+    for k in pf.iter_keys(old):
+        k.pop("also", None)
+    assert pf.customs({"custom-old": old})["custom-old"] == old and pf.aliases(old) == {}
+
+
+def test_a_new_code_drops_the_further_ids():
+    c = pf.duplicate(pf.BUILTIN["acme-bk03"], "custom-k", "K")
+    assert "also" in _key(pf.edit_key(c, "cut", {"label": "S"}), "cut")
+    assert "also" in _key(pf.edit_key(c, "cut", {"code": "CUT"}), "cut")      # unchanged code
+    c = pf.edit_key(c, "cut", {"code": "META+X"})
+    assert "also" not in _key(c, "cut") and "META+X" not in pf.aliases(c)
+
+
+@pytest.mark.parametrize("also", ["META+X", ["meta+x"], [""], [7], ["LEFTSHIFT"], ["CTRL+LEFTSHIFT"],
+                                  [f"F{i}" for i in range(13, 20)]])
+def test_invalid_further_ids_are_refused(also):
+    c = pf.duplicate(pf.BUILTIN["acme-bk03"], "custom-k", "K")
+    _key(c, "cut")["also"] = also
+    with pytest.raises(pf.ProfileError):
+        pf.validate(c)
+    assert pf.customs({"custom-k": c}) == {}
+
+
+def test_an_id_belongs_to_one_key_only():
+    c = pf.duplicate(pf.BUILTIN["acme-bk03"], "custom-k", "K")
+    _key(c, "cut")["also"] = ["A", "META+X", "META+X", "CUT", "META+C"]
+    _key(c, "copy")["also"] = ["META+C"]
+    c = pf.validate(c)
+    assert _key(c, "cut")["also"] == ["A", "META+X", "META+C"]     # no repeats, not its own code
+    al = pf.aliases(c)
+    assert "A" not in al                                          # that is the A key's own code
+    assert al["META+X"] == "CUT" and al["META+C"] == "CUT"        # the first key wins
+
+
 # ── custom profiles ──────────────────────────────────────────────────────────
 
 def test_new_id_is_a_free_slug():

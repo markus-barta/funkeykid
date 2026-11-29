@@ -47,7 +47,7 @@ def fq(monkeypatch):
     monkeypatch.setattr(server, "play_sound_sequence", lambda *a, **k: played.append(a))
     monkeypatch.setattr(server, "change_volume", volume.append)
     monkeypatch.setattr(server, "stop_all_sounds", lambda: stopped.append(1))
-    monkeypatch.setattr(server, "_active_keymap", lambda: {})
+    monkeypatch.setattr(server, "_active_keymap", lambda pid=None: {})
     monkeypatch.setattr(server, "letter_progress", progress.Progress(keymap.LETTER_TARGETS))
     q.played, q.volume, q.stopped = played, volume, stopped
     return q
@@ -80,7 +80,7 @@ def test_space_stops_sound_and_volume_keys_work(fq):
     ({"action": "func", "func": "quiz"}, ["stop"]),
 ])
 def test_key_map_entries_during_the_quiz(fq, monkeypatch, action, want):
-    monkeypatch.setattr(server, "_active_keymap", lambda: {"CUT": action})
+    monkeypatch.setattr(server, "_active_keymap", lambda pid=None: {"CUT": action})
     server.handle_key("CUT", "CUT")
     assert fq.calls == ["touch"] + want and fq.played == []
 

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129070953.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T07:09:53Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-100",
+      "pill_en": "Readable heat keys",
+      "pill_de": "Lesbare Tastenkarte",
+      "benefit_en": "On the overview, the letters and counts on every key of the keyboard map are readable, and switched-off languages in a set stay legible.",
+      "benefit_de": "In der Übersicht sind Buchstaben und Zahlen auf jeder Taste der Tastenkarte lesbar, und ausgeschaltete Sprachen in einem Set bleiben gut zu lesen.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

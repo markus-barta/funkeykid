@@ -491,7 +491,7 @@ The page has one design system: CSS tokens (`--ui-*`) and `ui-` classes in the `
   - Secondary text uses `--ui-tx2` / `--ui-tx3`, never a low opacity. `--ui-tx3` measures 5.66:1 on the cards; Tailwind's `opacity-30/40` gave about 2–3:1.
   - Anything tappable outside a sentence is at least 24 px high on phones. Inline links inside a sentence are exempt, as WCAG allows.
   - The footer's version (the shared INSPR adapter's copy button) only gets padding; its renderer stays untouched.
-  - Faint text is `ui-faint` / `ui-muted` (`--ui-tx3` / `--ui-tx2`), never `opacity-30/40/50` (FUNK-99; a lab contrast scan of every page found the last ones). Empty letter tiles keep their letter at ≥ 3:1 (`.92`) and carry a dashed border plus "Noch keine Wörter" as the non-color cue. The progress tint is a 6 px bar at the tile's bottom edge, not a wash over the tile: a wash lowered everything on it (the most-played B to 2.04:1).
+  - Faint text is `ui-faint` / `ui-muted` (`--ui-tx3` / `--ui-tx2`), never `opacity-30/40/50` (FUNK-99; a lab contrast scan of every page found the last ones). Empty letter tiles keep their letter at ≥ 3:1 (`.92`) and carry a dashed border plus "Noch keine Wörter" as the non-color cue. The progress tint is a 6 px bar at the tile's bottom edge, not a wash over the tile: a wash lowered everything on it (the most-played B to 2.04:1). The Übersicht heat keys take black or white ink, whichever contrasts more with the key's fill (FUNK-100: they cross at about 4.6:1, so one always passes).
 
 ### Phone layout (FUNK-68)
 

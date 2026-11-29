@@ -9,7 +9,9 @@ hsb1: scene/PIXDCON2_IMAGE names that image by digest (keep it equal to pixdcon2
   python3 scripts/scene_goldens.py --out DIR   where <name>.actual.png and <name>.diff.png go (default: a temp dir)
 
 scene/golden/fixtures/*.json  one scenario each, pixdcon's scenario format; frames/<name>.png is its picture.
-scene/golden/cases.json       contract cases without a picture of their own: a scenario and the golden it must equal.
+scene/golden/cases.json       contract cases without a picture of their own: a scenario and the golden (or other case) it
+                              must equal; same_as null is such a reference and only must not be black.
+scene/test/*.test.mjs         behaviour no still picture shows (timing, races), with node --test in the same image.
 Needs docker and Pillow.
 """
 import argparse
@@ -49,8 +51,9 @@ def scenarios():
         golden[s["name"]] = s["name"]
     with open(CASES) as f:
         for case in json.load(f):
-            s = case["scenario"]
-            if s["name"] in golden or case["same_as"] not in golden:
+            s = {"scene": "funkeykid", "deviceType": "pixoo", "timeZone": "Europe/Vienna", "settings": {}, "http": [],
+                 "frames": 1, **case["scenario"]}
+            if s["name"] in golden or (case["same_as"] is not None and case["same_as"] not in golden):
                 raise SystemExit(f"cases.json: {s['name']!r} needs its own name and an existing same_as")
             out.append(s)
             golden[s["name"]] = case["same_as"]
@@ -86,6 +89,25 @@ def diff_picture(want, got):
 def write_png(path, rgb):
     from PIL import Image
     Image.frombytes("RGB", SIZE, rgb).save(path)
+
+
+def run_tests(image):
+    """scene/test/*.test.mjs with node --test in the pinned image; its exit code."""
+    tests = os.path.join(SCENE, "test")
+    with tempfile.TemporaryDirectory(prefix="scene-test-") as work:
+        scene = os.path.join(work, "scenes", "funkeykid")
+        os.makedirs(scene)
+        shutil.copy(os.path.join(SCENE, "funkeykid.js"), scene)
+        shutil.copytree(IMAGES, os.path.join(scene, "images"))
+        for link in ("lib", "assets"):
+            os.symlink("/app/" + link, os.path.join(work, link))
+        files = ["/tests/" + fn for fn in sorted(os.listdir(tests)) if fn.endswith(".test.mjs")]
+        if not files:
+            raise SystemExit("no scene tests found")
+        r = subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
+                            "-v", f"{work}:/data", "-v", f"{tests}:/tests:ro", image,
+                            "node", "--test", "--test-reporter=spec", *files], timeout=600)
+        return r.returncode
 
 
 def render(image, items, work):
@@ -135,8 +157,15 @@ def main():
                 write_png(os.path.join(FRAMES, name + ".png"), rgb)
         print(f"{sum(1 for n in frames if golden[n] == n)} frames written; look at them before you commit")
     bad = 0
+    files = {f[:-4] for f in os.listdir(FRAMES)}
     for name in sorted(frames):
-        want = stored(golden[name])
+        ref = golden[name]
+        if ref is None:
+            if not any(frames[name]):
+                bad += 1
+                print(f"BLACK {name}: a reference must show something")
+            continue
+        want = stored(ref) if ref in files or ref == name else frames[ref]
         n, first = difference(want, frames[name])
         if n:
             bad += 1
@@ -146,12 +175,15 @@ def main():
                 write_png(os.path.join(out, name + ".diff.png"), diff_picture(want, got))
             extra = "" if golden[name] == name else f" (must equal {golden[name]})"
             print(f"DIFFERS {name}{extra}: {n} pixel(s), first at {first}")
-    stale = sorted(set(os.listdir(FRAMES)) - {n + ".png" for n in golden.values()})
+    stale = sorted(set(os.listdir(FRAMES)) - {n + ".png" for n in golden if golden[n] == n})
     if stale:
         bad += 1
         print("frames without a scenario: " + ", ".join(stale))
     print(f"{len(frames)} scenarios in {image.split('@')[0]}: " + ("all equal" if not bad else f"{bad} problem(s); see {out}"))
-    return 1 if bad else 0
+    sys.stdout.flush()
+    tests = run_tests(image)
+    print("scene tests: " + ("pass" if tests == 0 else f"FAILED ({tests})"))
+    return 1 if bad or tests else 0
 
 
 if __name__ == "__main__":

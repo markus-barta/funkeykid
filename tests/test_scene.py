@@ -58,9 +58,11 @@ def test_every_letter_key_has_a_big_glyph():
 def test_the_golden_set_is_complete():
     items, golden = sg.scenarios()
     names = {s["name"] for s in items}
-    assert len(names) == len(items) >= 23
+    assert len(names) == len(items) >= 40
     frames = {f[:-4] for f in os.listdir(sg.FRAMES)}
-    assert frames == {n for n in golden.values()}                     # no frame without a scenario
+    assert frames == {n for n in golden if golden[n] == n}             # a frame per fixture, none without one
+    assert all(ref is None or ref in golden for ref in golden.values())
+    assert sum(ref is None for ref in golden.values()) == 1             # references are the exception
     for s in items:
         assert s["scene"] == "funkeykid" and s["deviceType"] == "pixoo" and s["timeZone"]
     for name in frames:
@@ -95,10 +97,22 @@ def test_one_changed_pixel_is_a_difference():
 
 def test_the_comparison_fails_on_a_wrong_frame_and_passes_on_equal_ones(tmp_path, monkeypatch, capsys):
     items, golden = sg.scenarios()
-    good = {s["name"]: sg.stored(golden[s["name"]]) for s in items}
+    def frame(name):
+        ref = golden[name]
+        return b"\x01" * (64 * 64 * 3) if ref is None else frame(ref) if ref != name and golden[ref] != ref else sg.stored(ref)
+
+    good = {s["name"]: frame(s["name"]) for s in items}
+    tests = [0]
+    monkeypatch.setattr(sg, "run_tests", lambda image: tests[0])
     monkeypatch.setattr(sg, "render", lambda image, todo, work: dict(good))
     monkeypatch.setattr(sys, "argv", ["scene_goldens.py", "--out", str(tmp_path)])
     assert sg.main() == 0
+    tests[0] = 1                                                        # a failing scene test fails the job
+    assert sg.main() == 1
+    tests[0] = 0
+    for name, body in (("case--word-cafe", bytes(64 * 64 * 3)), ("case--word-cafe-with-accent", b"\x02" * (64 * 64 * 3))):
+        monkeypatch.setattr(sg, "render", lambda image, todo, work, n=name, b=body: {**good, n: b})
+        assert sg.main() == 1, name                                     # a black reference, or not equal to it
     wrong = dict(good)
     wrong["case--decomposed-umlauts"] = sg.stored("funkeykid--letter-a-with-picture")
     monkeypatch.setattr(sg, "render", lambda image, todo, work: wrong)

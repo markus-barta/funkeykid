@@ -185,11 +185,11 @@
     .dash-k { position: relative; flex: none; width: var(--u); height: var(--u); padding: 0 0 calc(var(--u) * 0.12); display: flex; align-items: center; justify-content: center;
       border-radius: calc(var(--u) * 0.2); border: 1px solid rgba(255,255,255,.09); background: #232a33; color: #d1d5db;
       font-size: calc(var(--u) * 0.4); font-weight: 800; line-height: 1; cursor: pointer;
-      box-shadow: inset 0 calc(var(--u) * -0.07) 0 rgba(0,0,0,.32); transition: background-color .4s, color .4s, transform .1s; }
+      box-shadow: inset 0 calc(var(--u) * -0.07) 0 rgba(0,0,0,.32); transition: transform .1s; }   /* FUNK-100: no color fade: ink and fill switch together, never through gray */
     .dash-k:hover { transform: translateY(-1px); }
     .dash-k:focus-visible { outline: 2px solid oklch(var(--p)); outline-offset: 2px; }
     .dash-k.is-sel { outline: 2px solid #fdba74; outline-offset: 2px; }
-    .dash-k > small { position: absolute; left: 0; right: 0; bottom: 7%; font-size: calc(var(--u) * 0.24); font-weight: 700; opacity: .8; }
+    .dash-k > small { position: absolute; left: 0; right: 0; bottom: 7%; font-size: calc(var(--u) * 0.24); font-weight: 700; }
     .dash-k.is-learned::after { content: ""; position: absolute; top: 10%; right: 10%; width: calc(var(--u) * 0.15); height: calc(var(--u) * 0.15);
       border-radius: 50%; background: #34d399; box-shadow: 0 0 0 2px rgba(0,0,0,.35); }
     @container (max-width: 26rem) { .dash-k > small { display: none; } }
@@ -508,7 +508,8 @@
     .ui-order-row .nm { font-size: 13.5px; font-weight: 600; flex: 1; min-width: 0; }
     .ui-kind-code { font-size: 11.5px; font-weight: 800; letter-spacing: .04em; }
     .ui-order-row .st { font-size: 12px; }
-    .ui-order-row.off .nm, .ui-order-row.off .ui-kind { opacity: .45; }
+    .ui-order-row.off .nm { color: var(--ui-tx3); font-weight: 500; }      /* FUNK-100: switched off, but readable */
+    .ui-order-row.off .ui-kind { opacity: .85; }
     .ui-setacts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     /* FUNK-82: Einstellungen */
     .ui-sgrid { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
@@ -3615,7 +3616,14 @@ function funkeykid() {
       if (!r || !p) return '';
       const max = Math.max(1, ...Object.values(r.letters).map((x) => x.presses));
       const pct = Math.round(18 + 72 * Math.log1p(p) / Math.log1p(max));
-      return `background-color: color-mix(in oklab, #f97316 ${pct}%, #232a33); color: ${pct > 58 ? '#1c0d02' : '#f3f4f6'};`
+      // FUNK-100: the fill is an sRGB mix of the key's base (#232a33) and orange (#f97316). The letter and the
+      // count take black or white, whichever contrasts more: they cross at about 4.6:1, so one always passes.
+      const base = [0x23, 0x2a, 0x33], orange = [0xf9, 0x73, 0x16];
+      const bg = base.map((v, i) => Math.round(v + (orange[i] - v) * pct / 100));
+      const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      const L = 0.2126 * lin(bg[0]) + 0.7152 * lin(bg[1]) + 0.0722 * lin(bg[2]);
+      const ink = 1.05 / (L + 0.05) >= (L + 0.05) / 0.05 ? '#ffffff' : '#000000';
+      return `background-color: rgb(${bg.join(',')}); color: ${ink};`
            + ` border-color: color-mix(in oklab, #fdba74 ${pct}%, transparent)`;
     },
     dashKeyLine(k) {

@@ -1563,7 +1563,7 @@ _quiz_shown = None           # what the display got last: an open question is re
 def _quiz_show(kind, letter, word, image):
     # FUNK-41 adds the Pixoo reward animation here (kind == "right" / "done")
     global _quiz_shown
-    what, before = (kind, letter, word, image), _quiz_shown
+    what, before = (quiz_engine.round, kind, letter, word, image), _quiz_shown
     _quiz_shown = what
     if what != before:
         print(f"[quiz] {kind}: {letter} {word}".rstrip(), flush=True)

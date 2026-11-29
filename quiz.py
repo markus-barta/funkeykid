@@ -139,6 +139,11 @@ class Quiz:
     def active(self):
         return self.session is not None
 
+    @property
+    def round(self):
+        """Which question of which session is up: tells a renewed showing from a new one."""
+        return self._sid, self.question["n"] if self.question else 0
+
     def snapshot(self):
         """The state as of the last change. Built under the lock at each change, read without it,
         so a reader (the web server) never waits for a key press or playback."""

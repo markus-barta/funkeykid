@@ -146,6 +146,24 @@ def test_an_open_question_is_sent_again_and_logged_once(monkeypatch, capsys):
     assert capsys.readouterr().out.splitlines() == ["[quiz] question: ?", "[quiz] help: B", "[quiz] right: B"]
 
 
+def test_a_quiz_stopped_and_started_again_logs_its_question(monkeypatch, capsys):
+    timers = []
+    clip = ("/a.mp3", 100)
+    q = server.quiz.Quiz(pool=lambda letters: {"A": [{"word": "Affe", "image": "", "clips": {"word": clip, "sound": None},
+                                                      "files": [clip]}]},
+                         play=lambda clips, on_done: None, show=server._quiz_show, broadcast=lambda snap: None,
+                         record=lambda summary: None, schedule=lambda d, fn, *a: timers.append((fn, a)))
+    monkeypatch.setattr(server, "quiz_engine", q)
+    monkeypatch.setattr(server, "display", None)
+    monkeypatch.setattr(server, "_quiz_shown", None)
+    for _ in range(2):
+        q.start(server.quiz.validate_config({}, keymap.LETTERS))
+        for fn, args in [t for t in timers if t[0].__name__ == "_on_show"]:
+            fn(*args)                                           # renewed: not logged again
+        q.stop()
+    assert capsys.readouterr().out.splitlines() == ["[quiz] question: ?"] * 2
+
+
 def test_pool_has_only_entries_with_a_playable_clip(tmp_path, monkeypatch):
     sounds = _set(tmp_path, monkeypatch)
     pool = server._quiz_pool([])

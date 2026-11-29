@@ -5,7 +5,7 @@
 **Host**: hsb1 (Home Server Barta 1)
 **Image**: ghcr.io/markus-barta/funkeykid:latest
 **Task tracking**: [PPM](https://pm.barta.cm) — project `FUNK` (id 5). Issue keys like `FUNK-1` / `FUNK-2` referenced below resolve there. No `+pm/backlog/` in this repo.
-**Related repos**: [pixdcon](https://github.com/markus-barta/pixdcon), the Pixoo scene renderer (separate codebase; funkeykid publishes MQTT into its funkeykid scene). nixcfg holds hsb1's host configuration: how the container runs.
+**Related repos**: [pixdcon](https://github.com/markus-barta/pixdcon), the Pixoo display controller (separate codebase; it runs the scene in `scene/`, which belongs to this repository, FUNK-102). nixcfg holds hsb1's host configuration: how the container runs.
 
 ---
 
@@ -39,8 +39,8 @@
                │
                ▼
 ┌─────────────────────────────┐
-│  pixdcon              │
-│  scenes/pixoo/funkeykid.js  │
+│  pixdcon2-edge (pixdcon)    │
+│  runs scene/funkeykid.js    │
 │  Renders on Pixoo64 display │
 │  (192.168.1.189)            │
 └─────────────────────────────┘
@@ -769,21 +769,33 @@ The exact commands are in DEPLOY.md § Versioning and § "Normal: Release → CI
 
 The Dockerfile includes bluez + Pillow. After image pull, these are baked in. Manual `apt-get install` only needed when hotfixing the running container (which uses the old image).
 
-### pixdcon Scenes
+### Pixoo scene (FUNK-102)
 
-These scenes belong to the pixdcon repository; change them through a PIXD ticket. `pixdcon2-edge` (pixdcon v2) drives the displays and runs them from the shared scene mount; v1 `pixdcon` is the fallback.
-
-**funkeykid scene** (`scenes/pixoo/funkeykid.js`) on pixoo-189:
-- Subscribes to `home/hsb1/funkeykid/display` MQTT, and to the retained `home/hsb1/funkeykid/keyboard-info` for the start screen (PIXD-122)
-- Loads images from `/app/assets/pixoo/funkeykid/`. That is funkeykid's `~/docker/mounts/funkeykid/images`, mounted read-only into both pixdcon containers by the nixcfg compose spec.
+`scene/funkeykid.js` on pixoo-189, run by pixdcon2-edge:
+- Subscribes to `home/hsb1/funkeykid/display`, and to the retained `home/hsb1/funkeykid/keyboard-info` for the start screen (PIXD-122)
+- Loads pictures from `images/` next to itself (funkeykid's `images/` directory, mounted read-only)
 - Renders: bg image + letter (top-left, big font) + word (bottom-center on 50% darkened strip)
 - Bottom 8px of bg image darkened by halving RGB values → readable text on any background
+- Text as the fonts can draw it (PIXD-126): NFC first, then the base letter for anything without a glyph
 - Idle: shows last bg image after 10s
 - Hot-reloads on file change (ScenesWatcher)
+
+Its `name` stays `funkeykid`, because the device's saved settings hang on it. It may import only Node built-ins and pixdcon's two documented modules (`tests/test_scene.py` checks both). Deployment: DEPLOY.md § The Pixoo scene.
+
+**Tests.** The scene runs in pixdcon, so its pixels are checked in the pinned pixdcon2 image (`scene/PIXDCON2_IMAGE`, by digest):
+
+```bash
+python3 scripts/scene_goldens.py            # CI job "scene"; needs docker and Pillow
+python3 scripts/scene_goldens.py --update   # after an intended change: write the frames, look at them, commit
+```
+
+`scene/golden/fixtures/` holds one scenario per picture (pixdcon's scenario format: frozen time, MQTT messages, optional `elapsedMs`) and `scene/golden/frames/` its picture. `scene/golden/cases.json` holds contract cases that must look exactly like an existing golden (unsafe outranks waking, decomposed umlauts, malformed messages …). `scene/golden/images/` has only what the scenarios show. Runtime behaviour around a scene (loading, MQTT ownership, render loop) is pixdcon's and tested there.
 
 **home scene** (`scenes/pixoo/home.js`) on pixoo-159:
 - Subscribes to `home/hsb1/funkeykid/keyboard-info` (retained)
 - Header indicator at x=30,33,36 y=3: 3 green dots (connected), 2 gray dots (disconnected)
+
+(The home scene belongs to pixdcon; change it through a PIXD ticket.)
 
 To update images, put them only into `~/docker/mounts/funkeykid/images/`; pixdcon sees the same directory through its mount. Then restart the instance that drives pixoo-189 (`docker restart pixdcon2-edge`), because pixdcon caches images per process.
 
@@ -878,7 +890,7 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | `…/debug` | publish | no | `{timestamp, level, message}` |
 
 **Consumers:**
-- `…/display` → pixdcon `funkeykid.js` scene (Pixoo64 letter rendering)
+- `…/display` → `scene/funkeykid.js` (Pixoo64 letter rendering)
 - `…/keyboard-info` → pixdcon `home.js` scene (keyboard status dots in header) and the funkeykid scene's start screen (FUNK-58 contract, rendered since PIXD-122)
 
 **keyboard-info contract (v3.2.0)**, also in the `display.py` docstring:

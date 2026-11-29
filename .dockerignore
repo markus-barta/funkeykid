@@ -9,6 +9,7 @@ result-*
 .DS_Store
 scripts/
 tests/
+scene/golden/
 lang/
 flake.*
 *.nix

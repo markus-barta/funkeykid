@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T10:21:45Z",
+  "generated_at": "2026-11-29T11:13:08Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129102143.0.0.json",
+        "source": "release-notes/261129111306.0.0.json",
+        "snapshot_sha256": "198c6ba23b9402190d1f837d64e55da56e7064f376694a2b3bee987f44f92859",
+        "captured_at": "2026-11-29T11:13:06Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-102",
+            "pill_en": "Pixoo scene moves here",
+            "pill_de": "Pixoo-Szene zieht um",
+            "benefit_en": "The display scene and its pictures ship with funkeykid, without a pixdcon release.",
+            "benefit_de": "Die Szene für das Display und ihre Bilder kommen mit funkeykid, ohne eigenes pixdcon-Release.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Pixoo scene moves here",
+        "intro": ""
+      },
+      "version": "261129111306.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 42,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T11:13:06Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Pixoo scene moves here",
+      "tickets": [
+        "FUNK-102"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129102143.0.0:release-notes/261129102143.0.0.json",
         "snapshot_sha256": "ac62d2b7c3f73f2e73d8ab92a3e5549cd64eefd059259adeac8d9db73f6dd7d4",
         "captured_at": "2026-11-29T10:21:43Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261129102143.0.0",
-      "tag": "",
+      "tag": "v261129102143.0.0",
       "release_channel": "stable",
       "release_sequence": 41,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T10:21:43Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T10:30:06Z",
       "published_at": null,
       "headline": "Calm keyboard status",
       "tickets": [
         "FUNK-101"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "af82b090f9502ee9e41250c22b663cb58a86bf51",
+          "subject": "feat: a sleeping keyboard is not an error (FUNK-101) (#46)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-101"
+          ],
+          "at": "2026-11-29T11:29:54+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-101",
+              "pill_en": "Calm keyboard status",
+              "pill_de": "Ruhiger Tastatur-Status",
+              "benefit_en": "Parents see at a glance that the keyboard is only asleep and how to wake it.",
+              "benefit_de": "Eltern sehen sofort, dass die Tastatur nur schläft und wie man sie weckt.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "af82b090f9502ee9e41250c22b663cb58a86bf51",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/af82b090f9502ee9e41250c22b663cb58a86bf51",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3020,7 +3092,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129102143.0.0",
+    "base_version": "261129111306.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

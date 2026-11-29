@@ -33,9 +33,8 @@ hsb1 (NixOS)
 │   └── paplay → kiosk PipeWire → 3.5mm speakers
 │
 ├── Docker: pixdcon2-edge container (pixdcon v2, UI :8082) — drives the displays
-│   ├── funkeykid.js scene (pixoo-189) — start screen + letter/image display
-│   └── home.js scene (pixoo-159) — keyboard status dots in header
-├── Docker: pixdcon container (v1, UI :8080) — fallback, same scene files
+│   ├── funkeykid.js scene (pixoo-189) — start screen + letter/image display; from THIS repo (scene/, FUNK-102)
+│   └── home.js scene (pixoo-159) — keyboard status dots in header (pixdcon's)
 │
 ├── NixOS (modules/funkeykid.nix, always active, also with Docker):
 │   ├── udev 72-funkeykid.rules — hide every node of the keyboard from X11/libinput/logind
@@ -48,7 +47,7 @@ hsb1 (NixOS)
     └── Openbox + X11 — kiosk display
 ```
 
-Which pixdcon instance drives a display is set per device in the pixdcon2-edge `config.json` (`output`). As of 2026-11, v2 drives all of them and v1 is the fallback. Details are in the pixdcon project.
+Which pixdcon instance drives a display is set per device in the pixdcon2-edge `config.json` (`output`). As of 2026-11, v2 drives all of them; v1 is retired (PIXD-117). Details are in the pixdcon project.
 
 ### The container
 
@@ -73,7 +72,8 @@ This is a summary of the `funkeykid` service in `hosts/hsb1/docker/compose-spec.
 |------|---------|
 | `~/docker/mounts/funkeykid/settings.json` | All config, sets, letter entries |
 | `~/docker/mounts/funkeykid/sounds/` | Active sound files (.mp3) |
-| `~/docker/mounts/funkeykid/images/` | Active image files (.png, 64×64), also mounted into pixdcon |
+| `~/docker/mounts/funkeykid/images/` | Active image files (.png, 64×64), also mounted read-only into pixdcon2-edge |
+| `~/docker/mounts/funkeykid-scene/` | The Pixoo scene: `funkeykid.js`, `backup/`, and the empty mountpoint `images/`. Mounted read-only into pixdcon2-edge, **never into funkeykid** (FUNK-102) |
 | `~/docker/mounts/funkeykid/ai-generated/` | AI-generated assets (preserved) |
 | `~/docker/mounts/funkeykid/archive/` | Files moved away with "Archivieren" (persistent since FUNK-67) |
 | `~/docker/mounts/funkeykid/import-staging/` | Set ZIP uploads waiting for commit (FUNK-43): at most 1 GiB, expire after 1 h, purged at start |
@@ -81,22 +81,25 @@ This is a summary of the `funkeykid` service in `hosts/hsb1/docker/compose-spec.
 | `/run/agenix/hsb1-funkeykid-api-env` | `ELEVENLABS_API_KEY` + `OPENROUTER_API_KEY` (agenix) |
 | `/etc/compose/hsb1/docker-compose.yml` | The rendered compose file (read-only, from the closure) |
 
-### pixdcon Integration
+### The Pixoo scene (FUNK-102)
 
-Both pixdcon containers mount funkeykid's image directory read-only (nixcfg compose spec):
+The scene of pixoo-189 is `scene/funkeykid.js` in this repository (start screen, letters, images, volume bar). It runs inside pixdcon2-edge, which nixcfg mounts like this:
 
 ```
-~/docker/mounts/funkeykid/images → /app/assets/pixoo/funkeykid:ro    # pixdcon2-edge and pixdcon
+~/docker/mounts/funkeykid-scene   → /data/scenes/funkeykid:ro           # the scene (code)
+~/docker/mounts/funkeykid/images  → /data/scenes/funkeykid/images:ro    # the pictures (data)
 ```
 
-Put images only into `~/docker/mounts/funkeykid/images/`; there is no second copy. pixdcon caches images per process (`lib/pixoo-image.js`), so after replacing an image restart the instance that drives pixoo-189: `ssh mba@hsb1.lan "docker restart pixdcon2-edge"`.
-
-#### The Pixoo scene (pixdcon repo)
-
-The `funkeykid.js` scene (`scenes/pixoo/funkeykid.js`: start screen, letters, images) lives in the separate **pixdcon** repository and belongs to the pixdcon project. From funkeykid, propose scene changes as a PIXD ticket.
-
-- **Deploy:** pixdcon's `docs/DEPLOY.md` § "Scene hot-reload". Scene files go to `~/docker/mounts/pixdcon/scenes/`. pixdcon2-edge reads that directory read-only, and both instances hot-reload a changed scene with their ScenesWatcher, so no restart is needed.
-- **Core pixdcon changes** go through pixdcon's own CI. The images are digest-pinned in nixcfg and updated only by PR.
+- **The scene directory must never be mounted into funkeykid.** The web app can write all of its `/data`; code that another container runs must not be in there.
+- The scene sits two directories below `/data`, because it imports `../../lib/pixoo-image.js` and `../../lib/pixoo-font.js`. Those two modules and the device surface are pixdcon's documented scene API (pixdcon README, "Scene API"). pixdcon2-edge's `config.json` points at it: `scenes.funkeykid.path = ./scenes/funkeykid/funkeykid.js` (pixdcon's file; changed only by the pixdcon project).
+- **Deploy** after a roll whose release changed the scene. It takes the scene out of exactly the released image, checks its checksum, keeps the old file in `backup/` and renames atomically; pixdcon2-edge reloads it within about a second, without a restart. At the release's tag:
+  ```bash
+  ssh mba@hsb1.lan 'bash -s' -- ghcr.io/markus-barta/funkeykid@sha256:<release digest> \
+    "$(shasum -a 256 scene/funkeykid.js | cut -c1-64)" < scripts/deploy_scene.sh
+  ```
+- **Roll back** with the same command, the previous release's digest and its scene's checksum; that works back to the first release with the scene in its image (FUNK-102). Before the FUNK-102 switch is confirmed, the way back is pixdcon's old path: the pixdcon project sets `scenes.funkeykid.path` back to `./scenes/pixoo/funkeykid.js` in `config.json`; its file and mounts stay until then. Tell MAC-OPS, as for a roll.
+- **Pictures:** put images only into `~/docker/mounts/funkeykid/images/`; there is no second copy. pixdcon caches decoded pictures per process, so after *replacing* one under the same name restart the instance that drives pixoo-189: `ssh mba@hsb1.lan "docker restart pixdcon2-edge"`. A new name shows at once.
+- **pixdcon itself** (controller, drivers, fonts, home scenes) goes through pixdcon's own CI and is digest-pinned in nixcfg. When that pin moves, set `scene/PIXDCON2_IMAGE` to the same reference, so CI tests the scene against the runtime that runs it.
 
 **Contract funkeykid → scene:** MQTT `home/hsb1/funkeykid/display` (letter events) and the retained `home/hsb1/funkeykid/keyboard-info` (start screen, keyboard status). See DEVELOPMENT.md § MQTT.
 

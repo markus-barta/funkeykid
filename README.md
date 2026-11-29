@@ -106,6 +106,7 @@ Normal path: **release, then roll**. A push to `main` alone does not reach hsb1.
 2. Tag `v<version>` on the merge commit and push the tag. CI publishes `:<version>`, the GitHub release with its manifest, then `:latest`.
 3. Roll **only** funkeykid on hsb1 with the locked compose roll (pull, dry run, `up -d --no-deps funkeykid`).
 4. Verify that `/api/version` and the running digest match the release manifest.
+5. If the release changed `scene/funkeykid.js`: deploy the scene too (the roll does not touch it) and check its checksum and the display. DEPLOY.md § The Pixoo scene.
 
 The exact commands are in **DEPLOY.md** § Versioning → "Release procedure" and § "Normal: Release → CI → locked roll on hsb1". hsb1's compose file comes from nixcfg; never run compose from `~/docker`.
 

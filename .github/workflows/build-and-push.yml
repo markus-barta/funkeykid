@@ -334,7 +334,7 @@ jobs:
               "presentation_bundle": {k: versioning_bundle.PIN[k] for k in ("repository", "revision", "config_sha256", "manifest_sha256")},
               "source_manifest": json.load(open(".source-manifest.json")),
               "validation": {"workflow_run": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
-                             "jobs": ["test", "rollback-gate", "release"]},
+                             "jobs": ["test", "scene", "rollback-gate", "release"]},
           }
           with open("release-manifest.json", "w") as f:
               json.dump(manifest, f, indent=2)

@@ -23,10 +23,10 @@ async function scene(t, settings = {}) {
   const s = Object.create(kid);
   await s.init(context);
   const device = {
-    buf: new Uint8Array(64 * 64 * 3), pushes: 0,
-    async push() { this.pushes += 1; }, async clear() { this.buf.fill(0); }, async setBrightness() {},
+    buf: new Uint8Array(64 * 64 * 3), texts: [], brightness: [],
+    async push() {}, async clear() { this.buf.fill(0); }, async setBrightness(v) { this.brightness.push(v); },
     _setPixel(x, y, r, g, b) { if (x >= 0 && x < 64 && y >= 0 && y < 64) this.buf.set([r, g, b], (y * 64 + x) * 3); },
-    async drawTextRgbaAligned() {},
+    async drawTextRgbaAligned(...args) { this.texts.push(JSON.stringify(args)); },
   };
   const send = (topic, body) => handlers.get(topic)(typeof body === "string" ? body : JSON.stringify(body));
   return {
@@ -37,7 +37,7 @@ async function scene(t, settings = {}) {
     raw: send,
     key: (body) => send(DISPLAY, body),
     render: () => s.render(device),
-    frame: async () => { await s.render(device); return device.buf.slice(); },
+    frame: async () => { device.texts.length = 0; await s.render(device); return { buf: device.buf.slice(), texts: [...device.texts] }; },
     at: (x, y) => [...device.buf.slice((y * 64 + x) * 3, (y * 64 + x) * 3 + 3)],
   };
 }
@@ -149,10 +149,12 @@ test("every warning covers the key, and the key, its colour and the idle picture
   await f.info();
   await f.key({ letter: "A", word: "Affe", image: "a_affe.png", color: "#FF8800" });
   const active = await f.frame();
+  assert.ok(active.texts.some((c) => c.toLowerCase().includes("affe")), "the caption is drawn");
+  assert.deepEqual(f.device.brightness, [100]);
   for (const warning of [{ connected: false }, { exclusive: false }, { online: false }]) {
     await f.info(warning);
     const shown = await f.frame();
-    assert.deepEqual(shown, new Uint8Array(f.s._startPixels), JSON.stringify(warning));
+    assert.deepEqual(shown, { buf: new Uint8Array(f.s._startPixels), texts: [] }, JSON.stringify(warning));
     assert.notDeepEqual(shown, active);
     await f.info();
     assert.deepEqual(await f.frame(), active, JSON.stringify(warning));
@@ -165,9 +167,10 @@ test("every warning covers the key, and the key, its colour and the idle picture
   const idle = await f.frame();
   assert.notDeepEqual(idle, active);
   await f.info({ online: false });
-  assert.deepEqual(await f.frame(), new Uint8Array(f.s._startPixels));
+  assert.deepEqual(await f.frame(), { buf: new Uint8Array(f.s._startPixels), texts: [] });
   await f.info();
   assert.deepEqual(await f.frame(), idle);
+  assert.deepEqual(f.device.brightness, [100], "brightness is set once");
 });
 
 test("a letter without a glyph shows its base letter, also from decomposed text", async (t) => {

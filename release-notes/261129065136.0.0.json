@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129065136.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T06:51:36Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-99",
+      "pill_en": "Readable text everywhere",
+      "pill_de": "Überall lesbarer Text",
+      "benefit_en": "Faint text on the parents' pages is now readable everywhere, and empty letter tiles keep a clearly visible letter.",
+      "benefit_de": "Blasse Texte auf den Elternseiten sind jetzt überall lesbar, und leere Buchstabenkacheln zeigen ihren Buchstaben deutlich.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

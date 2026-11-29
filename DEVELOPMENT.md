@@ -409,7 +409,7 @@ GET  /api/files/usage Returns: {"sounds": {name: [use]}, "images": {name: [use]}
 
 | Tab | Purpose |
 |-----|---------|
-| Buchstaben | Letter tiles (A–Z, plus Ä Ö Ü ß for German): picture, words, how many have a picture / sound / voice, presses today; filter "Mit Lücken" / "Heute gespielt"; click opens the entry editor (FUNK-72); progress tint and "gelernt" badge (FUNK-40) |
+| Buchstaben | Letter tiles (A–Z, plus Ä Ö Ü ß for German): picture, words, how many have a picture / sound / voice, presses today; filter "Mit Lücken" / "Heute gespielt"; click opens the entry editor (FUNK-72); progress bar at the bottom edge (stronger the more it was played) and "gelernt" badge (FUNK-40) |
 | Zahlen | Digit tiles 0–9 like the letter tiles (background, word, tracks, plays today); a click opens the entry editor in number mode (FUNK-76) |
 | Quiz | Start/stop a quiz, its settings, the last sessions (FUNK-39) |
 | Übersicht | What the child played: tiles, 30-day chart, keyboard heat map, top keys, play sessions, CSV export (FUNK-42) |
@@ -491,6 +491,7 @@ The page has one design system: CSS tokens (`--ui-*`) and `ui-` classes in the `
   - Secondary text uses `--ui-tx2` / `--ui-tx3`, never a low opacity. `--ui-tx3` measures 5.66:1 on the cards; Tailwind's `opacity-30/40` gave about 2–3:1.
   - Anything tappable outside a sentence is at least 24 px high on phones. Inline links inside a sentence are exempt, as WCAG allows.
   - The footer's version (the shared INSPR adapter's copy button) only gets padding; its renderer stays untouched.
+  - Faint text is `ui-faint` / `ui-muted` (`--ui-tx3` / `--ui-tx2`), never `opacity-30/40/50` (FUNK-99; a lab contrast scan of every page found the last ones). Empty letter tiles keep their letter at ≥ 3:1 (`.92`) and carry a dashed border plus "Noch keine Wörter" as the non-color cue. The progress tint is a 6 px bar at the tile's bottom edge, not a wash over the tile: a wash lowered everything on it (the most-played B to 2.04:1).
 
 ### Phone layout (FUNK-68)
 

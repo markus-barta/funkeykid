@@ -13,7 +13,8 @@ Stored as settings["progress"]::
      "days": {"2026-11-27": {"A": {"p": 5, "a": 1, "r": 1, "f": 1}}},
      "sessions": [{"day": "2026-11-27", "start": 1795788723, "end": 1795790421,
                    "keys": 140, "presses": 120, "asked": 6, "right": 5, "first": 4}],
-     "key_days": {"2026-11-27": 140}}
+     "key_days": {"2026-11-27": 140},
+     "silent": {"BACKSLASH": {"n": 12, "at": 1795790421}}}
 
 - presses: the key pressed outside the quiz (letters and digits)
 - asked: quiz questions about the letter that ended: answered right, or
@@ -33,6 +34,9 @@ Stored as settings["progress"]::
   unique for this run (the UI's key); it is not stored.
 - key_days (FUNK-42): real keys per calendar day, for DAYS_KEPT days, counted on
   the day each key happens (a session over midnight plays on both days)
+- silent (FUNK-113): presses of the real keyboard without an effect of their own, per key id as it was
+  sent: how many, and the last one (Unix seconds). A key not pressed for SILENT_DAYS days drops out; at
+  most SILENT_MAX ids. Which key an id belongs to, and whether it has a function by now, is judged when read.
 """
 import datetime
 import random
@@ -51,6 +55,9 @@ SESSION_GAP = 300             # seconds without a real key that end a play sessi
 SESSIONS_DAYS_KEPT = 90
 SESSIONS_MAX = 1000           # a cap for odd days (a key every 5 minutes, all day)
 SESSION_COUNTS = ("keys", "presses", "asked", "right", "first")
+SILENT_DAYS = 30              # a silent key that was not pressed for this long is forgotten
+SILENT_MAX = 100              # ids; a keyboard has fewer silent keys than that, odd combinations aside
+SILENT_ID_MAX = 60            # characters
 RANGES = (1, 7, 30)           # the dashboard's periods: today, 7 and 30 days
 RECENT_SESSIONS = 6
 _SECONDS_FROM, _SECONDS_TO = 946684800, 4102444800     # 2000-01-01 .. 2100-01-01: a stored time outside is garbage
@@ -116,6 +123,7 @@ class Progress:
         self.days = {}
         self.sessions = []
         self.key_days = {}
+        self.silent = {}                        # key id → {"n": presses, "at": the last one}, the latest last
         self._day = self.since                  # the day the counters last saw (roll_day)
 
     # ── persistence ──────────────────────────────────────────────────────────
@@ -160,6 +168,11 @@ class Progress:
             for day, n in (raw.get("key_days") if isinstance(raw.get("key_days"), dict) else {}).items():
                 if _date(day) and _count(n):
                     self.key_days[day] = n
+            silent = raw.get("silent") if isinstance(raw.get("silent"), dict) else {}
+            for kid, c in silent.items():
+                if isinstance(c, dict) and 0 < len(kid) <= SILENT_ID_MAX and _count(c.get("n")) and _second(c.get("at")):
+                    self.silent[kid] = {"n": c["n"], "at": c["at"]}
+            self.silent = dict(sorted(self.silent.items(), key=lambda kv: kv[1]["at"])[-SILENT_MAX:])     # the latest last
             self._prune(self._today())
 
     def export(self):
@@ -171,6 +184,7 @@ class Progress:
                 "days": {d: {k: dict(v) for k, v in rows.items()} for d, rows in sorted(self.days.items())},
                 "sessions": [{k: v for k, v in x.items() if k != "id"} for x in self.sessions],
                 "key_days": dict(sorted(self.key_days.items())),
+                "silent": {k: dict(v) for k, v in self.silent.items()},
             }
 
     def _new_id(self):
@@ -179,14 +193,20 @@ class Progress:
 
     # ── counting ─────────────────────────────────────────────────────────────
 
-    def key(self):
-        """Any key from the real keyboard, counted or not (also quiz answers): the session goes on."""
+    def key(self, silent=None):
+        """Any key from the real keyboard, counted or not (also quiz answers): the session goes on.
+        ``silent``: the id of a press without an effect of its own (FUNK-113)."""
         with self._lock:
             today = self._today()
             if today not in self.key_days:
                 self._prune(today)
             self.key_days[today] = self.key_days.get(today, 0) + 1
             self._session(keys=1)
+            if silent and len(silent) <= SILENT_ID_MAX:
+                row = self.silent.pop(silent, {"n": 0})
+                self.silent[silent] = {"n": row["n"] + 1, "at": int(self._now())}
+                while len(self.silent) > SILENT_MAX:
+                    del self.silent[next(iter(self.silent))]
             self.rev += 1
 
     def press(self, letter):
@@ -246,6 +266,8 @@ class Progress:
         for d in list(self.key_days):
             if not first <= d <= today:
                 del self.key_days[d]
+        old = self._now() - SILENT_DAYS * 86400      # a time in the future (a clock set back) stays: the key is what counts
+        self.silent = {k: v for k, v in self.silent.items() if v["at"] >= old}
         self._prune_sessions(today)
 
     def _prune_sessions(self, today):
@@ -282,6 +304,11 @@ class Progress:
             self.rev += 1
 
     # ── the parent page ──────────────────────────────────────────────────────
+
+    def silent_keys(self):
+        """{key id: (presses, the last one)} of the presses without an effect of their own (FUNK-113)."""
+        with self._lock:
+            return {k: (v["n"], v["at"]) for k, v in self.silent.items()}
 
     def snapshot(self):
         """Totals, today and the last 7 days per letter, and which letters are learned."""

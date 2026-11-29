@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129231351.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T23:13:51Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-113",
+      "pill_en": "Silent keys counted",
+      "pill_de": "Stumme Tasten gezählt",
+      "benefit_en": "The page shows which keys your child presses that do nothing yet, and how often, so you know which ones are worth a function. A restart no longer empties the list.",
+      "benefit_de": "Die Seite zeigt, welche Tasten dein Kind drückt, die noch nichts tun, und wie oft. So siehst du, welche eine Funktion verdienen. Ein Neustart leert die Liste nicht mehr.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

@@ -64,7 +64,7 @@ def test_load_drops_anything_malformed(clock, raw):
     q.load(raw)
     _, data = q.export()
     assert data == {"version": 1, "since": "2026-11-27", "mastery": 3, "letters": {}, "days": {}, "sessions": [],
-                    "key_days": {}}
+                    "key_days": {}, "silent": {}}
 
 
 def test_load_keeps_valid_parts(clock):
@@ -173,3 +173,63 @@ def test_load_drops_malformed_sessions(clock, bad):
     q = progress.Progress(keymap.LETTER_TARGETS, today=clock)
     q.load({"sessions": [bad]})
     assert q.export()[1]["sessions"] == []
+
+
+# ── keys without an effect of their own (FUNK-113) ────────────────────────────
+
+def test_silent_keys_are_counted_kept_and_forgotten_after_30_days(ps, clock, now):
+    for kid in ("BACKSLASH", "META+X", "BACKSLASH"):
+        ps.key(kid)
+        now.t += 1
+    ps.key()
+    assert ps.silent_keys() == {"BACKSLASH": (2, T0 + 2), "META+X": (1, T0 + 1)}
+    assert ps.sessions[-1]["keys"] == 4                     # they are keys like any other
+    rev, data = ps.export()
+    q = progress.Progress(keymap.LETTER_TARGETS, today=clock, now=now)
+    q.load(json.loads(json.dumps(data)))
+    assert q.silent_keys() == ps.silent_keys() and q.export()[1]["silent"] == data["silent"]
+    now.t, clock.day = T0 + 2 + 30 * 86400, "2026-12-27"
+    assert q.roll_day() and q.silent_keys() == {"BACKSLASH": (2, T0 + 2)}        # META+X: pressed a second earlier
+    now.t, clock.day = now.t + 86400, "2026-12-28"
+    assert q.roll_day() and q.silent_keys() == {}
+    ps.reset()
+    assert ps.silent_keys() == {}
+
+
+def test_silent_keys_are_bounded_and_the_longest_unused_goes_first(ps, now):
+    for i in range(progress.SILENT_MAX):
+        ps.key(f"K{i}")
+        now.t += 1
+    ps.key("K0")                                            # used again: not the longest unused any more
+    ps.key("NEW")
+    ps.key("X" * 61)                                        # not an id
+    ids = ps.silent_keys()
+    assert len(ids) == progress.SILENT_MAX and "K0" in ids and "NEW" in ids and "K1" not in ids
+    assert ids["K0"][0] == 2
+
+
+def test_load_keeps_the_latest_silent_keys(clock, now):
+    stored = {f"K{i}": {"n": 1, "at": T0 - i} for i in range(progress.SILENT_MAX + 1)}      # the oldest is the last one
+    q = progress.Progress(keymap.LETTER_TARGETS, today=clock, now=now)
+    q.load({"silent": stored})
+    assert len(q.silent_keys()) == len(q.export()[1]["silent"]) == progress.SILENT_MAX
+    assert "K0" in q.silent_keys() and f"K{progress.SILENT_MAX}" not in q.silent_keys()
+    q.key("NEW")                                            # the longest unused one makes room
+    assert f"K{progress.SILENT_MAX - 1}" not in q.silent_keys() and "K0" in q.silent_keys()
+
+
+@pytest.mark.parametrize("raw", [
+    [], "x", {"A": 3}, {"A": {"n": 0, "at": T0}}, {"A": {"n": -2, "at": T0}}, {"A": {"n": True, "at": T0}},
+    {"A": {"n": 2}}, {"A": {"n": 2, "at": 10**30}}, {"A": {"n": 2, "at": "now"}}, {"": {"n": 2, "at": T0}},
+    {"A" * 61: {"n": 2, "at": T0}}, {"A": {"n": 2, "at": T0 - 31 * 86400}},
+])
+def test_load_drops_malformed_silent_keys(clock, now, raw):
+    q = progress.Progress(keymap.LETTER_TARGETS, today=clock, now=now)
+    q.load({"silent": raw})
+    assert q.silent_keys() == {}
+
+
+def test_a_clock_set_back_keeps_the_silent_keys(ps, clock, now):
+    ps.key("BACKSLASH")
+    now.t, clock.day = 946684800 + 86400, "2000-01-02"       # started without the time yet
+    assert ps.roll_day() and ps.silent_keys() == {"BACKSLASH": (1, T0)}

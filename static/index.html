@@ -1424,6 +1424,7 @@
                 </table>
               </div>
               <div class="text-sm opacity-60 py-3 text-center" x-show="dash && !dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch ' + (dashR()?.keys ? 'kein Buchstabe und keine Ziffer gezählt.' : 'keine Taste gedrückt.')"></div>
+              <p class="ui-hint" x-show="kmSilent().length">Gedrückt, aber ohne eigene Wirkung: <span x-text="kmSilentLine()"></span>. <button type="button" class="ui-link" @click="go('test')">Funktion vergeben</button></p>
             </div>
           </div>
 
@@ -1661,8 +1662,9 @@
             <div class="flex flex-wrap items-center gap-2" x-show="(km.seen_unassigned || []).length">
               <span class="text-sm font-semibold">Gedrückt, aber ohne eigene Wirkung:</span>
               <template x-for="u in km.seen_unassigned" :key="u.id">
-                <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(u.id)" x-text="kbNameFor(u.id)"></button>
+                <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(u.id)" :title="kmSilentTitle(u)"><span x-text="kbNameFor(u.id)"></span><b class="num" x-show="u.n" x-text="u.n + '×'"></b></button>
               </template>
+              <span class="text-xs opacity-70" x-show="kmSilent().length">Wie oft, seit sie gezählt werden; die häufigsten zuerst. Was 30 Tage niemand drückt, verschwindet.</span>
             </div>
             <div class="flex flex-col gap-2 rounded-box border border-base-300 p-3" x-show="(km.suggestions || []).length">
               <div class="flex flex-wrap items-center gap-2">
@@ -3500,12 +3502,12 @@ function funkeykid() {
     },
     async progReset() {
       const yes = await this.ask({ title: 'Fortschritt zurücksetzen?', danger: true, ok: 'Zurücksetzen',
-        text: 'Tastendrücke, Quiz-Antworten und „gelernt“ aller Buchstaben und Ziffern fangen wieder bei null an.' });
+        text: 'Tastendrücke, Quiz-Antworten und „gelernt“ aller Buchstaben und Ziffern fangen wieder bei null an, auch die gezählten Tasten ohne eigene Wirkung.' });
       if (!yes) return;
       this.progBusy = true;
       return this.progQueue(async () => {
         try {
-          if (await this._progRequest('POST', '/api/progress/reset')) this.showToast('Fortschritt zurückgesetzt');
+          if (await this._progRequest('POST', '/api/progress/reset')) { this.showToast('Fortschritt zurückgesetzt'); this.loadKeymap(); }
         } finally { this.progBusy = false; }
       });
     },
@@ -4025,6 +4027,15 @@ function funkeykid() {
     kbEntryId(k) { const m = this.km.map || {}; return m[k.code] ? k.code : (this.kbIds(k).find(id => m[id]) || k.code); },
     kbInPicture(d) { return !!(this.kbFindKey(d.id) || this.kbFindKey(d.raw)); },
     kbNameFor(id) { const k = this.kbFindKey(id); return k ? k.name + ' (' + id + ')' : id; },
+    // FUNK-113: keys the child pressed that have no effect of their own; a press on this page counts 0
+    kmSilent() { return (this.km.seen_unassigned || []).filter(u => u.n); },
+    kmSilentTitle(u) {
+      return (u.n ? 'Zuletzt gedrückt: ' : 'Auf dieser Seite gedrückt: ') + new Date(u.at * 1000).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' });
+    },
+    kmSilentLine() {
+      const list = this.kmSilent(), top = list.slice(0, 3).map(u => (this.kbFindKey(u.id)?.name || u.id) + ' ' + u.n + '×');
+      return top.join(', ') + (list.length > 3 ? ' und ' + (list.length - 3) + ' weitere' : '');
+    },
     kbKeyEditFrom(k) {
       this.kbKeyEdit = { label: k.label || '', shift: k.shift || '', altgr: k.altgr || '', fn: k.fn || '',
                          name: k.name || '', code: k.code || '', icon: k.icon || '', w: k.w };

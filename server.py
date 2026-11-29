@@ -75,14 +75,23 @@ def _battery_low_threshold():
         return DEFAULT_BATTERY_LOW_THRESHOLD
 
 
+_kb_status_lock = threading.Lock()
+_kb_status_seq = 0
+
+
 def _keyboard_status():
-    """Keyboard status enriched with derived fields, for UI, SSE and MQTT."""
-    status = keyboard.get_status() if keyboard else {
-        "connected": False, "exclusive": False, "battery_level": None,
-        "device_name": _keyboard_device_name()}
-    status["battery_low_threshold"] = _battery_low_threshold()
-    status["battery_low"] = is_battery_low(status.get("battery_level"), status["battery_low_threshold"])
-    status["keyboard_env_pinned"] = bool(_keyboard_env())
+    """Keyboard status enriched with derived fields, for UI, SSE and MQTT. Numbered under the lock that also
+    covers the reading: within one server process (boot) a higher seq is always the newer snapshot (FUNK-101)."""
+    global _kb_status_seq
+    with _kb_status_lock:
+        _kb_status_seq += 1
+        status = keyboard.get_status() if keyboard else {
+            "connected": False, "exclusive": False, "battery_level": None, "searching": False,
+            "settling": False, "gen": 0, "device_name": _keyboard_device_name()}
+        status["battery_low_threshold"] = _battery_low_threshold()
+        status["battery_low"] = is_battery_low(status.get("battery_level"), status["battery_low_threshold"])
+        status["keyboard_env_pinned"] = bool(_keyboard_env())
+        status["seq"], status["boot"] = _kb_status_seq, BOOT_ID
     return status
 
 
@@ -1599,8 +1608,8 @@ async def api_reconnect_keyboard(request):
     """Restart the keyboard listener thread to pick up newly connected devices."""
     if keyboard:
         await asyncio.get_running_loop().run_in_executor(None, keyboard.restart)
-        return web.json_response({"ok": True, "message": "Keyboard listener restarted"})
-    return web.json_response({"error": "No keyboard listener"}, status=500)
+        return web.json_response({"ok": True, "status": _keyboard_status()})   # every later snapshot is newer
+    return web.json_response({"error": "Kein Tastatur-Dienst"}, status=500)
 
 
 async def api_get_settings(request):

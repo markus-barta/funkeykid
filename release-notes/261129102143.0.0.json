@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129102143.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T10:21:43Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-101",
+      "pill_en": "Calm keyboard status",
+      "pill_de": "Ruhiger Tastatur-Status",
+      "benefit_en": "Parents see at a glance that the keyboard is only asleep and how to wake it.",
+      "benefit_de": "Eltern sehen sofort, dass die Tastatur nur schläft und wie man sie weckt.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

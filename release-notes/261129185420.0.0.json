@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129185420.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T18:54:20Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-110",
+      "pill_en": "Media keys, one click",
+      "pill_de": "Medientasten mit Klick",
+      "benefit_en": "The volume and media keys of the kids' keyboard can be given their functions with one click on the keyboard page.",
+      "benefit_de": "Die Lautstärke- und Medientasten der Kindertastatur bekommen auf der Tastatur-Seite mit einem Klick ihre Funktion.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

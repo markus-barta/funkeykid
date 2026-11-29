@@ -3972,6 +3972,17 @@ function funkeykid() {
       if (this.kbIsShift(id)) this.kmSel = null;
       else this.kmSelect(exact ? id : owner || id, d ? id : null);   // an entry for exactly this id is edited itself
     },
+    // learn mode: after every load and save under way; only the newest press selects, and only on
+    // the keyboard it was made on
+    async kbLearnSelect(d, load) {
+      const n = this._learnN = (this._learnN || 0) + 1;
+      const valid = () => this.kmLearn && this._learnN === n && d.profile === this.km.profile && d.profile === this.kbProfile?.id;
+      await (load || this._kbQ);
+      if (!valid()) return;
+      if (!this.kbStale(d) && !this.kmStale(d)) return this.kbSelectId(d.id, d);
+      // the keyboard or its map changed after the press was answered: what counts is the state now
+      if (await this.kbReload() && valid()) this.kbSelectId(d.id);
+    },
     kbFlash(d) {
       const k = this.kbFindKey(d.id) || this.kbFindKey(d.raw);
       this.kbFlashCodes = k ? [k.code] : [];
@@ -5905,11 +5916,7 @@ function funkeykid() {
         const old = this.kbStale(d), stale = old || this.kmStale(d);     // another tab changed something: load before selecting
         const load = old ? this.kbReload() : (d.unassigned || d.stand_in || stale ? this.loadKeymap() : null);
         if (this.kmLearn && this.tab === 'test' && d.id) {
-          // after every load and save under way; only the newest press selects, and only on the keyboard it was made on
-          const n = this._learnN = (this._learnN || 0) + 1;
-          Promise.resolve(load || this._kbQ).then(() => {
-            if (this.kmLearn && this._learnN === n && d.profile === this.km.profile && d.profile === this.kbProfile?.id) this.kbSelectId(d.id, d);
-          });
+          this.kbLearnSelect(d, load);
         }
       });
       es.addEventListener('keypress', (e) => {

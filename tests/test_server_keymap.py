@@ -209,10 +209,12 @@ def test_an_entry_for_another_id_of_the_key_counts(sv):
     prof = profiles.duplicate(profiles.BUILTIN["acme-bk03"], "custom-k", "K")
     key = next(k for k in profiles.iter_keys(prof) if k["slot"] == "mute")
     key["also"] = ["META+M"]
+    key_next = next(k for k in profiles.iter_keys(prof) if k["slot"] == "next")
+    key_next["also"] = ["CTRL+SPACE"]                      # built in: stop
     key_vol = next(k for k in profiles.iter_keys(prof) if k["slot"] == "vold")
     key_vol["code"] = "EQUAL"                               # built in: louder
     open_ = [k["code"] for k, _ in server._open_suggestions(prof, {"META+M": NONE})]
-    assert "MUTE" not in open_ and "EQUAL" not in open_ and "VOLUMEUP" in open_
+    assert "MUTE" not in open_ and "EQUAL" not in open_ and "NEXTSONG" not in open_ and "VOLUMEUP" in open_
 
 
 def test_apply_assigns_what_is_still_open_in_one_write(sv, saves):

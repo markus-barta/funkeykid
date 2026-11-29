@@ -3388,7 +3388,7 @@ def _seen_unassigned(km):
 
 def _open_suggestions(prof, km):
     """[(key, action)] of a profile's suggestions that are still open (FUNK-110): no entry for any id
-    the key sends, and no built-in function. Nothing is assigned until somebody asks for it."""
+    the key sends, and no built-in function behind any of them. Nothing is assigned until somebody asks for it."""
     ids = {}
     for kid, code in profiles.aliases(prof).items():
         ids.setdefault(code, []).append(kid)
@@ -3398,10 +3398,10 @@ def _open_suggestions(prof, km):
         if not code or not key.get("suggest") or code in seen or code in profiles.SHIFT_CODES:
             continue
         seen.add(code)                     # two keys with the same code are one key here
-        if any(kid in km for kid in [code] + ids.get(code, [])):
-            continue
-        if _builtin_for(keymap.parse_key_id(code)[0])[0] is None:
-            out.append((key, key["suggest"]))
+        sends = [code] + ids.get(code, [])
+        if any(kid in km or _builtin_for(keymap.parse_key_id(kid)[0])[0] is not None for kid in sends):
+            continue                       # assigned, or one of its ids already does something
+        out.append((key, key["suggest"]))
     return out
 
 

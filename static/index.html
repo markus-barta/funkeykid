@@ -312,6 +312,7 @@
     .ui-kbhelp ol { margin: 4px 0; padding-left: 20px; list-style: decimal; }
     .ui-warnline { font-size: 12px; font-weight: 600; color: #ffb3ba; background: var(--ui-err-soft); border-radius: 8px; padding: 6px 8px; }
     .ui-vol { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+    .ui-volnote { font-size: 12px; color: var(--ui-tx2); margin-top: -4px; overflow-wrap: anywhere; }
     .ui-app input[type=range].ui-range { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 99px; background: var(--ui-s4); flex: 1; min-width: 0; accent-color: var(--ui-pri-hi); }
     .ui-app input[type=range].ui-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
     .ui-stop { height: 34px; border-radius: 10px; background: rgba(255,97,112,.12); color: #ff9aa4; font-weight: 600; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; cursor: pointer; }
@@ -948,9 +949,10 @@
         <span class="v" :class="!hw.mqtt_connected && 'bad'" x-text="hw.mqtt_connected ? 'verbunden' : 'getrennt'"></span></div>
       <div class="ui-vol">
         <span x-html="ui.ic.speaker" class="ui-faint" aria-hidden="true"></span>
-        <input type="range" class="ui-range" min="0" max="100" step="5" x-model.number="settings.volume" @change="autoSave()" :disabled="!setOk" aria-label="Lautstärke">
+        <input type="range" class="ui-range" min="0" max="100" step="5" x-model.number="settings.volume" @change="autoSave()" :disabled="!setOk" aria-label="Lautstärke" aria-describedby="side-vol-note">
         <span class="num" style="width:42px;text-align:right;white-space:nowrap" x-text="setOk ? (settings.volume ?? hw.volume) + ' %' : '–'"></span>
       </div>
+      <div class="ui-volnote" id="side-vol-note" x-show="!setOk" x-text="libErr ? 'Nicht geladen: ' + libErr : 'Lädt …'"></div>
       <button type="button" class="ui-stop" @click="stopAll()"><span x-html="ui.ic.stop" aria-hidden="true"></span>Alles stoppen</button>
     </section>
   </aside>
@@ -3184,8 +3186,9 @@ const FK_I = d => '<svg class="ui-i" viewBox="0 0 24 24" aria-hidden="true"><pat
 const FK_AUDIO = { ctx: null };
 const SET_NAME_MAX = 60;   // FUNK-80: a set name as the dialog takes it (sets from an import may be longer)
 // what PUT /api/settings accepts from this page (FUNK-108), and the prompt fields inside ai_prompts
-const SET_FIELDS = ['keyboard_device', 'volume', 'random_sounds_enabled', 'display_mode', 'pixoo_ip', 'debounce_seconds',
-                    'battery_low_threshold', 'audio_normalize', 'audio_normalize_lufs'];
+const SET_TYPES = { keyboard_device: 'string', volume: 'number', random_sounds_enabled: 'boolean', display_mode: 'string', pixoo_ip: 'string',
+                    debounce_seconds: 'number', battery_low_threshold: 'number', audio_normalize: 'boolean', audio_normalize_lufs: 'number' };
+const SET_FIELDS = Object.keys(SET_TYPES);
 const SET_PROMPTS = ['suggest_model', 'suggest', 'sound', 'image'];
 const FK_CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('');   // this page, for SSE echoes            // one AudioContext for waveforms; not part of Alpine's state
 const FK_UI = {
@@ -3244,7 +3247,7 @@ function funkeykid() {
     tab: 'letters',
     settings: { ai_prompts: { suggest_model: '', suggest: '', sound: '', image: '' } },
     setOk: false, setErr: '', setSaving: false, libErr: '',          // FUNK-108: nothing is saved before the settings were loaded
-    _setBase: null, _setQ: Promise.resolve(), _setRevN: 0, _setTimer: null, _libTries: 0, _libTimer: null,
+    _setBase: null, _setQ: Promise.resolve(), _setRevN: 0, _volN: 0, _setTimer: null, _libTries: 0, _libTimer: null,
     sets: {},
     activeSetId: '',
     activeSet: null,
@@ -5885,7 +5888,7 @@ function funkeykid() {
       this.loadJobs(true);                   // FUNK-72: AI jobs still running after a reload
       window.addEventListener('beforeunload', (ev) => {       // FUNK-72: changes still on their way
         this._edFlushText();
-        if (this._edOps.length || Object.keys(this._edDeb).length || this._orderPending || Object.keys(this._setDiff()).length) { ev.preventDefault(); ev.returnValue = ''; }
+        if (this._edOps.length || Object.keys(this._edDeb).length || this._orderPending || this.setSaving || Object.keys(this._setDiff()).length) { ev.preventDefault(); ev.returnValue = ''; }
       });
       this.loadDiagnostics();  // fills the keyboard picker in Settings
       this.loadVoiceLangs();   // FUNK-85
@@ -5967,7 +5970,7 @@ function funkeykid() {
       es.addEventListener('volume', (e) => {
         const d = JSON.parse(e.data);
         this.hw.volume = d.volume;
-        this._setRevN++;                       // settings that are being loaded may be from before
+        this._setRevN++; this._volN++;         // settings that are being loaded may be from before
         const base = this._setBase, mine = base && this.settings.volume !== base.volume;
         if (base) base.volume = d.volume;
         if (!mine) this.settings.volume = d.volume;   // a volume not saved yet on this page stays
@@ -6075,7 +6078,7 @@ function funkeykid() {
     },
     _isObj(d) { return !!d && typeof d === 'object' && !Array.isArray(d); },
     _netErr(err) { return err?.name === 'TimeoutError' ? 'keine Antwort vom Gerät' : err instanceof TypeError ? 'keine Verbindung zum Gerät' : (err?.message || 'Fehler'); },
-    _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && !('error' in d)); },
+    _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && (this._isObj(d.voice_languages) || this._isObj(d.sets))); },   // one of them is always there
     async refresh() {
       try {
         const setRev = this._setRevN;
@@ -6090,8 +6093,8 @@ function funkeykid() {
         const setData = setId ? await this._getJson(`/api/sets/${setId}`, d => this._isObj(d)) : null;
         // id and content change together: an editor opening meanwhile never pairs
         // one set's content with another set's id (FUNK-62 review)
-        if (setRev === this._setRevN) this._setInstall(s);
-        else this._setReload();              // settings were written meanwhile: these may be from before
+        if (setRev === this._setRevN && !this.setSaving) this._setInstall(s);
+        else this._setReload();              // settings are or were written meanwhile: these may be from before
         this.sets = sets;
         this.sounds = snd;
         this.images = img;
@@ -6137,7 +6140,10 @@ function funkeykid() {
     },
     // the server's settings: what this page changed and has not saved yet stays
     _setInstall(s) {
-      s.ai_prompts = Object.assign({ suggest_model: 'openai/gpt-4.1-mini', suggest: '', sound: '', image: '' }, this._isObj(s.ai_prompts) ? s.ai_prompts : {});
+      // a value of the wrong type (an older page stored "" for an emptied number) counts as missing
+      for (const f of SET_FIELDS) if (s[f] != null && typeof s[f] !== SET_TYPES[f]) delete s[f];
+      s.ai_prompts = Object.assign({ suggest_model: 'openai/gpt-4.1-mini', suggest: '', sound: '', image: '' },
+        Object.fromEntries(Object.entries(this._isObj(s.ai_prompts) ? s.ai_prompts : {}).filter(([, v]) => typeof v === 'string')));
       if (s.audio_normalize === undefined) s.audio_normalize = true;                  // FUNK-1
       if (s.audio_normalize_lufs === undefined) s.audio_normalize_lufs = -16;
       if (s.battery_low_threshold === undefined) s.battery_low_threshold = 20;        // FUNK-58, 0 = off
@@ -6152,7 +6158,7 @@ function funkeykid() {
         const rev = this._setRevN;
         try {
           const s = await this._getSettings();
-          if (rev === this._setRevN) this._setInstall(s); else this._setReload();
+          if (rev === this._setRevN && !this.setSaving) this._setInstall(s); else this._setReload();
         } catch { if (!this.setOk) this._libRetry(); }
       }, 500);
     },
@@ -6698,12 +6704,13 @@ function funkeykid() {
       if (!Object.keys(sent).length) { this.setErr = ''; return true; }
       this._setRevN++;
       this.setSaving = true;
+      const volN = this._volN;
       try {
         const res = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                                                    body: JSON.stringify(sent), signal: AbortSignal.timeout(15000) });
         const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
         if (!res.ok || !d?.ok) throw new Error(d?.error || 'Fehler ' + res.status);
-        this._setAccept(sent, d.settings || {});
+        this._setAccept(sent, d.settings || {}, volN !== this._volN);
         this.setErr = '';
         this.showToast('Gespeichert ✓');
         return true;
@@ -6717,7 +6724,13 @@ function funkeykid() {
       }
     },
     // the server has these now; what was changed again meanwhile stays a change
-    _setAccept(sent, got) {
+    _setAccept(sent, got, volMoved) {
+      if (volMoved && 'volume' in sent) {    // the keyboard changed the volume meanwhile: before or after this save? ask
+        const { volume, ...others } = sent;
+        if (this.settings.volume === volume) this.settings.volume = this._setBase.volume;   // not changed again here
+        sent = others;
+        this._setReload();
+      }
       const put = (cur, base, from, val) => { for (const f of Object.keys(from)) {
         const v = val && f in val ? val[f] : from[f];
         base[f] = v;

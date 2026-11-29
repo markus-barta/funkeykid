@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T20:58:45Z",
+  "generated_at": "2026-11-29T22:19:36Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129205842.0.0.json",
+        "source": "release-notes/261129221933.0.0.json",
+        "snapshot_sha256": "208aa243515eef11a4829e66310c274de889ce0d7503421b3308b4e9dbe0ff3c",
+        "captured_at": "2026-11-29T22:19:33Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-112",
+            "pill_en": "Quiz gives help",
+            "pill_de": "Quiz gibt Hilfe",
+            "benefit_en": "After a wrong try the display shows the letter to look for, so a small child can find the key instead of guessing again, and the question stays visible while the child thinks.",
+            "benefit_de": "Nach einem Fehlversuch zeigt das Display den gesuchten Buchstaben. So findet das Kind die Taste, statt noch einmal zu raten, und die Frage bleibt beim Nachdenken sichtbar.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Quiz gives help",
+        "intro": ""
+      },
+      "version": "261129221933.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 49,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T22:19:33Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Quiz gives help",
+      "tickets": [
+        "FUNK-112"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129205842.0.0:release-notes/261129205842.0.0.json",
         "snapshot_sha256": "8b7b7ec07aacc2a059ff5c3c70b13a39057de8a96da72916bb864c0360cd3f6a",
         "captured_at": "2026-11-29T20:58:42Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261129205842.0.0",
-      "tag": "",
+      "tag": "v261129205842.0.0",
       "release_channel": "stable",
       "release_sequence": 48,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T20:58:42Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T21:00:10Z",
       "published_at": null,
       "headline": "Honest saving errors",
       "tickets": [
         "FUNK-111"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "8e925d5527b5b9f9ce35aec43eed9d75eea08efd",
+          "subject": "fix: a failed save changes nothing, and the Sets page says what happened (FUNK-111) (#55)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-111"
+          ],
+          "at": "2026-11-29T22:00:00+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-111",
+              "pill_en": "Honest saving errors",
+              "pill_de": "Ehrliche Speicherfehler",
+              "benefit_en": "If a change cannot be saved, for example because the storage is full, the page says so and everything stays as it was. The volume and set keys keep working.",
+              "benefit_de": "Kann eine Änderung nicht gespeichert werden, etwa weil der Speicher voll ist, sagt die Seite das und alles bleibt, wie es war. Die Tasten für Lautstärke und Set gehen trotzdem.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "8e925d5527b5b9f9ce35aec43eed9d75eea08efd",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/8e925d5527b5b9f9ce35aec43eed9d75eea08efd",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3546,7 +3618,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129205842.0.0",
+    "base_version": "261129221933.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

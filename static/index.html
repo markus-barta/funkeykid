@@ -1207,7 +1207,7 @@
         </div>
         <details class="ui-quiz-how">
           <summary>So funktioniert das Quiz</summary>
-          <p>Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird der Buchstabe gezeigt und gespielt.</p>
+          <p>Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal<span x-show="quiz.config.hint_letter">, und der Pixoo zeigt den gesuchten Buchstaben</span>; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird die Lösung gezeigt und gespielt.</p>
           <p>Solange das Quiz läuft, antworten die Buchstabentasten, Enter wiederholt die Frage, die Leertaste stoppt den Ton und die Lautstärke geht; alle anderen Tasten sind still. Nach 5 Minuten ohne Taste endet das Quiz von selbst. Auf der Tastatur kann eine Taste die Funktion »Quiz starten/stoppen« bekommen (<button type="button" class="ui-link" @click="go('test')">Tastatur</button> → Tastenbelegung).</p>
         </details>
       </section>
@@ -1244,6 +1244,10 @@
           <div class="ui-srow">
             <div><b>Bild auf dem Pixoo</b><p class="ui-hint">Zeigt zur Frage das Bild des gesuchten Buchstabens.</p></div>
             <label class="ui-switch"><input type="checkbox" role="switch" :checked="quiz.config.hint_image" @change="quizSet({ hint_image: $event.target.checked })" aria-label="Bild auf dem Pixoo zeigen"><span class="tr"></span></label>
+          </div>
+          <div class="ui-srow">
+            <div><b>Buchstabe nach einem Fehlversuch</b><p class="ui-hint">Der Pixoo zeigt dann den gesuchten Buchstaben, damit das Kind die Taste findet. »Beim ersten Mal« und »gelernt« zählen weiter nur ohne diese Hilfe.</p></div>
+            <label class="ui-switch"><input type="checkbox" role="switch" :checked="quiz.config.hint_letter" @change="quizSet({ hint_letter: $event.target.checked })" aria-label="Buchstabe nach einem Fehlversuch zeigen"><span class="tr"></span></label>
           </div>
         </section>
 
@@ -3323,7 +3327,7 @@ function funkeykid() {
 
     // ── Quiz (FUNK-39): one queue for every quiz request; state installs only from a newer rev ──
     quiz: { boot: '', rev: -1, active: false, phase: 'idle', session: null, question: null, last: null,
-            config: { mode: 'word', questions: 10, letters: [], hint_image: true, remind_seconds: 0 },
+            config: { mode: 'word', questions: 10, letters: [], hint_image: true, hint_letter: true, remind_seconds: 0 },
             history: [], alphabet: [], available: {},
             options: { modes: {}, questions: [], remind_seconds: [], max_tries: 2 } },
     quizBusy: false, _quizQ: Promise.resolve(), _quizEdits: 0,

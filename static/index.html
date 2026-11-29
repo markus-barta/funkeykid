@@ -6187,8 +6187,8 @@ function funkeykid() {
     // again: the wait before this try, after one that failed (FUNK-111: what is shown may be old until a read works)
     async refresh(again = 0) {
       clearTimeout(this._refreshTimer);
+      const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev;
       try {
-        const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev;
         const [s, sets, snd, img] = await Promise.all([
           this._getSettings(),
           this._getJson('/api/sets', d => this._okSets(d)),
@@ -6217,6 +6217,7 @@ function funkeykid() {
         if (this._libTries) { this._libTries = 0; this._libLate(); }
         return true;
       } catch (e) {
+        if (setN < this._libN) return true;    // one that started later is already shown
         this.libErr = this._netErr(e);
         if (this.libOk) {
           if (!again) this.showToast('Nicht aktualisiert: ' + this.libErr, 'error');

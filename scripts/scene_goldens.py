@@ -17,6 +17,7 @@ Needs docker and Pillow.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -92,7 +93,7 @@ def write_png(path, rgb):
 
 
 def run_tests(image):
-    """scene/test/*.test.mjs with node --test in the pinned image; its exit code."""
+    """scene/test/*.test.mjs with node --test in the pinned image; the problems, [] when every test ran and passed."""
     tests = os.path.join(SCENE, "test")
     with tempfile.TemporaryDirectory(prefix="scene-test-") as work:
         scene = os.path.join(work, "scenes", "funkeykid")
@@ -104,10 +105,28 @@ def run_tests(image):
         files = ["/tests/" + fn for fn in sorted(os.listdir(tests)) if fn.endswith(".test.mjs")]
         if not files:
             raise SystemExit("no scene tests found")
+        names = []
+        for fn in files:
+            with open(os.path.join(tests, os.path.basename(fn))) as f:
+                names += re.findall(r'^test\("([^"]+)"', f.read(), re.M)
         r = subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
                             "-v", f"{work}:/data", "-v", f"{tests}:/tests:ro", image,
-                            "node", "--test", "--test-reporter=spec", *files], timeout=600)
-        return r.returncode
+                            "node", "--test", "--test-reporter=tap", *files], capture_output=True, text=True, timeout=600)
+    print(r.stdout, r.stderr[-4000:], sep="")
+    return test_problems(r.returncode, r.stdout, names)
+
+
+def test_problems(code, tap, names):
+    """What is wrong with a node --test run; exit 0 alone does not prove that the named tests ran."""
+    problems = [] if code == 0 else [f"exit code {code}"]
+    ran = [m.group(1).replace("\\#", "#") for m in re.finditer(r"^ok \d+ - (.*?)(?: # (?:SKIP|TODO).*)?$", tap, re.M)
+           if not re.search(r" # (?:SKIP|TODO)", m.group(0))]
+    if not names or sorted(ran) != sorted(names):
+        problems.append(f"{len(ran)} of {len(names)} named tests passed; missing: {sorted(set(names) - set(ran))}")
+    count = dict(re.findall(r"^# (tests|pass|fail|cancelled|skipped|todo) (\d+)$", tap, re.M))
+    if count != {"tests": str(len(names)), "pass": str(len(names)), "fail": "0", "cancelled": "0", "skipped": "0", "todo": "0"}:
+        problems.append(f"counts {count}")
+    return problems
 
 
 def render(image, items, work):
@@ -137,6 +156,8 @@ def render(image, items, work):
             raise SystemExit(f"render-scene wrote no frame for {s['name']}")
         with open(path, "rb") as f:
             frames[s["name"]] = f.read()
+        if len(frames[s["name"]]) != SIZE[0] * SIZE[1] * 3:
+            raise SystemExit(f"{s['name']}: {len(frames[s['name']])} bytes are no {SIZE[0]}x{SIZE[1]} frame")
     return frames
 
 
@@ -182,7 +203,7 @@ def main():
     print(f"{len(frames)} scenarios in {image.split('@')[0]}: " + ("all equal" if not bad else f"{bad} problem(s); see {out}"))
     sys.stdout.flush()
     tests = run_tests(image)
-    print("scene tests: " + ("pass" if tests == 0 else f"FAILED ({tests})"))
+    print("scene tests: " + ("; ".join(tests) if tests else "pass"))
     return 1 if bad or tests else 0
 
 

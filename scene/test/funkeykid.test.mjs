@@ -37,6 +37,8 @@ async function scene(t, settings = {}) {
     raw: send,
     key: (body) => send(DISPLAY, body),
     render: () => s.render(device),
+    frame: async () => { await s.render(device); return device.buf.slice(); },
+    at: (x, y) => [...device.buf.slice((y * 64 + x) * 3, (y * 64 + x) * 3 + 3)],
   };
 }
 
@@ -137,6 +139,53 @@ test("volume totals: valid ones keep their geometry, others become 10, a bad fil
   await f.raw(DISPLAY, '{"bar":true,"bars_total":0,"bars_filled":"2"}');
   assert.equal(f.s._volumeBar, last);
   assert.deepEqual([f.s._currentLetter, f.s._currentWord], ["A", "Affe"]);
+  await f.key({ bar: true, bars_total: 1, bars_filled: 1, percent: 100 });   // one segment: no division by zero
+  assert.equal(await f.render(), 60);
+  assert.deepEqual(f.at(27, 10), [40, 220, 40]);
+});
+
+test("every warning covers the key, and the key, its colour and the idle picture come back unchanged", async (t) => {
+  const f = await scene(t, { idle_timeout_ms: 5000 });
+  await f.info();
+  await f.key({ letter: "A", word: "Affe", image: "a_affe.png", color: "#FF8800" });
+  const active = await f.frame();
+  for (const warning of [{ connected: false }, { exclusive: false }, { online: false }]) {
+    await f.info(warning);
+    const shown = await f.frame();
+    assert.deepEqual(shown, new Uint8Array(f.s._startPixels), JSON.stringify(warning));
+    assert.notDeepEqual(shown, active);
+    await f.info();
+    assert.deepEqual(await f.frame(), active, JSON.stringify(warning));
+  }
+  await f.key({ bar: true, percent: 70, bars_total: 10, bars_filled: 7 });
+  assert.notDeepEqual(await f.frame(), active);
+  f.advance(1500);
+  assert.deepEqual(await f.frame(), active);
+  f.advance(6000);
+  const idle = await f.frame();
+  assert.notDeepEqual(idle, active);
+  await f.info({ online: false });
+  assert.deepEqual(await f.frame(), new Uint8Array(f.s._startPixels));
+  await f.info();
+  assert.deepEqual(await f.frame(), idle);
+});
+
+test("a letter without a glyph shows its base letter, also from decomposed text", async (t) => {
+  const f = await scene(t);
+  for (const [sent, shown] of [["É", "E"], ["E\u0301", "E"], ["A\u0308", "Ä"], ["ß", "ß"]]) {
+    await f.key({ letter: sent, word: "x" });
+    assert.equal(f.s._currentLetter, shown, sent);
+  }
+});
+
+test("a battery at 0 % is known and drawn amber without the producer's low flag", async (t) => {
+  const f = await scene(t);
+  await f.info({ battery_level: 0, battery_low: false });
+  assert.equal(await f.render(), 60);
+  assert.deepEqual(f.at(53, 2), [255, 180, 40]);
+  await f.info({ battery_level: 80, battery_low: true });
+  await f.render();
+  assert.deepEqual(f.at(53, 2), [255, 60, 50]);
 });
 
 test("frame rates: key 200 ms, volume 60, idle picture 1000, start screen 60; volume and status return to the key", async (t) => {

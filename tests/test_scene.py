@@ -102,14 +102,14 @@ def test_the_comparison_fails_on_a_wrong_frame_and_passes_on_equal_ones(tmp_path
         return b"\x01" * (64 * 64 * 3) if ref is None else frame(ref) if ref != name and golden[ref] != ref else sg.stored(ref)
 
     good = {s["name"]: frame(s["name"]) for s in items}
-    tests = [0]
+    tests = [[]]
     monkeypatch.setattr(sg, "run_tests", lambda image: tests[0])
     monkeypatch.setattr(sg, "render", lambda image, todo, work: dict(good))
     monkeypatch.setattr(sys, "argv", ["scene_goldens.py", "--out", str(tmp_path)])
     assert sg.main() == 0
-    tests[0] = 1                                                        # a failing scene test fails the job
+    tests[0] = ["exit code 1"]                                          # a failing scene test fails the job
     assert sg.main() == 1
-    tests[0] = 0
+    tests[0] = []
     for name, body in (("case--word-cafe", bytes(64 * 64 * 3)), ("case--word-cafe-with-accent", b"\x02" * (64 * 64 * 3))):
         monkeypatch.setattr(sg, "render", lambda image, todo, work, n=name, b=body: {**good, n: b})
         assert sg.main() == 1, name                                     # a black reference, or not equal to it
@@ -242,6 +242,50 @@ def test_the_scene_ships_in_the_image_without_the_goldens():
         assert re.search(r"^COPY scene/funkeykid\.js \./scene/$", f.read(), re.M)
     with open(os.path.join(ROOT, ".dockerignore")) as f:
         assert "scene/golden/" in f.read().split()
+
+
+def _tap(*names, skipped=0, **over):
+    n = len(names)
+    count = {"tests": n, "pass": n - skipped, "fail": 0, "cancelled": 0, "skipped": skipped, "todo": 0, **over}
+    return "TAP version 13\n" + "".join(f"ok {i + 1} - {x}\n" for i, x in enumerate(names)) + "".join(f"# {k} {v}\n" for k, v in count.items())
+
+
+def test_exit_zero_alone_is_no_proof_that_the_scene_tests_ran():
+    names = ["a", "b"]
+    assert sg.test_problems(0, _tap("a", "b"), names) == []
+    assert sg.test_problems(1, _tap("a", "b"), names)
+    assert sg.test_problems(0, _tap("a", "b # SKIP", skipped=1), names)
+    assert sg.test_problems(0, _tap("a", "b # TODO", todo=1), names)
+    assert sg.test_problems(0, _tap("/tests/funkeykid.test.mjs"), names)          # an empty file passes as a test
+    assert sg.test_problems(0, _tap("a"), names)
+    assert sg.test_problems(0, _tap("a", "b", cancelled=1), names)
+    assert sg.test_problems(0, "", names)
+    assert sg.test_problems(0, _tap(), [])                                         # no test at all
+
+
+def test_every_rendered_frame_has_the_full_size(monkeypatch, tmp_path):
+    items, _ = sg.scenarios()
+
+    def fake(cmd, **k):
+        out = next(a.split(":")[0] for a in cmd if a.endswith(":/work/out"))
+        for s in items:
+            with open(os.path.join(out, s["name"] + ".rgb"), "wb") as f:
+                f.write(b"\x01" if s["name"] == "case--word-cafe" else bytes(64 * 64 * 3))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(sg.subprocess, "run", fake)
+    with pytest.raises(SystemExit, match="case--word-cafe: 1 bytes"):
+        sg.render("image", items, str(tmp_path / "w"))
+
+
+def test_the_scene_test_names_are_found():
+    """run_tests compares them with what ran; a test written another way would be missed."""
+    d = os.path.join(sg.SCENE, "test")
+    for fn in os.listdir(d):
+        with open(os.path.join(d, fn)) as f:
+            src = f.read()
+        assert len(re.findall(r'^test\("([^"]+)"', src, re.M)) == len(re.findall(r"^\s*(?:test|it)(?:\.\w+)?\(", src, re.M)) >= 10
+        assert "#" not in "".join(re.findall(r'^test\("([^"]+)"', src, re.M))
 
 
 def test_the_cases_file_is_plain_json():

@@ -908,7 +908,7 @@
     <div class="ui-brand"><div class="ui-logo" aria-hidden="true">f</div><b>funkeykid</b></div>
     <label class="ui-setsw">
       <small>Aktives Set</small>
-      <select x-model="activeSetId" @change="activateSet()" aria-label="Aktives Set">
+      <select x-model="setPick" @change="activateSet($event.target.value)" aria-label="Aktives Set">
         <template x-for="(meta, sid) in sets" :key="sid">
           <option :value="sid" x-text="meta.name"></option>
         </template>
@@ -1508,7 +1508,7 @@
             </template>
 
             <div class="ui-setacts" x-show="sid !== activeSetId">
-              <button type="button" class="ui-btn sm ui-btn-soft" @click="activeSetId = sid; activateSet()">Aktivieren</button>
+              <button type="button" class="ui-btn sm ui-btn-soft" @click="activateSet(sid)">Aktivieren</button>
               <span class="ui-faint" style="font-size:12px">Die Tastatur spielt dann dieses Set.</span>
             </div>
           </section>
@@ -3273,7 +3273,8 @@ function funkeykid() {
     setOk: false, setErr: '', setSaving: false, libErr: '',          // FUNK-108: nothing is saved before the settings were loaded
     _setSeen: {}, _setDirty: {}, _setSent: {}, _setQ: Promise.resolve(), _setRevN: 0, _volN: 0, _setLoads: 0, _setLoaded: 0, _setTimer: null, _libTries: 0, _libTimer: null,
     sets: {},
-    activeSetId: '',
+    activeSetId: '',                         // the active set as the device said it, with its content in activeSet
+    setPick: '',                             // the one picked in the navigation; the same, except while it is being activated
     activeSet: null,
     sounds: [],
     images: [],
@@ -4122,8 +4123,9 @@ function funkeykid() {
     async _activate(id) {
       if (!id || id === this.kb.selected) return;
       const res = await fetch('/api/keyboards/' + encodeURIComponent(id) + '/activate', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
       await this._reload();
-      if (!res.ok) { this.showToast('Tastatur nicht umgeschaltet', 'error'); return; }
+      if (!res.ok) { this.showToast('Tastatur nicht umgeschaltet: ' + (data.error || 'Fehler ' + res.status), 'error'); return; }
       this.showToast('»' + (this.kbProfile?.name || id) + '« ist aktiv: Die Tastatur nutzt jetzt diese Belegung.');
     },
     async kbDuplicate(p) {
@@ -6058,7 +6060,7 @@ function funkeykid() {
       es.addEventListener('active_set', async (e) => {
         // set switched by the keyboard ("Nächstes Set") or another browser (FUNK-62)
         const d = JSON.parse(e.data);
-        if (d.active_set === this.activeSetId) return;
+        if (d.active_set === this.activeSetId || this._activating.includes(d.active_set)) return;   // this page's own switch
         await this.refresh();
         this.loadKeymap();                     // built-in labels follow the set's content
         this.loadQuiz();                       // the quiz asks the active set's letters (FUNK-39)
@@ -6200,6 +6202,7 @@ function funkeykid() {
         this.sounds = snd;
         this.images = img;
         this.activeSetId = setId;
+        if (!this._setsGoing) this.setPick = setId;
         if (setData && ((rev0 === this._setWriteRev && !this._orderSaving) || setId !== prevSid)) this.activeSet = setData;
         else if (setData) this._scheduleSetReload();
         this.libErr = '';
@@ -6652,43 +6655,66 @@ function funkeykid() {
       this._orderPending++;
       this._orderSaving = true;
       const run = this._orderQ.then(async () => {
+        let failed = '';
         try {
           const res = await fetch(`/api/sets/${sid}`, {     // its own set and order, even after a set switch
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ track_order: order }),
+            signal: AbortSignal.timeout(15000),
           });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-        } catch (e) { this.showToast('Reihenfolge nicht gespeichert: ' + e.message, 'error'); }
+          const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
+          if (!res.ok || !d?.ok) throw new Error(d?.error || (res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status));
+        } catch (e) { failed = this._netErr(e); }
         finally {
           this._orderPending--;
           this._setWriteRev++;
           if (!this._orderPending) this._orderSaving = false;
         }
+        if (!failed) return;
+        this.showToast('Reihenfolge nicht gespeichert: ' + failed, 'error');
+        if (!this._orderPending) this._scheduleSetReload();     // back to what the device has (a later order still counts)
       });
       this._orderQ = run.catch(() => {});
       return run;
     },
 
 
-    // ── Sets CRUD ──
-    async activateSet() {
-      await fetch(`/api/sets/${this.activeSetId}/activate`, { method: 'POST' });
-      await this.refresh();
+    // ── Sets CRUD ── one write at a time; the answer counts, not the click (FUNK-111). Then the sets as the device has them.
+    _setsQ: Promise.resolve(), _setsGoing: 0, _activating: [],
+    _setsWrite(what, url, opts) {
+      this._setsGoing++;
+      const run = this._setsQ.then(async () => {
+        let d = null, error = '';
+        try {
+          const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(15000) });
+          d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
+          if (!res.ok || !d?.ok) throw new Error(d?.error || (res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status));
+        } catch (err) { d = null; error = this._netErr(err); }
+        try { await this.refresh(); }
+        finally { if (!--this._setsGoing) this.setPick = this.activeSetId; }
+        if (error) this.showToast(what + ': ' + error, 'error');
+        return d;
+      });
+      this._setsQ = run.catch(() => {});
+      return run;
+    },
+    _setsJson(method, body) { return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }; },
+    async activateSet(sid) {
+      if (!sid) return;
+      this.setPick = sid;
+      this._activating.push(sid);
+      const d = await this._setsWrite('Nicht aktiviert', `/api/sets/${encodeURIComponent(sid)}/activate`, { method: 'POST' });
+      this._activating.splice(this._activating.indexOf(sid), 1);
       this.loadQuiz();
-      this.showToast(`Set „${this.sets[this.activeSetId]?.name}“ aktiviert`);
+      this.loadKeymap();                   // built-in labels follow the set's content
       this.loadOutdated();                 // FUNK-87: the count belongs to the active set
+      if (d && this.activeSetId === sid) this.showToast(`Set „${this.sets[sid]?.name || sid}“ aktiviert`);
     },
     async createSet() {
       const name = await this.ask({ title: 'Neues Set', text: 'Name für das neue Set:', input: true, max: SET_NAME_MAX, ok: 'Anlegen' });
       if (!name) return;
-      await fetch('/api/sets', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ name }),
-      });
-      await this.refresh();
-      this.showToast(`Set „${name}“ erstellt`);
+      if (await this._setsWrite('Nicht angelegt', '/api/sets', this._setsJson('POST', { name }))) this.showToast(`Set „${name}“ erstellt`);
     },
     // ── Set export / import as ZIP (FUNK-43) ──
     setImport: null, setImportBusy: false,
@@ -6763,31 +6789,18 @@ function funkeykid() {
       const name = await this.ask({ title: 'Set duplizieren', text: 'Name für die Kopie:', input: true, max: SET_NAME_MAX, returnTo,
         value: (this.sets[sid]?.name || '').slice(0, SET_NAME_MAX - 8).trimEnd() + ' (Kopie)', ok: 'Duplizieren' });   // the suffix always fits
       if (!name) return;
-      await fetch('/api/sets', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ name, duplicate_from: sid }),
-      });
-      await this.refresh();
-      this.showToast(`Set dupliziert`);
+      if (await this._setsWrite('Nicht dupliziert', '/api/sets', this._setsJson('POST', { name, duplicate_from: sid }))) this.showToast('Set dupliziert');
     },
     async renameSet(sid, returnTo) {
       const name = await this.ask({ title: 'Set umbenennen', text: 'Neuer Name:', input: true, max: SET_NAME_MAX, value: this.sets[sid]?.name || '', ok: 'Umbenennen', returnTo });
       if (!name || name === this.sets[sid]?.name) return;
-      await fetch(`/api/sets/${sid}`, {
-        method: 'PUT',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ name }),
-      });
-      await this.refresh();
+      await this._setsWrite('Nicht umbenannt', `/api/sets/${encodeURIComponent(sid)}`, this._setsJson('PUT', { name }));
     },
     async deleteSet(sid, returnTo) {
       const yes = await this.ask({ title: `Set „${this.sets[sid]?.name || sid}“ löschen?`, ok: 'Löschen', danger: true, returnTo,
         text: 'Das Set und seine Zuordnungen werden gelöscht. Bilder und Töne bleiben in der Bibliothek.' });
       if (!yes) return;
-      await fetch(`/api/sets/${sid}`, { method: 'DELETE' });
-      await this.refresh();
-      this.showToast('Set gelöscht');
+      if (await this._setsWrite('Nicht gelöscht', `/api/sets/${encodeURIComponent(sid)}`, { method: 'DELETE' })) this.showToast('Set gelöscht');
     },
 
     // ── Settings (auto-save) ──

@@ -1,6 +1,7 @@
 """funkeykid v2 — aiohttp web server + keyboard handler with sets."""
 import asyncio
 import atexit
+import contextlib
 import errno
 import json
 import calendar
@@ -605,13 +606,119 @@ def save_settings():
     file then uses ASCII escapes, which json.load reads back identically
     (FUNK-43 review). The write itself is crash-safe where the mount allows it
     (see _write_settings_bytes, FUNK-67).
+
+    A save that fails leaves the file as it was (FUNK-111): a failure can come after the
+    rename, too, and a file rewritten in place can be cut off. If that cannot be put back,
+    it raises _SaveUncertain: the file may hold the new settings. What a failed save means
+    for the settings in memory is the caller's part: see _saving and _keep.
     """
     with _settings_write_lock:              # the asyncio thread and the keyboard thread both save
         try:
             payload = (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         except UnicodeEncodeError:
             payload = (json.dumps(settings, indent=2, ensure_ascii=True) + "\n").encode("ascii")
-        _write_settings_bytes(payload)
+        before = _settings_bytes()
+        try:
+            _write_settings_bytes(payload)
+        except Exception as e:
+            # a restore can report an error after its own rename: what counts is what the file holds
+            if _settings_file_unchanged(before) or _restore_settings_file(before) or _settings_file_unchanged(before):
+                raise
+            raise _SaveUncertain(str(e)) from e
+
+
+_UNSET = object()
+
+
+class _SaveFailed(Exception):
+    """Nothing was changed: not in memory, not in settings.json."""
+
+
+class _SaveUncertain(Exception):
+    """The save reported an error, and settings.json may hold the new settings."""
+
+
+_SAVE_FAILED = {"error": "Die Einstellungen konnten nicht gespeichert werden; nichts wurde geändert"}
+_SAVE_UNCERTAIN = {"error": "Das Speichern meldete einen Fehler und ließ sich nicht zurücknehmen; die Änderung gilt jetzt. Bitte prüfen."}
+
+
+@contextlib.contextmanager
+def _saving(*slots, after=None):
+    """The one way a request changes the settings (FUNK-111): the body's change and the save are one step, or
+    nothing happens. slots name what the body sets: a key of settings, or (dict, key). The body replaces these
+    values and never changes one in place: if it or the save fails, the old ones are put back (_SaveFailed).
+    Only when settings.json may hold the change all the same does it stay (_SaveUncertain), as after a restart.
+    after() runs when the change stands, outside the lock: announcements, runtime state."""
+    uncertain = None
+    with _settings_write_lock:              # the keyboard thread's changes (_keep) wait: none is lost by putting back
+        old = [(d, k, d.get(k, _UNSET)) for d, k in (s if isinstance(s, tuple) else (settings, s) for s in slots)]
+        try:
+            yield
+        except BaseException:
+            _put_back(old)
+            raise
+        try:
+            save_settings()
+        except _SaveUncertain as e:
+            uncertain = e
+            print(f"[settings] save failed and could not be undone, the change stands: {e}", flush=True)
+        except Exception as e:
+            _put_back(old)
+            print(f"[settings] save failed, change undone: {e}", flush=True)
+            raise _SaveFailed() from e
+    if after:
+        after()
+    if uncertain:
+        raise uncertain
+
+
+def _put_back(old):
+    for d, k, value in old:
+        if d is settings and k == "keyboard_profiles":
+            _set_customs(value)              # also drops the cache of the valid ones
+        elif value is _UNSET:
+            d.pop(k, None)
+        else:
+            d[k] = value
+
+
+def _keep(**changes):
+    """Change the settings for a key press: a key always does what it says (the volume down, the next set), also
+    when nothing can be saved. The next save that works remembers it (FUNK-111)."""
+    with _settings_write_lock:
+        settings.update(changes)
+        try:
+            save_settings()
+        except Exception as e:
+            print(f"[settings] {', '.join(changes)} not saved, kept until the next save: {e}", flush=True)
+
+
+def _save_ids():
+    """New entry ids are saved when a page opens a set or letter (FUNK-72); reading works without it."""
+    try:
+        save_settings()
+    except Exception as e:
+        print(f"[settings] entry ids not saved: {e}", flush=True)
+
+
+@web.middleware
+async def _save_errors(request, handler):
+    """A change that could not be saved answers 500 with the reason (FUNK-111)."""
+    try:
+        return await handler(request)
+    except _SaveFailed:
+        return web.json_response(_SAVE_FAILED, status=500)
+    except _SaveUncertain:
+        return web.json_response(_SAVE_UNCERTAIN, status=500)
+
+
+def _settings_bytes():
+    """What settings.json holds (None: there is none, or it cannot be read)."""
+    try:
+        with open(SETTINGS_PATH, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
 
 
 _settings_write_lock = threading.RLock()   # serialize + write as one step: the newest snapshot is written last
@@ -876,8 +983,7 @@ def play_sound(sound_file):
 def change_volume(delta):
     global current_volume
     current_volume = max(0, min(100, current_volume + delta))
-    settings["volume"] = current_volume
-    save_settings()  # Persist volume changes from keyboard
+    _keep(volume=current_volume)
     print(f"[volume] {current_volume}%", flush=True)
     sse_broadcast("volume", {"volume": current_volume})
     if display:
@@ -985,12 +1091,20 @@ def _custom_profiles():
         return _customs_cache
 
 
-def _write_customs(change):
-    """Apply change(stored_profiles_dict) under the lock and drop the cache."""
+def _set_customs(stored):
+    """Replace the stored custom profiles (_UNSET: none) under the lock and drop the cache.
+    Requests call it within _saving("keyboard_profiles"), which puts the old ones back the same way."""
     global _customs_cache
     with _customs_lock:
-        change(settings.setdefault("keyboard_profiles", {}))
+        if stored is _UNSET:
+            settings.pop("keyboard_profiles", None)
+        else:
+            settings["keyboard_profiles"] = stored
         _customs_cache = None
+
+
+def _customs_with(prof):
+    return {**(settings.get("keyboard_profiles") or {}), prof["id"]: prof}
 
 
 def _language():
@@ -1212,16 +1326,17 @@ def _toggle_mute():
 
 def _activate_next_set():
     global cycle_index, last_letter
-    ids = list(settings.get("sets", {}))
-    if len(ids) < 2:
-        return
-    cur = settings.get("active_set")
-    nxt = ids[(ids.index(cur) + 1) % len(ids)] if cur in ids else ids[0]
-    settings["active_set"] = nxt
+    with _settings_write_lock:              # never counted from a switch that is taken back (its save failed)
+        sets = settings.get("sets", {})
+        ids = list(sets)
+        if len(ids) < 2:
+            return
+        cur = settings.get("active_set")
+        nxt = ids[(ids.index(cur) + 1) % len(ids)] if cur in ids else ids[0]
+        name = sets[nxt].get("name", nxt)
+        _keep(active_set=nxt)
     cycle_index = {}
     last_letter = None
-    save_settings()
-    name = settings["sets"][nxt].get("name", nxt)
     print(f"[keymap] next set → {nxt} ({name})", flush=True)
     sse_broadcast("active_set", {"active_set": nxt, "name": name})
     sse_broadcast("keypress", {"letter": "★", "word": name, "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
@@ -1553,8 +1668,7 @@ def _play_favorite(fav_idx):
 
 def _save_favorites():
     """Persist favorites to settings."""
-    settings["favorites"] = favorites
-    save_settings()
+    _keep(favorites=favorites)
 
 
 def _load_favorites():
@@ -1726,17 +1840,16 @@ async def api_put_settings(request):
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
     prompts = new.pop("ai_prompts", None)
-    if prompts:
-        merged = dict(settings.get("ai_prompts") or {})
-        for k, text in prompts.items():
-            if text.strip():
-                merged[k] = text
-            else:
-                merged.pop(k, None)
-        settings["ai_prompts"] = merged
-    settings.update(new)
-    save_settings()
-    _reload_runtime()
+    with _saving("ai_prompts", *new, after=_reload_runtime):
+        if prompts:
+            merged = dict(settings.get("ai_prompts") or {})
+            for k, text in prompts.items():
+                if text.strip():
+                    merged[k] = text
+                else:
+                    merged.pop(k, None)
+            settings["ai_prompts"] = merged
+        settings.update(new)
     if prompts is not None:
         new["ai_prompts"] = {k: (settings.get("ai_prompts") or {}).get(k, "") for k in prompts}
     return web.json_response({"ok": True, "settings": new})
@@ -1766,7 +1879,7 @@ async def api_get_set(request):
     set_id = request.match_info["set_id"]
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     s = sets[set_id]
     import copy as _copy
     # Normalize in-place, then deep-copy for output and decorate with legacy aliases.
@@ -1777,7 +1890,7 @@ async def api_get_set(request):
         _normalize_number_entry(n)
     s["track_order"] = _normalize_track_order(s.get("track_order"))
     if any(_ensure_entry_ids(c.get("entries")) for c in list(s.get("letters", {}).values()) if isinstance(c, dict)):
-        save_settings()                      # FUNK-72: the editor finds entries by id
+        _save_ids()                          # FUNK-72: the editor finds entries by id
 
     out = _copy.deepcopy(s)
     for letter_cfg in out.get("letters", {}).values():
@@ -1790,31 +1903,31 @@ async def api_get_set(request):
 
 async def api_create_set(request):
     data = await request.json()
-    if "sets" not in settings:
-        settings["sets"] = {}
+    sets = settings.get("sets", {})
     # a new id never replaces an existing set: before, "Neues Set" twice (or "Maße"
     # next to "Masse") gave the same id and silently emptied the first set
     set_id = data.get("id")
     if set_id is not None:
         if not isinstance(set_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", set_id):
             return web.json_response({"error": "id: lower-case letters, digits and -"}, status=400)
-        if set_id in settings["sets"]:
+        if set_id in sets:
             return web.json_response({"error": f"set {set_id} exists"}, status=409)
     else:
-        set_id = _new_set_id(data.get("name") or "new-set", settings["sets"])
+        set_id = _new_set_id(data.get("name") or "new-set", sets)
     # Duplicate from existing set if specified
     source_id = data.get("duplicate_from")
-    if source_id and source_id in settings["sets"]:
+    if source_id and source_id in sets:
         import copy
-        settings["sets"][set_id] = copy.deepcopy(settings["sets"][source_id])
-        settings["sets"][set_id]["name"] = data.get("name", f"Kopie von {settings['sets'][source_id].get('name', source_id)}")
+        new = copy.deepcopy(sets[source_id])
+        new["name"] = data.get("name", f"Kopie von {sets[source_id].get('name', source_id)}")
     else:
-        settings["sets"][set_id] = {
+        new = {
             "name": data.get("name", "Neues Set"),
             "description": data.get("description", ""),
             "letters": {},
         }
-    save_settings()
+    with _saving("sets"):
+        settings["sets"] = {**sets, set_id: new}
     return web.json_response({"ok": True, "id": set_id})
 
 
@@ -1823,14 +1936,13 @@ async def api_update_set(request):
     data = await request.json()
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
-    if "name" in data:
-        sets[set_id]["name"] = data["name"]
-    if "description" in data:
-        sets[set_id]["description"] = data["description"]
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+    s = sets[set_id]
+    new = {k: data[k] for k in ("name", "description") if k in data}
     if "track_order" in data:
-        sets[set_id]["track_order"] = _normalize_track_order(data["track_order"])
-    save_settings()
+        new["track_order"] = _normalize_track_order(data["track_order"])
+    with _saving(*((s, k) for k in new)):
+        s.update(new)
     return web.json_response({"ok": True})
 
 
@@ -1838,13 +1950,13 @@ async def api_delete_set(request):
     set_id = request.match_info["set_id"]
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     if len(sets) <= 1:
-        return web.json_response({"error": "Cannot delete last set"}, status=400)
-    del sets[set_id]
-    if settings.get("active_set") == set_id:
-        settings["active_set"] = next(iter(sets))
-    save_settings()
+        return web.json_response({"error": "Das letzte Set kann nicht gelöscht werden"}, status=400)
+    with _saving("sets", "active_set"):       # the sets keep their order: "Nächstes Set" follows it
+        left = settings["sets"] = {k: s for k, s in sets.items() if k != set_id}
+        if settings.get("active_set") == set_id:
+            settings["active_set"] = next(iter(left))
     return web.json_response({"ok": True})
 
 
@@ -1862,15 +1974,19 @@ def _announce_active(set_id):
 
 def _activate_set(set_id):
     """Make a set active (it must exist); saves and tells the browsers."""
-    _set_active(set_id)
-    save_settings()
-    _announce_active(set_id)
+    def stands():
+        global cycle_index, last_letter
+        cycle_index = {}
+        last_letter = None
+        _announce_active(set_id)
+    with _saving("active_set", after=stands):
+        settings["active_set"] = set_id
 
 
 async def api_activate_set(request):
     set_id = request.match_info["set_id"]
     if set_id not in settings.get("sets", {}):
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     _activate_set(set_id)
     return web.json_response({"ok": True, "active_set": set_id})
 
@@ -1996,7 +2112,7 @@ async def api_export_set(request):
     set_id = request.match_info["set_id"]
     stored = settings.get("sets", {}).get(set_id)
     if stored is None:
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     data = _export_copy(stored)               # snapshot now; the ZIP is built off the event loop
     body = await asyncio.get_running_loop().run_in_executor(
         None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION)
@@ -2105,15 +2221,11 @@ async def _commit_import(imp, name, resolutions, activate):
         data["name"] = name.strip()
     sets = settings.setdefault("sets", {})
     sid = _new_set_id(data["name"], sets)
-    previous_active = settings.get("active_set")
     # From reading "before" to a restore, no other thread may save: a restore would undo that
     # save, e.g. progress counts the keyboard thread had just written (FUNK-40 review).
     with _settings_write_lock:
-        try:
-            with open(SETTINGS_PATH, "rb") as f:
-                before = f.read()
-        except OSError:
-            before = None
+        previous_active = settings.get("active_set")
+        before = _settings_bytes()
         sets[sid] = data
         _ensure_all_entry_ids()               # FUNK-72: imported entries get ids before the save
         try:
@@ -2158,10 +2270,10 @@ async def api_get_letter(request):
     letter = keymap.norm_letter(request.match_info["letter"])
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     letter_cfg = sets[set_id].get("letters", {}).get(letter, {"entries": []})
     if _ensure_entry_ids(letter_cfg.get("entries")):
-        save_settings()                      # FUNK-72
+        _save_ids()                          # FUNK-72
     # Clone entries for response so we can decorate with legacy aliases
     # without mutating the persisted in-memory state.
     out_entries = []
@@ -2192,18 +2304,15 @@ async def api_put_letter(request):
         return web.json_response({"error": "entries must be a list of objects"}, status=400)
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
-    if "letters" not in sets[set_id]:
-        sets[set_id]["letters"] = {}
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     cleaned = []
     for e in entries:
         _normalize_letter_entry(e)
         _strip_legacy_sound(e)
         cleaned.append(e)
     _ensure_entry_ids(cleaned)                # the editor sends its own ids; a bad or repeated one is replaced
-    sets[set_id]["letters"][letter] = {"entries": cleaned}
-    save_settings()
-    _letter_changed(request, set_id, letter)
+    with _saving((sets[set_id], "letters"), after=lambda: _letter_changed(request, set_id, letter)):
+        sets[set_id]["letters"] = {**sets[set_id].get("letters", {}), letter: {"entries": cleaned}}
     return web.json_response({"ok": True, "ids": [e["id"] for e in cleaned]})
 
 
@@ -2317,10 +2426,6 @@ def _apply_entry_patch(entry, patch):
     _normalize_letter_entry(entry)
 
 
-class _SaveFailed(Exception):
-    pass
-
-
 def _save_or_restore(entries, snapshot):
     """save_settings(), or put the entry list back as it was and raise _SaveFailed (FUNK-72):
     memory never keeps a change the file does not have (a retry would then wrongly succeed)."""
@@ -2330,9 +2435,6 @@ def _save_or_restore(entries, snapshot):
         entries[:] = snapshot
         print(f"[settings] save failed, change undone: {e}", flush=True)
         raise _SaveFailed() from e
-
-
-_SAVE_FAILED = {"error": "Die Einstellungen konnten nicht gespeichert werden; nichts wurde geändert"}
 
 
 def _drop_jobs_for_entry(set_id, letter, entry_id):
@@ -2498,7 +2600,7 @@ async def api_entry_media(request):
         return web.json_response({"error": "file not found"}, status=404)
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     cfg = sets[set_id].get("letters", {}).get(letter)
     entries = cfg.get("entries") if isinstance(cfg, dict) else None
     entry = next((e for e in entries or [] if isinstance(e, dict) and e.get("id") == entry_id), None)
@@ -2553,7 +2655,7 @@ async def api_add_entry(request):
         return web.json_response({"error": str(e)}, status=400)
     entries = _letter_entries(set_id, letter, create=True)
     if entries is None:
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     if isinstance(eid, str) and _ENTRY_ID.fullmatch(eid):
         i, have = _find_entry(entries, eid)
         if have is not None:                    # a repeat of an add whose answer got lost: nothing twice
@@ -2583,7 +2685,7 @@ async def api_get_numbers(request):
     set_id = request.match_info["set_id"]
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     nums = sets[set_id].get("numbers", {})
     import copy as _copy
     out = {}
@@ -2608,8 +2710,7 @@ async def api_put_number(request):
     data = await request.json()
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
-    numbers = sets[set_id].setdefault("numbers", {})
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     new_cfg = {
         "word": data.get("word", ""),
         "image_subject": data.get("image_subject", ""),
@@ -2622,10 +2723,12 @@ async def api_put_number(request):
     }
     _normalize_number_entry(new_cfg)
     _strip_legacy_sound(new_cfg)
-    numbers[digit] = new_cfg
-    save_settings()
-    for key in [k for k in _bg_tokens if k[:2] == (set_id, digit)]:
-        _bg_tokens.pop(key, None)            # whatever is there now was not put there by an add (FUNK-76)
+
+    def stands():
+        for key in [k for k in _bg_tokens if k[:2] == (set_id, digit)]:
+            _bg_tokens.pop(key, None)        # whatever is there now was not put there by an add (FUNK-76)
+    with _saving((sets[set_id], "numbers"), after=stands):
+        sets[set_id]["numbers"] = {**sets[set_id].get("numbers", {}), digit: new_cfg}
     return web.json_response({"ok": True})
 
 
@@ -2714,7 +2817,7 @@ def _number_route(request):
     if digit not in NUMBER_KEYS:
         return None, None, web.json_response({"error": "Invalid digit"}, status=400)
     if set_id not in settings.get("sets", {}):
-        return None, None, web.json_response({"error": "Set not found"}, status=404)
+        return None, None, web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
     return set_id, digit, None
 
 
@@ -2902,11 +3005,12 @@ async def api_delete_entry(request):
     index = int(request.match_info["index"])
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Set not found"}, status=404)
-    entries = sets[set_id].get("letters", {}).get(letter, {}).get("entries", [])
+        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+    cfg = sets[set_id].get("letters", {}).get(letter, {})
+    entries = cfg.get("entries", [])
     if 0 <= index < len(entries):
-        entries.pop(index)
-        save_settings()
+        with _saving((cfg, "entries")):
+            cfg["entries"] = entries[:index] + entries[index + 1:]
         return web.json_response({"ok": True})
     return web.json_response({"error": "Index out of range"}, status=400)
 
@@ -3263,8 +3367,8 @@ async def api_quiz_config(request):
         cfg = quiz.validate_config(await _quiz_body(request), keymap.LETTERS)
     except (quiz.QuizError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
-    settings["quiz"] = cfg
-    save_settings()
+    with _saving("quiz"):
+        settings["quiz"] = cfg
     return web.json_response(_quiz_payload())
 
 
@@ -3276,8 +3380,8 @@ async def api_quiz_start(request):
     except (quiz.QuizError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
     if "config" in body:
-        settings["quiz"] = cfg
-        save_settings()
+        with _saving("quiz"):
+            settings["quiz"] = cfg
     try:
         # playback starts processes (pactl): off the event loop
         await asyncio.get_running_loop().run_in_executor(None, quiz_engine.start, cfg)
@@ -3448,6 +3552,15 @@ def _profile_mismatch(request):
     return None
 
 
+def _keymap_of(pid):
+    return (settings.get("keymaps") or {}).get(pid, {})
+
+
+def _set_keymap(pid, km):
+    """The key map of a profile, replaced as a whole: within _saving("keymaps")."""
+    settings["keymaps"] = {**(settings.get("keymaps") or {}), pid: km}
+
+
 async def api_put_keymap(request):
     kid = request.match_info["key_id"]
     try:
@@ -3463,9 +3576,8 @@ async def api_put_keymap(request):
         return web.json_response({"error": f"sound not found: {action['file']}"}, status=400)
     if action["action"] == "imgsound" and not os.path.isfile(os.path.join(IMAGES_DIR, action["image"])):
         return web.json_response({"error": f"image not found: {action['image']}"}, status=400)
-    maps = settings.setdefault("keymaps", {})
-    maps.setdefault(_keymap_profile(), {})[kid] = action
-    save_settings()
+    with _saving("keymaps"):
+        _set_keymap(_keymap_profile(), {**_keymap_of(_keymap_profile()), kid: action})
     print(f"[keymap] {kid} = {keymap.describe(action)}", flush=True)
     return web.json_response(_keymap_payload())
 
@@ -3479,9 +3591,10 @@ async def api_delete_keymap(request):
     mismatch = _profile_mismatch(request)
     if mismatch:
         return mismatch
-    removed = (settings.get("keymaps") or {}).get(_keymap_profile(), {}).pop(kid, None)
-    if removed is not None:
-        save_settings()
+    km = _keymap_of(_keymap_profile())
+    if kid in km:
+        with _saving("keymaps"):
+            _set_keymap(_keymap_profile(), {k: a for k, a in km.items() if k != kid})
         print(f"[keymap] {kid} back to built-in behaviour", flush=True)
     return web.json_response(_keymap_payload())
 
@@ -3506,28 +3619,8 @@ async def api_apply_suggestions(request):
     new = {key["code"]: json.loads(json.dumps(a))
            for key, a in _open_suggestions(profiles.get(pid, _custom_profiles()), _active_keymap(pid)) if shown.get(key["code"]) == a}
     if new:
-        with _settings_write_lock:
-            try:
-                with open(SETTINGS_PATH, "rb") as f:
-                    before = f.read()
-            except OSError:
-                before = None
-            km = settings.setdefault("keymaps", {}).setdefault(pid, {})
-            km.update(new)
-            try:
-                save_settings()
-            except Exception as e:             # memory and file never differ: a save can fail after the rename, too
-                for kid, action in new.items():
-                    if km.get(kid) is action:
-                        del km[kid]
-                # a restore can report an error after its own rename: what counts is what the file holds
-                if _settings_file_unchanged(before) or _restore_settings_file(before) or _settings_file_unchanged(before):
-                    print(f"[keymap] suggestions not saved, undone: {e}", flush=True)
-                    return web.json_response(_SAVE_FAILED, status=500)
-                km.update(new)                 # the file may have them: then they count now as after a restart
-                print(f"[keymap] suggestions saved, but the save reported: {e}", flush=True)
-                return web.json_response({"error": "Das Speichern meldete einen Fehler und ließ sich nicht zurücknehmen; "
-                                                   "die Belegung gilt jetzt. Bitte die Tasten prüfen."}, status=500)
+        with _saving("keymaps"):
+            _set_keymap(pid, {**_keymap_of(pid), **new})
         print(f"[keymap] suggestions assigned: {', '.join(sorted(new))}", flush=True)
     return web.json_response(dict(_keymap_payload(), applied=sorted(new)))
 
@@ -3597,9 +3690,9 @@ def _custom_or_error(pid):
     return None, web.json_response({"error": "profile not found"}, status=404)
 
 
-def _store_custom(prof):
-    _write_customs(lambda stored: stored.__setitem__(prof["id"], prof))
-    save_settings()
+def _store_custom(prof, after=None):
+    with _saving("keyboard_profiles", after=after):
+        _set_customs(_customs_with(prof))
 
 
 def _profile_switched():
@@ -3624,10 +3717,9 @@ async def api_activate_keyboard(request):
     pid = request.match_info["profile_id"]
     if pid != profiles.DEFAULT_ALIAS and not profiles.get(pid, _custom_profiles()):
         return web.json_response({"error": "profile not found"}, status=404)
-    settings["keyboard_profile"] = pid        # "default" follows language × PC/Mac × number pad
-    save_settings()
+    with _saving("keyboard_profile", after=_profile_switched):
+        settings["keyboard_profile"] = pid    # "default" follows language × PC/Mac × number pad
     print(f"[keyboard] profile → {pid}", flush=True)
-    _profile_switched()
     return web.json_response(_keyboards_payload())
 
 
@@ -3653,16 +3745,13 @@ async def api_duplicate_keyboard(request):
     # "activate_if_active": the copy becomes active only if its source still is, decided
     # here in the same step as the copy (another browser may have switched meanwhile)
     follow = body.get("activate_if_active") is True and _keymap_profile() == source["id"]
-    _store_custom(prof)
-    # the copy starts with the source's key map
-    maps = settings.setdefault("keymaps", {})
-    maps[prof["id"]] = json.loads(json.dumps(maps.get(source["id"], {})))
-    if follow:
-        settings["keyboard_profile"] = prof["id"]
-    save_settings()
+    with _saving("keyboard_profiles", "keymaps", "keyboard_profile", after=_profile_switched if follow else None):
+        _set_customs(_customs_with(prof))
+        # the copy starts with the source's key map
+        _set_keymap(prof["id"], json.loads(json.dumps(_keymap_of(source["id"]))))
+        if follow:
+            settings["keyboard_profile"] = prof["id"]
     print(f"[keyboard] profile {source['id']} duplicated → {prof['id']}" + (" (active)" if follow else ""), flush=True)
-    if follow:
-        _profile_switched()
     return web.json_response(dict(_keyboards_payload(), id=prof["id"], activated=follow))
 
 
@@ -3678,9 +3767,7 @@ async def api_put_keyboard(request):
         prof = profiles.rename(prof, name=body.get("name"), note=body.get("note"))
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
-    _store_custom(prof)
-    if prof["id"] == _keymap_profile():
-        _profile_switched()
+    _store_custom(prof, after=_profile_switched if prof["id"] == _keymap_profile() else None)
     return web.json_response(_keyboards_payload())
 
 
@@ -3707,14 +3794,12 @@ async def api_delete_keyboard(request):
     if err:
         return err
     was_active = pid == _keymap_profile()
-    _write_customs(lambda stored: stored.pop(pid, None))
-    (settings.get("keymaps") or {}).pop(pid, None)
-    if was_active:
-        settings["keyboard_profile"] = keymap.DEFAULT_PROFILE
-    save_settings()
+    with _saving("keyboard_profiles", "keymaps", "keyboard_profile", after=_profile_switched if was_active else None):
+        _set_customs({k: p for k, p in (settings.get("keyboard_profiles") or {}).items() if k != pid})
+        settings["keymaps"] = {k: m for k, m in (settings.get("keymaps") or {}).items() if k != pid}
+        if was_active:
+            settings["keyboard_profile"] = keymap.DEFAULT_PROFILE
     print(f"[keyboard] profile {pid} deleted", flush=True)
-    if was_active:
-        _profile_switched()
     return web.json_response(_keyboards_payload())
 
 
@@ -3741,15 +3826,16 @@ async def api_put_language(request):
         return web.json_response({"error": str(e)}, status=400)
     # no await from here on: read, write and announce in one step
     from keyboard import LAYOUTS
-    settings["language"] = lang
-    settings["keyboard_layout"] = lang        # kept in step: an older image (rollback) reads keyboard_layout
-    settings["keyboard_family"] = family
-    settings["keyboard_numpad"] = numpad
-    if keyboard:
-        keyboard.layout = LAYOUTS.get(lang, {})
-    save_settings()
+    # keyboard_layout is kept in step: an older image (rollback) reads it
+    new = {"language": lang, "keyboard_layout": lang, "keyboard_family": family, "keyboard_numpad": numpad}
+
+    def stands():
+        if keyboard:
+            keyboard.layout = LAYOUTS.get(lang, {})
+        _profile_switched()                   # letters, "Standard" and maybe the active profile changed
+    with _saving(*new, after=stands):
+        settings.update(new)
     print(f"[keyboard] language {lang}, standard = {_default_profile()}", flush=True)
-    _profile_switched()                       # letters, "Standard" and maybe the active profile changed
     return web.json_response(_keyboards_payload())
 
 
@@ -3797,9 +3883,9 @@ async def api_import_keyboard(request):
             skipped.append(kid)
         else:
             kept[kid] = action
-    _store_custom(prof)
-    settings.setdefault("keymaps", {})[prof["id"]] = kept
-    save_settings()
+    with _saving("keyboard_profiles", "keymaps"):
+        _set_customs(_customs_with(prof))
+        _set_keymap(prof["id"], kept)
     print(f"[keyboard] imported {prof['id']} ({len(kept)} key-map entries, {len(skipped)} skipped)", flush=True)
     return web.json_response(dict(_keyboards_payload(), id=prof["id"], imported=len(kept), skipped=skipped))
 
@@ -4501,9 +4587,6 @@ def _costs_summary(now=None):
 
 async def api_ai_costs(request):
     return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
-
-
-_UNSET = object()
 
 
 async def api_put_ai_costs_config(request):
@@ -6207,10 +6290,8 @@ async def api_put_blacklist(request):
     """Set blacklisted words for a letter."""
     letter = keymap.norm_letter(request.match_info["letter"])
     data = await request.json()
-    if "blacklist" not in settings:
-        settings["blacklist"] = {}
-    settings["blacklist"][letter] = data.get("words", [])
-    save_settings()
+    with _saving("blacklist"):
+        settings["blacklist"] = {**(settings.get("blacklist") or {}), letter: data.get("words", [])}
     return web.json_response({"ok": True})
 
 
@@ -6490,7 +6571,7 @@ def _reload_runtime():
 
 
 def create_app():
-    app = web.Application()
+    app = web.Application(middlewares=[_save_errors])
     # Status
     app.router.add_get("/api/events", api_sse)
     app.router.add_get("/api/status", api_get_status)

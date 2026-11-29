@@ -1,0 +1,255 @@
+"""A change that cannot be saved changes nothing (FUNK-111): not in memory, not in settings.json.
+
+server.py needs aiohttp; these tests run where aiohttp is present and are skipped elsewhere.
+"""
+import asyncio
+import copy
+import json
+import os
+import sys
+import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+
+pytest.importorskip("aiohttp")
+import profiles  # noqa: E402
+import server  # noqa: E402
+
+CUSTOM = profiles.duplicate(profiles.BUILTIN["acme-bk03"], "custom-k", "Meine")
+VOL = {"action": "func", "func": "volup"}
+
+
+class Req:
+    can_read_body = True
+    headers = {}
+
+    def __init__(self, body=None, query=None, **match):
+        self.body, self.query, self.match_info = body, query or {}, match
+
+    async def json(self):
+        return json.loads(json.dumps(self.body))
+
+
+def entry(i, word):
+    return {"id": i, "word": word, "enabled": True, "image": "", "tracks": {}}
+
+
+@pytest.fixture
+def st(monkeypatch, tmp_path):
+    st = {
+        "volume": 50, "active_set": "b", "mqtt": {"host": "h"}, "ai_prompts": {"sound": "TON"},
+        "sets": {
+            "a": {"name": "A", "letters": {"A": {"entries": [entry("e1", "Affe"), entry("e2", "Apfel")]}}, "numbers": {}},
+            "b": {"name": "B", "letters": {}},
+            "c": {"name": "C", "letters": {}, "track_order": [{"kind": "DE", "enabled": True}]},
+        },
+        "keyboard_profile": "custom-k", "keyboard_profiles": {"custom-k": copy.deepcopy(CUSTOM)},
+        "keymaps": {"custom-k": {"MUTE": dict(VOL)}}, "language": "de", "quiz": {}, "blacklist": {"A": ["Aal"]},
+    }
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(st))
+    monkeypatch.setattr(server, "settings", st)
+    monkeypatch.setattr(server, "SETTINGS_PATH", str(path))
+    monkeypatch.setattr(server, "_customs_cache", None)
+    monkeypatch.setattr(server, "_settings_write_mode", None)
+    monkeypatch.setattr(server, "current_volume", 50)
+    monkeypatch.setattr(server, "favorites", [])
+    monkeypatch.setattr(server, "cycle_index", {"A": 1})
+    monkeypatch.setattr(server, "last_letter", "A")
+    monkeypatch.setattr(server, "keyboard", type("K", (), {"layout": "before"})())
+    monkeypatch.setattr(server, "display", None)
+    monkeypatch.setattr(server, "events", [], raising=False)
+    monkeypatch.setattr(server, "sse_broadcast", lambda name, data: server.events.append((name, data)))
+    monkeypatch.setattr(server, "_reload_runtime", lambda: server.events.append(("reload", None)))
+    yield st
+    server._customs_cache = None
+
+
+def call(handler, req):
+    r = asyncio.run(server._save_errors(req, handler))      # as the app answers
+    return r.status, json.loads(r.body)
+
+
+def on_disk():
+    with open(server.SETTINGS_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+BUNDLE = profiles.export_bundle(profiles.BUILTIN["acme-bk03"], {"MUTE": dict(VOL)})
+
+WRITES = {
+    "settings": (server.api_put_settings, lambda: Req({"volume": 10, "mqtt": {"host": "x"}, "ai_prompts": {"sound": "NEU", "image": "BILD"}})),
+    "set new": (server.api_create_set, lambda: Req({"name": "Neu"})),
+    "set copy": (server.api_create_set, lambda: Req({"name": "Kopie", "duplicate_from": "a"})),
+    "set rename": (server.api_update_set, lambda: Req({"name": "X", "description": "Y"}, set_id="a")),
+    "set order": (server.api_update_set, lambda: Req({"track_order": [{"kind": "EN", "enabled": False}]}, set_id="c")),
+    "set delete": (server.api_delete_set, lambda: Req(set_id="a")),
+    "active set delete": (server.api_delete_set, lambda: Req(set_id="b")),
+    "set activate": (server.api_activate_set, lambda: Req(set_id="a")),
+    "letter": (server.api_put_letter, lambda: Req({"entries": [{"word": "Ast"}]}, set_id="a", letter="A")),
+    "letter of an empty set": (server.api_put_letter, lambda: Req({"entries": [{"word": "Ast"}]}, set_id="b", letter="A")),
+    "entry delete": (server.api_delete_entry, lambda: Req(set_id="a", letter="A", index="0")),
+    "number": (server.api_put_number, lambda: Req({"word": "eins"}, set_id="b", digit="1")),
+    "key": (server.api_put_keymap, lambda: Req({"action": "none"}, key_id="VOLUMEUP")),
+    "key changed": (server.api_put_keymap, lambda: Req({"action": "none"}, key_id="MUTE")),
+    "key reset": (server.api_delete_keymap, lambda: Req(key_id="MUTE")),
+    "keyboard activate": (server.api_activate_keyboard, lambda: Req(profile_id="pc-de")),
+    "keyboard copy": (server.api_duplicate_keyboard, lambda: Req({"name": "Zwei", "activate_if_active": True}, profile_id="custom-k")),
+    "keyboard rename": (server.api_put_keyboard, lambda: Req({"name": "Anders"}, profile_id="custom-k")),
+    "keyboard key": (server.api_put_keyboard_key, lambda: Req({"label": "M"}, profile_id="custom-k", slot="mute")),
+    "keyboard delete": (server.api_delete_keyboard, lambda: Req(profile_id="custom-k")),
+    "keyboard import": (server.api_import_keyboard, lambda: Req({"bundle": BUNDLE})),
+    "language": (server.api_put_language, lambda: Req({"language": "us", "family": "mac", "numpad": False})),
+    "quiz": (server.api_quiz_config, lambda: Req({"letters": ["A", "B"], "rounds": 5})),
+    "blacklist": (server.api_put_blacklist, lambda: Req({"words": ["Aal", "Ass"]}, letter="A")),
+    "blacklist of a new letter": (server.api_put_blacklist, lambda: Req({"words": ["Bau"]}, letter="B")),
+}
+
+
+@pytest.fixture(params=list(WRITES))
+def write(request):
+    handler, req = WRITES[request.param]
+    return lambda: call(handler, req())
+
+
+def test_every_write_works_and_is_saved(st, write):
+    before = json.dumps(st)
+    status, d = write()
+    assert status == 200, d
+    assert json.dumps(st) != before and on_disk() == st
+
+
+def full_disk(monkeypatch):
+    def no_space(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server.atomicwrite.os, "replace", no_space)
+
+
+def test_a_write_that_cannot_be_saved_changes_nothing(st, write, monkeypatch):
+    before, customs = json.dumps(st), json.dumps(server._custom_profiles())
+    full_disk(monkeypatch)
+    status, d = write()
+    assert (status, d) == (500, server._SAVE_FAILED)
+    assert json.dumps(st) == before                  # the order of the sets, too
+    assert json.dumps(on_disk()) == before
+    assert json.dumps(server._custom_profiles()) == customs
+    assert server.events == [] and server.keyboard.layout == "before" and server.current_volume == 50      # nothing is told
+    assert server.cycle_index == {"A": 1} and server.last_letter == "A"
+    assert os.listdir(os.path.dirname(server.SETTINGS_PATH)) == ["settings.json"]
+
+
+def test_a_save_that_fails_after_the_rename_is_taken_back(st, write, monkeypatch):
+    before = json.dumps(st)
+
+    def no_dir_fsync(folder):
+        raise OSError(5, "fsync of the directory failed")
+    monkeypatch.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)
+    assert write() == (500, server._SAVE_FAILED)
+    assert json.dumps(st) == before == json.dumps(on_disk())
+
+
+def test_a_change_that_cannot_be_taken_back_counts(st, write, monkeypatch):
+    before = json.dumps(st)
+
+    def no_dir_fsync(folder):
+        raise OSError(5, "fsync of the directory failed")
+    monkeypatch.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)
+    monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
+    assert write() == (500, server._SAVE_UNCERTAIN)
+    assert json.dumps(st) != before and on_disk() == st      # as after a restart
+
+
+def test_what_stands_is_told_even_if_the_save_reported_an_error(st, monkeypatch):
+    def no_dir_fsync(folder):
+        raise OSError(5, "fsync of the directory failed")
+    monkeypatch.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)
+    monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
+    assert call(server.api_activate_set, Req(set_id="a"))[0] == 500
+    assert server.events == [("active_set", {"active_set": "a", "name": "A"})] and server.cycle_index == {}
+    assert call(server.api_put_language, Req({"language": "us"}))[0] == 500
+    assert server.keyboard.layout != "before"
+
+
+def test_a_file_cut_off_by_a_full_disk_is_put_back(st, monkeypatch):
+    """A single-file mount is rewritten in place (FUNK-67): a full disk can cut it off there."""
+    before = json.dumps(st)
+    real, calls = server.atomicwrite.replace, []
+
+    def cut_off(path, payload, in_place=False):
+        calls.append(1)
+        if len(calls) == 1:
+            with open(path, "wb") as f:
+                f.write(payload[:20])
+            raise OSError(28, "No space left on device")
+        return real(path, payload, in_place=True)
+    monkeypatch.setattr(server.atomicwrite, "replace", cut_off)
+    assert call(server.api_put_settings, Req({"volume": 10})) == (500, server._SAVE_FAILED)
+    assert json.dumps(st) == before == json.dumps(on_disk())
+
+
+def test_an_error_in_the_change_itself_is_no_half_change(st):
+    before = json.dumps(st)
+    with pytest.raises(KeyError):
+        with server._saving("volume", (st["sets"]["a"], "name"), "new"):
+            st["volume"] = 1
+            st["sets"]["a"]["name"] = "X"
+            st["new"] = 1
+            raise KeyError("x")
+    assert json.dumps(st) == before == json.dumps(on_disk())
+
+
+# ── keys ─────────────────────────────────────────────────────────────────────
+
+def test_keys_work_and_are_remembered_by_the_next_save(st, monkeypatch):
+    with monkeypatch.context() as m:
+        full_disk(m)
+        server.change_volume(-10)
+        assert server.current_volume == 40 and ("volume", {"volume": 40}) in server.events
+        server._activate_next_set()
+        assert st["active_set"] == "c" and ("active_set", {"active_set": "c", "name": "C"}) in server.events
+        server.last_letter = "A"
+        server._toggle_favorite()
+        assert ("favorites", {"favorites": server.favorites}) in server.events and len(server.favorites) == 1
+        assert on_disk()["volume"] == 50 and on_disk()["active_set"] == "b"
+        # a page's failed write takes nothing of that back
+        assert call(server.api_put_keymap, Req({"action": "none"}, key_id="VOLUMEUP"))[0] == 500
+        assert st["volume"] == 40 and st["active_set"] == "c" and st["favorites"] == server.favorites
+    assert call(server.api_put_keymap, Req({"action": "none"}, key_id="VOLUMEUP"))[0] == 200
+    assert on_disk() == st and on_disk()["volume"] == 40 and on_disk()["active_set"] == "c"
+
+
+def test_a_key_press_during_a_failing_activation_is_not_taken_back(st, monkeypatch):
+    other = {}
+    real = server.save_settings
+
+    def save():
+        if threading.current_thread() is threading.main_thread():
+            other["t"] = threading.Thread(target=server._activate_next_set)       # the child presses "Nächstes Set"
+            other["t"].start()
+            other["t"].join(0.3)
+            other["waited"] = other["t"].is_alive()
+            raise OSError("disk full")
+        real()
+    monkeypatch.setattr(server, "save_settings", save)
+    assert call(server.api_activate_set, Req(set_id="a"))[0] == 500
+    other["t"].join(2)
+    assert other["waited"] and st["active_set"] == on_disk()["active_set"] and st["active_set"] != "b"
+
+
+# ── reading ──────────────────────────────────────────────────────────────────
+
+def test_a_set_and_a_letter_open_while_nothing_can_be_saved(st, monkeypatch):
+    for e in st["sets"]["a"]["letters"]["A"]["entries"]:
+        del e["id"]
+    full_disk(monkeypatch)
+    status, d = call(server.api_get_set, Req(set_id="a"))
+    ids = [e["id"] for e in d["letters"]["A"]["entries"]]
+    assert status == 200 and len(set(ids)) == 2
+    status, d = call(server.api_get_letter, Req(set_id="a", letter="A"))
+    assert status == 200 and [e["id"] for e in d["entries"]] == ids      # the same ones from now on
+
+
+def test_the_app_answers_with_the_reason(st):
+    assert server._save_errors in server.create_app().middlewares

@@ -730,6 +730,13 @@ Volume changes from the physical keyboard (+/- keys) are also persisted to setti
 
 A crash or power cut then leaves the old file or the new one, never a truncated one. A single-file bind mount cannot be renamed over (Linux answers `EBUSY`). In that case the file is rewritten in place with one write and fsync, and the process stays in that mode. The log says once which mode is in use: `[settings] settings.json is written atomically (temp file + rename)` or `… in place: …`. Temp files a crash left behind are removed at startup. The atomic mode needs the whole data folder mounted as `/data`, which hsb1 has done since FUNK-67 / OPS-701 (see DEPLOY.md).
 
+**A failed save changes nothing (FUNK-111).** Tested in `tests/test_server_saving.py`:
+- `save_settings()` puts the file back as it was if the write fails, also after the rename or halfway through an in-place write. If that is impossible it raises `_SaveUncertain`: the file may hold the new settings.
+- Requests change settings only inside `with _saving(...)`. It names the keys the body sets (`"keymaps"`, or `(dict, key)`). The body replaces these values and never changes one in place. If the save fails, the old values are put back and the `_save_errors` middleware answers 500 with the reason in German. After `_SaveUncertain` the change stands, and the answer says so. `after=` runs when the change stands: announcements and runtime state go there.
+- Key presses use `_keep()`: volume, next set and favorites always take effect. If they cannot be saved, the next save that works remembers them.
+- The entry editor and the generation jobs have their own undo in memory (FUNK-72, FUNK-75).
+- On the page, a set action says success only after a confirmed answer. Then the sets are read again. `setPick` is the set picked in the navigation; `activeSetId` is the one the device confirmed.
+
 ### Footer
 
 Shows the version, build SHA (first 7 chars) and GitHub repo link.

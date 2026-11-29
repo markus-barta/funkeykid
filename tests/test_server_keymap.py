@@ -29,8 +29,9 @@ def sv(monkeypatch):
     monkeypatch.setattr(server, "keyboard_seen", {})
     for f in ("_progress_key", "_progress_press"):
         monkeypatch.setattr(server, f, lambda *a, **k: None)
-    sv = type("S", (), {})()
-    sv.st, sv.map, sv.played, sv.events = st, st["keymaps"]["acme-bk03"], [], []
+    # the map as the server has it now: a write replaces it (FUNK-111)
+    sv = type("S", (), {"map": property(lambda self: st["keymaps"]["acme-bk03"])})()
+    sv.st, sv.played, sv.events = st, [], []
     monkeypatch.setattr(server, "sse_broadcast", lambda name, data: sv.events.append((name, data)))
     monkeypatch.setattr(server, "_handle_builtin", sv.played.append)
     monkeypatch.setattr(server, "_run_keymap_action", lambda kid, action: sv.played.append((kid, action)))
@@ -171,7 +172,8 @@ class Post:
 
 
 def apply(body, **query):
-    r = asyncio.run(server.api_apply_suggestions(Post(body, **(query or {"profile": "acme-bk03"}))))
+    req = Post(body, **(query or {"profile": "acme-bk03"}))
+    r = asyncio.run(server._save_errors(req, server.api_apply_suggestions))      # as the app answers
     return r.status, json.loads(r.body)
 
 
@@ -275,24 +277,11 @@ def test_a_failed_save_leaves_nothing_assigned(sv, disk, monkeypatch):
 
 
 def test_a_save_that_fails_after_the_rename_is_taken_back_on_disk_too(sv, disk, monkeypatch):
-    real = server.save_settings
-
-    def late():
-        real()
-        raise OSError(5, "fsync of the directory failed")
-    monkeypatch.setattr(server, "save_settings", late)
-    status, d = apply(shown(*BK03))
-    assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {} == disk()
-    # the restore's own directory fsync fails as well: the file is back, so nothing counts
-    monkeypatch.setattr(server, "save_settings", real)
-
     def no_dir_fsync(folder):
         raise OSError(5, "fsync of the directory failed")
-    with monkeypatch.context() as m:
-        m.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)
-        status, d = apply(shown(*BK03))
-        assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {} == disk()
-    monkeypatch.setattr(server, "save_settings", late)
+    monkeypatch.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)      # the restore's own one fails as well: the file is back
+    status, d = apply(shown(*BK03))
+    assert status == 500 and "nichts wurde geändert" in d["error"] and sv.map == {} == disk()
     # … and if that is impossible, memory says what the file says
     monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
     status, d = apply(shown("MUTE"))

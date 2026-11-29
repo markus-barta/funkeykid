@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T18:54:22Z",
+  "generated_at": "2026-11-29T20:58:45Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129185420.0.0.json",
+        "source": "release-notes/261129205842.0.0.json",
+        "snapshot_sha256": "8b7b7ec07aacc2a059ff5c3c70b13a39057de8a96da72916bb864c0360cd3f6a",
+        "captured_at": "2026-11-29T20:58:42Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-111",
+            "pill_en": "Honest saving errors",
+            "pill_de": "Ehrliche Speicherfehler",
+            "benefit_en": "If a change cannot be saved, for example because the storage is full, the page says so and everything stays as it was. The volume and set keys keep working.",
+            "benefit_de": "Kann eine Änderung nicht gespeichert werden, etwa weil der Speicher voll ist, sagt die Seite das und alles bleibt, wie es war. Die Tasten für Lautstärke und Set gehen trotzdem.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Honest saving errors",
+        "intro": ""
+      },
+      "version": "261129205842.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 48,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T20:58:42Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Honest saving errors",
+      "tickets": [
+        "FUNK-111"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129185420.0.0:release-notes/261129185420.0.0.json",
         "snapshot_sha256": "fd403ca47f7e76916f43633a86ed4541067c00812bd8c8028c15b0a55968eda9",
         "captured_at": "2026-11-29T18:54:20Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261129185420.0.0",
-      "tag": "",
+      "tag": "v261129185420.0.0",
       "release_channel": "stable",
       "release_sequence": 47,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T18:54:20Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T18:55:52Z",
       "published_at": null,
       "headline": "Media keys, one click",
       "tickets": [
         "FUNK-110"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "00b91fee472f30b5e4f2e17144d60e106f280735",
+          "subject": "feat: the prepared functions of the media keys in one click (FUNK-110) (#54)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-110"
+          ],
+          "at": "2026-11-29T19:55:46+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-110",
+              "pill_en": "Media keys, one click",
+              "pill_de": "Medientasten mit Klick",
+              "benefit_en": "The volume and media keys of the kids' keyboard can be given their functions with one click on the keyboard page.",
+              "benefit_de": "Die Lautstärke- und Medientasten der Kindertastatur bekommen auf der Tastatur-Seite mit einem Klick ihre Funktion.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "00b91fee472f30b5e4f2e17144d60e106f280735",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/00b91fee472f30b5e4f2e17144d60e106f280735",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3474,7 +3546,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129185420.0.0",
+    "base_version": "261129205842.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

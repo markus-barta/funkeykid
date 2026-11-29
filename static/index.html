@@ -3874,6 +3874,8 @@ function funkeykid() {
                    sundim: 'Helligkeit runter', sun: 'Helligkeit rauf', windows: 'Mission Control', mic: 'Mikrofon', moon: 'Mond',
                    touchid: 'Touch ID', doc: 'Dokument', home: 'Pos1', end: 'Ende' },
     kbReload() { return this.kbQueue(() => this._reload()); },
+    // the first load: whoever asks first gets it, a later one leaves what is selected and edited alone (FUNK-109)
+    kbEnsure() { return this.kbQueue(() => this.kbProfile ? true : this._reload()); },
     _getKeymap() { return this._getJson('/api/keymap', d => this._isObj(d) && typeof d.profile === 'string' && this._isObj(d.map)); },
     // Drawing, key map and profile list come from one reload and are installed together.
     async _reload() {
@@ -4180,7 +4182,7 @@ function funkeykid() {
       if (this.waitBusy) return;
       const n = this.pageNeed();
       this.waitBusy = true;
-      try { await (n === 'lib' ? this.libRetryNow() : n === 'quiz' ? this.loadQuiz() : n === 'kb' ? this.kbReload() : null); }
+      try { await (n === 'lib' ? this.libRetryNow() : n === 'quiz' ? this.loadQuiz() : n === 'kb' ? this.kbEnsure() : null); }
       finally { this.waitBusy = false; }
     },
     pageMeta() {
@@ -4241,7 +4243,7 @@ function funkeykid() {
       const my = ++this._fileUsageSeq;
       this._fileUsageBusy++;                 // the 10 s poll never overtakes a load that is still under way (FUNK-109)
       try {
-        const u = await this._getJson('/api/files/usage', d => this._isObj(d) && this._isObj(d.sounds) && this._isObj(d.images));
+        const u = await this._getJson('/api/files/usage', d => this._okUsage(d));
         if (my === this._fileUsageSeq) { this.files.usage = u; this.files.usageErr = ''; }
       } catch (err) { if (my === this._fileUsageSeq) this.files.usageErr = this._netErr(err); }
       finally { this._fileUsageBusy--; }
@@ -5919,7 +5921,7 @@ function funkeykid() {
       this._loadVersion();                   // not awaited: a version that hangs must not hold up the library (FUNK-109)
       await this.refresh();
       try { this.favorites = await this._getJson('/api/favorites', Array.isArray); } catch {}
-      await this.kbReload();                 // key map + keyboard drawing (FUNK-62/63)
+      await this.kbEnsure();                 // key map + keyboard drawing (FUNK-62/63)
       this.loadQuiz();                       // FUNK-39: a quiz may already run
       this.loadProgress();                   // FUNK-40
       this.connectSSE();
@@ -6109,8 +6111,11 @@ function funkeykid() {
     _isObj(d) { return !!d && typeof d === 'object' && !Array.isArray(d); },
     // the shapes the page relies on (FUNK-109): what does not fit never becomes data
     _okSet(d) {
-      return this._isObj(d) && !('error' in d) && Array.isArray(d.track_order) && (d.numbers == null || this._isObj(d.numbers))
-        && (d.letters == null || (this._isObj(d.letters) && Object.values(d.letters).every(c => this._isObj(c) && (c.entries == null || Array.isArray(c.entries)))));
+      const item = (e) => this._isObj(e) && (e.tracks == null || (this._isObj(e.tracks) && Object.values(e.tracks).every(x => x == null || this._isObj(x))))
+        && (e.backgrounds == null || Array.isArray(e.backgrounds));
+      const each = (m, ok) => m == null || (this._isObj(m) && Object.values(m).every(ok));
+      return this._isObj(d) && !('error' in d) && Array.isArray(d.track_order) && d.track_order.every(r => this._isObj(r) && typeof r.kind === 'string')
+        && each(d.numbers, item) && each(d.letters, c => this._isObj(c) && (c.entries == null || (Array.isArray(c.entries) && c.entries.every(item))));
     },
     _okSets(d) { return this._isObj(d) && Object.values(d).every(m => this._isObj(m) && typeof m.name === 'string'); },
     _okQuiz(d) {
@@ -6121,6 +6126,10 @@ function funkeykid() {
     _okDrawing(d) {
       return this._isObj(d) && typeof d.id === 'string' && d.width > 0 && d.height > 0 && Array.isArray(d.keys) && d.keys.length > 0
         && d.keys.every(k => this._isObj(k) && typeof k.slot === 'string' && typeof k.code === 'string' && [k.x, k.y, k.w, k.h].every(Number.isFinite));
+    },
+    _okUsage(d) {
+      const map = (m) => this._isObj(m) && Object.values(m).every(l => Array.isArray(l) && l.every(u => this._isObj(u) && typeof u.kind === 'string'));
+      return this._isObj(d) && map(d.sounds) && map(d.images);
     },
     _okCosts(d) {
       const per = (p) => this._isObj(p) && this._isObj(p.elevenlabs) && this._isObj(p.openrouter) && this._isObj(p.openrouter.by)
@@ -6169,7 +6178,7 @@ function funkeykid() {
     libRetryNow() { clearTimeout(this._libTimer); this._libTimer = null; return this.refresh(); },
     _libLate() {                             // what init() asked for in vain
       this._getJson('/api/favorites', Array.isArray).then(f => { this.favorites = f; }).catch(() => {});
-      if (!this.kbProfile) this.kbReload();
+      this.kbEnsure();
       if (this.appVersion === '?') this._loadVersion();
       this.loadQuiz(); this.loadProgress(); this.loadDiagnostics(); this.loadVoiceLangs(); this.loadOutdated(); this.loadCosts();
       if (this.tab === 'overview') this.loadDashboard();

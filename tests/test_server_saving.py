@@ -32,6 +32,13 @@ class Req:
         return json.loads(json.dumps(self.body))
 
 
+class Keyboard:
+    layout, device_name, debounce_seconds = "before", "ACME BK03", 0.8
+
+    def set_device(self, name):
+        pass
+
+
 def entry(i, word):
     return {"id": i, "word": word, "enabled": True, "image": "", "tracks": {}}
 
@@ -58,10 +65,11 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "favorites", [])
     monkeypatch.setattr(server, "cycle_index", {"A": 1})
     monkeypatch.setattr(server, "last_letter", "A")
-    monkeypatch.setattr(server, "keyboard", type("K", (), {"layout": "before"})())
+    monkeypatch.setattr(server, "keyboard", Keyboard())
     monkeypatch.setattr(server, "display", None)
     monkeypatch.setattr(server, "events", [], raising=False)
     monkeypatch.setattr(server, "sse_broadcast", lambda name, data: server.events.append((name, data)))
+    monkeypatch.setattr(server, "_reload_runtime_real", server._reload_runtime, raising=False)
     monkeypatch.setattr(server, "_reload_runtime", lambda: server.events.append(("reload", None)))
     yield st
     server._customs_cache = None
@@ -236,6 +244,46 @@ def test_a_key_press_during_a_failing_activation_is_not_taken_back(st, monkeypat
     assert call(server.api_activate_set, Req(set_id="a"))[0] == 500
     other["t"].join(2)
     assert other["waited"] and st["active_set"] == on_disk()["active_set"] and st["active_set"] != "b"
+
+
+def test_a_volume_key_during_a_settings_write_is_not_lost(st, monkeypatch):
+    other = {}
+    real = server.save_settings
+    monkeypatch.setattr(server, "_reload_runtime", server._reload_runtime_real)
+    for f in ("_keyboard_status", "_publish_keyboard_status"):
+        monkeypatch.setattr(server, f, lambda: {})
+
+    def save():
+        if threading.current_thread() is not threading.main_thread():
+            raise OSError("disk full")                 # the key's own save
+        if "t" not in other:
+            other["t"] = threading.Thread(target=server.change_volume, args=(-10,))
+            other["t"].start()
+            other["t"].join(0.3)
+            other["waited"] = other["t"].is_alive()
+        real()
+    monkeypatch.setattr(server, "save_settings", save)
+    assert call(server.api_put_settings, Req({"battery_low_threshold": 7}))[0] == 200
+    other["t"].join(2)
+    assert other["waited"] and server.current_volume == 40 == st["volume"]
+    assert [d for n, d in server.events if n == "volume"] == [{"volume": 40}]
+    # the volume itself is set by the page meanwhile: the key counts from there
+    other.clear()
+    assert call(server.api_put_settings, Req({"volume": 80}))[0] == 200
+    other["t"].join(2)
+    assert server.current_volume == st["volume"] == 70
+
+
+def test_mute_goes_to_zero_and_back(st, monkeypatch):
+    monkeypatch.setattr(server, "_muted_from", None)
+    monkeypatch.setattr(server, "stop_all_sounds", lambda: None)
+    server._toggle_mute()
+    assert server.current_volume == 0 == on_disk()["volume"]
+    server._toggle_mute()
+    assert server.current_volume == 50 == on_disk()["volume"]
+    server.change_volume(-60)
+    server._toggle_mute()
+    assert server.current_volume == 50                 # nothing muted: a volume that can be heard
 
 
 # ── reading ──────────────────────────────────────────────────────────────────

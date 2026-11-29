@@ -981,13 +981,19 @@ def play_sound(sound_file):
 
 
 def change_volume(delta):
+    _set_volume(lambda v: v + delta)
+
+
+def _set_volume(new):
+    """A key changes the volume: new(the volume now). One step with what a page's settings write sets (FUNK-111)."""
     global current_volume
-    current_volume = max(0, min(100, current_volume + delta))
-    _keep(volume=current_volume)
-    print(f"[volume] {current_volume}%", flush=True)
-    sse_broadcast("volume", {"volume": current_volume})
+    with _settings_write_lock:
+        level = current_volume = max(0, min(100, new(settings.get("volume", 100))))     # a page's write may be ahead of current_volume
+        _keep(volume=level)
+    print(f"[volume] {level}%", flush=True)
+    sse_broadcast("volume", {"volume": level})
     if display:
-        display.publish_volume(current_volume)
+        display.publish_volume(level)
 
 
 def _play_entry(key_name, entry, entry_index=0):
@@ -1316,12 +1322,16 @@ _muted_from = None            # volume before "Stumm" (func mute)
 def _toggle_mute():
     global _muted_from
     if current_volume > 0:
-        _muted_from = current_volume
         stop_all_sounds()          # a running paplay keeps its own volume: silence it now
-        change_volume(-current_volume)
-    else:
-        change_volume((_muted_from or 50) - current_volume)
-        _muted_from = None
+
+    def toggled(volume):
+        global _muted_from
+        if volume > 0:
+            _muted_from = volume
+            return 0
+        back, _muted_from = _muted_from or 50, None
+        return back
+    _set_volume(toggled)
 
 
 def _activate_next_set():
@@ -1978,7 +1988,7 @@ def _activate_set(set_id):
         global cycle_index, last_letter
         cycle_index = {}
         last_letter = None
-        _announce_active(set_id)
+        _announce_active(settings["active_set"])       # a key may have switched on meanwhile
     with _saving("active_set", after=stands):
         settings["active_set"] = set_id
 
@@ -6551,7 +6561,8 @@ def _slugify(text):
 
 def _reload_runtime():
     global current_volume
-    current_volume = settings.get("volume", 100)
+    with _settings_write_lock:              # a volume key comes before or after this, never in between
+        current_volume = settings.get("volume", 100)
     if keyboard:
         from keyboard import LAYOUTS
         keyboard.layout = LAYOUTS.get(_language(), {})

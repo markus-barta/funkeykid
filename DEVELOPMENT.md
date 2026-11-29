@@ -1135,7 +1135,7 @@ Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s 
 }
 ```
 
-Rendering lives in **`pixdcon/scenes/pixoo/funkeykid.js`**:
+Rendering lives in **`scene/funkeykid.js`** (see § Pixoo scene):
 
 - `bar:true` payloads touch only the overlay state (`_volumeBar`, `_volumeBarAt`) so the letter-render path isn't polluted with "80 %" text once the overlay expires.
 - Overlay TTL **1.5 s**; a real letter/image payload cancels it instantly.

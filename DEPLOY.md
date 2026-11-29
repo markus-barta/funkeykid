@@ -97,7 +97,7 @@ The scene of pixoo-189 is `scene/funkeykid.js` in this repository (start screen,
   ssh mba@hsb1.lan 'bash -s' -- ghcr.io/markus-barta/funkeykid@sha256:<release digest> \
     "$(shasum -a 256 scene/funkeykid.js | cut -c1-64)" < scripts/deploy_scene.sh
   ```
-- **Roll back** with the same command, the previous release's digest and its scene's checksum; that works back to the first release with the scene in its image (FUNK-102). Before the FUNK-102 switch is confirmed, the way back is pixdcon's old path: the pixdcon project sets `scenes.funkeykid.path` back to `./scenes/pixoo/funkeykid.js` in `config.json`; its file and mounts stay until then. Tell MAC-OPS, as for a roll.
+- **Roll back** with the same command, the previous release's digest and its scene's checksum; that works back to the first release with the scene in its image (FUNK-102, 261129111306.0.0). pixdcon no longer has a copy of its own (removed 2026-11-29, pixdcon PR #47), so there is no older way back. Tell MAC-OPS, as for a roll.
 - **Pictures:** put images only into `~/docker/mounts/funkeykid/images/`; there is no second copy. pixdcon caches decoded pictures per process, so after *replacing* one under the same name restart the instance that drives pixoo-189: `ssh mba@hsb1.lan "docker restart pixdcon2-edge"`. A new name shows at once.
 - **pixdcon itself** (controller, drivers, fonts, home scenes) goes through pixdcon's own CI and is digest-pinned in nixcfg. When that pin moves, set `scene/PIXDCON2_IMAGE` to the same reference, so CI tests the scene against the runtime that runs it.
 

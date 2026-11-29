@@ -53,6 +53,28 @@ def test_real_letter_and_digit_presses_count(lp):
     assert (session["keys"], session["presses"]) == (7, 3)
 
 
+def test_the_scissors_key_is_no_press_of_x(lp, monkeypatch):
+    # FUNK-107: the BK03's scissors, copy and paste keys send META+X/C/V and play that letter's content
+    for key in "XCV":
+        server.handle_key(key, key, ("LEFTMETA",))
+        server.handle_key(key, key, ("LEFTCTRL",))
+    assert presses(lp) == {} and lp.played == ["X", "X", "C", "C", "V", "V"]
+    (session,) = lp.export()[1]["sessions"]
+    assert (session["keys"], session["presses"]) == (6, 0)                        # the child did play
+    server.handle_key("X", "X")                                                   # the letter itself
+    server.handle_key("B", "B", ("LEFTMETA",))                                    # a combination that is no key's
+    assert presses(lp) == {"X": 1, "B": 1}
+    # a plain key's entry that stands in for the scissors does not count either …
+    monkeypatch.setattr(server, "_active_keymap", lambda pid=None: {"X": {"action": "letter", "letter": "S"}})
+    server.handle_key("X", "X", ("LEFTMETA",))
+    assert presses(lp) == {"X": 1, "B": 1}
+    # … but a letter assigned to the scissors does, also by an entry for exactly this id
+    for kid in ("CUT", "META+X"):
+        monkeypatch.setattr(server, "_active_keymap", lambda pid=None, kid=kid: {kid: {"action": "letter", "letter": "S"}})
+        server.handle_key("X", "X", ("LEFTMETA",))
+    assert presses(lp) == {"X": 1, "B": 1, "S": 2}
+
+
 def test_test_keys_on_the_parent_page_do_not_count(lp):
     server.handle_key("A", "A", virtual=True)
     server.handle_key("ENTER", "ENTER", virtual=True)

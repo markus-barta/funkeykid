@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T15:07:02Z",
+  "generated_at": "2026-11-29T15:34:17Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129150700.0.0.json",
+        "source": "release-notes/261129153415.0.0.json",
+        "snapshot_sha256": "e7048c18b632c4d71852b9140d79bd9a59bb7e1916eee646c0bcd3454e0db610",
+        "captured_at": "2026-11-29T15:34:15Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-107",
+            "pill_en": "Truthful overview",
+            "pill_de": "Ehrliche Übersicht",
+            "benefit_en": "The overview and the quiz no longer count presses of the scissors, copy and paste keys as the letters X, C and V.",
+            "benefit_de": "Die Übersicht und das Quiz zählen die Schere-, Kopieren- und Einfügen-Taste nicht mehr als X, C und V.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Truthful overview",
+        "intro": ""
+      },
+      "version": "261129153415.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 44,
+      "state": "reserved",
+      "reserved_at": "2026-11-29T15:34:15Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Truthful overview",
+      "tickets": [
+        "FUNK-107"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129150700.0.0:release-notes/261129150700.0.0.json",
         "snapshot_sha256": "1489163b64e62db16922f194c3a0d51da0cd2eb2b4409bb7e6984c189a041b1e",
         "captured_at": "2026-11-29T15:07:00Z",
         "release_revision": 0,
@@ -31,30 +83,72 @@
         "intro": ""
       },
       "version": "261129150700.0.0",
-      "tag": "",
+      "tag": "v261129150700.0.0",
       "release_channel": "stable",
       "release_sequence": 43,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T15:07:00Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T15:09:46Z",
       "published_at": null,
       "headline": "Icon keys recognized",
       "tickets": [
         "FUNK-106"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "6ee5a12d90db5cb4aa2dc1f260e02886560a7c11",
+          "subject": "feat: the BK03's scissors, copy and paste keys are recognized in every mode (FUNK-106) (#50)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-106"
+          ],
+          "at": "2026-11-29T16:09:40+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-106",
+              "pill_en": "Icon keys recognized",
+              "pill_de": "Symboltasten erkannt",
+              "benefit_en": "The scissors, copy and paste keys of the kids' keyboard are recognized, so a sound or picture assigned to them in the keyboard picture plays.",
+              "benefit_de": "Die Schere-, Kopieren- und Einfügen-Taste der Kindertastatur wird erkannt. Ein Ton oder Bild, das ihr im Tastaturbild zugewiesen ist, wird abgespielt.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "d1eacb060a01a39d2a20ba1f7a914c9187823ba6",
+          "subject": "test: scene against pixdcon2 sha-8c198cb; docs after the split (FUNK-102) (#49)",
+          "type": "test",
+          "scope": "",
+          "tickets": [
+            "FUNK-102"
+          ],
+          "at": "2026-11-29T15:07:23+01:00",
+          "group": "other"
+        },
+        {
+          "commit": "b55bc5c99102bcd1000e656cf959a3eefaa6b1d3",
+          "subject": "test: the scene's contract tests come over from pixdcon (FUNK-102) (#48)",
+          "type": "test",
+          "scope": "",
+          "tickets": [
+            "FUNK-102"
+          ],
+          "at": "2026-11-29T13:21:02+01:00",
+          "group": "other"
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "6ee5a12d90db5cb4aa2dc1f260e02886560a7c11",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/6ee5a12d90db5cb4aa2dc1f260e02886560a7c11",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3164,7 +3258,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129150700.0.0",
+    "base_version": "261129153415.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

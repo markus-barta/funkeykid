@@ -1060,7 +1060,8 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
     has_content = bool(get_enabled_entries(key_name)) if action is None and len(key_name) <= 2 else False
     unassigned = keymap.is_unassigned(key_name, raw_key, action, has_content)
     # FUNK-106: META+X is the BK03's scissors key. Without an entry of its own the plain key
-    # answers (as before), but the scissors count as a key without its own effect.
+    # answers (as before), but the scissors count as a key without its own effect, not as the
+    # letter: no press of X in the progress and no answer in the quiz (FUNK-107).
     stand_in = code is not None and matched not in (kid, code)
     print(f"[key] handle_key({key_name}, raw={raw_key}, id={kid})"
           + (f" → keymap {matched}: {keymap.describe(action)}" if action else "")
@@ -1078,9 +1079,12 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
     if not virtual:                     # FUNK-42: any real key keeps the play session going
         _progress_key()
     if quiz_engine.active:              # FUNK-39: the quiz owns the keyboard while it runs
-        _quiz_key(key_name, action, virtual)
+        if stand_in:                    # FUNK-107: the scissors key is no answer "X"
+            quiz_engine.touch()
+        else:
+            _quiz_key(key_name, action, virtual)
         return
-    if not virtual:                     # FUNK-40: the child's presses; test keys do not count
+    if not virtual and not stand_in:    # FUNK-40: the child's presses; test keys and the scissors do not count
         _progress_press(key_name, action)
     if action is not None:
         _run_keymap_action(matched, action)

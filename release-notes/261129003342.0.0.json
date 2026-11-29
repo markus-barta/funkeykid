@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261129003342.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-29T00:33:42Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-98",
+      "pill_en": "Smoother on phones",
+      "pill_de": "Besser am Handy",
+      "benefit_en": "On a phone the AI request list fits the screen, small buttons are easier to tap, and the footer with the version is readable.",
+      "benefit_de": "Am Handy passt die Liste der KI-Anfragen auf den Bildschirm, kleine Schaltflächen lassen sich leichter tippen und die Fußzeile mit der Version ist lesbar.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

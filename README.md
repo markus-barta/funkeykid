@@ -83,7 +83,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 | `SPACE` | Stop all sounds |
 | `+` / `−` | Volume up / down (10 % steps) — publishes VU-meter overlay to the Pixoo |
 | `TAB` | Toggle favorite for the word heard last |
-| `SHIFT + 0–9` | Play favorite slot (1→slot 0, …, 0→slot 9) |
+| `SHIFT + 0–9` | Play the active set's 1st … 10th favorite (shown on the Letters page) |
 
 ## Data layout
 

@@ -33,7 +33,7 @@ def st(monkeypatch, tmp_path):
     sounds.mkdir()
     for f in ("hupe.mp3", "klick.mp3"):
         (sounds / f).write_bytes(b"x")
-    for name, value in {"settings": st, "SETTINGS_PATH": str(path), "_settings_write_mode": None, "favorites": [],
+    for name, value in {"settings": st, "SETTINGS_PATH": str(path), "_settings_write_mode": None,
                         "letter_place": {}, "cycle_index": {}, "last_letter": None, "flat_pos": -1, "_place_set": None,
                         "_heard": None, "number_cycle_index": {}, "last_number": None, "display": None,
                         "SOUNDS_DIR": str(sounds), "startup_time": 0, "keyboard": None, "current_volume": 50}.items():
@@ -43,6 +43,10 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "sse_broadcast", lambda name, data: server.events.append((name, data)))
     monkeypatch.setattr(server, "play_sound_sequence", lambda files, *a, **k: server.sounds.append(files))
     return st
+
+
+def favorite(word, n, letter="A", of_set="eins"):
+    return {"set": of_set, "letter": letter, "id": f"id-{word}", "entry_index": n}
 
 
 def press(*keys):
@@ -133,8 +137,7 @@ def test_words_without_ids(st):
     for letter in "AB":
         for e in words_of(st, letter):
             del e["id"]
-    assert press("RIGHT", "RIGHT", "ENTER", "LEFT", "A", "B", "A", "TAB") == ["Affe", "Apfel", "Apfel", "Affe", "Apfel", "Ball", "Apfel"]
-    assert server.favorites == [{"letter": "A", "entry_index": 1}]
+    assert press("RIGHT", "RIGHT", "ENTER", "LEFT", "A", "B", "A") == ["Affe", "Apfel", "Apfel", "Affe", "Apfel", "Ball", "Apfel"]
 
 
 def test_a_set_without_words(st):
@@ -247,10 +250,10 @@ def test_a_number_pressed_before_the_switch_is_told(st):
 # ── Favoriten ────────────────────────────────────────────────────────────────
 
 def test_tab_marks_the_word_that_was_heard(st):
-    press("A", "A", "TAB")
-    assert server.favorites == [{"letter": "A", "entry_index": 1}] == st["favorites"]
-    press("B", "SHIFT_1", "TAB")                        # heard: the favorite
-    assert server.favorites == []
+    assert press("A", "A", "TAB") == ["Affe", "Apfel", "Apfel: Favorit 1"]
+    assert st["favorites"] == [favorite("Apfel", 1)]
+    assert press("B", "SHIFT_1", "TAB") == ["Ball", "Apfel", "Apfel: kein Favorit mehr"]      # heard: the favorite
+    assert st["favorites"] == []
 
 
 def test_a_favorite_is_the_place(st):
@@ -267,13 +270,13 @@ def test_tab_after_something_that_is_no_word_changes_nothing(st, heard):
     else:
         press(heard)
     assert press("TAB") == ["Nur Wörter werden Favorit"]
-    assert server.favorites == [] and [name for name, _ in server.events] == ["keypress"]
+    assert st["favorites"] == [] and [name for name, _ in server.events] == ["keypress"]
 
 
 def test_tab_counts_the_words_that_are_on(st):
     words_of(st, "A")[0]["enabled"] = False
     press("A", "A", "TAB")
-    assert server.favorites == [{"letter": "A", "entry_index": 1}]
+    assert st["favorites"] == [favorite("Auto", 1)]
     assert press("B", "SHIFT_1") == ["Ball", "Auto"]
 
 
@@ -328,7 +331,7 @@ def two_sets_with_tracks(st):
         s["track_order"] = [{"kind": k, "enabled": k == kind} for k in ("FX", "DE", "EN")]
         for e in (s["letters"]["A"]["entries"][0], s["numbers"]["5"]):
             e["tracks"] = {"DE": {"file": "hupe.mp3", "enabled": True}, "EN": {"file": "klick.mp3", "enabled": True}}
-    server.favorites.append({"letter": "A", "entry_index": 0})
+    st["favorites"] = [favorite("Affe", 0)]
 
 
 PRESSES = pytest.mark.parametrize("key, before, word", [
@@ -398,7 +401,7 @@ def test_a_set_deleted_as_a_press_looks_for_it(st, monkeypatch, key, words):
 def test_the_active_set_does_not_exist(st):
     st["active_set"] = "weg"                            # the first one counts
     assert press("A", "A", "ENTER", "RIGHT", "5", "ENTER", "B", "TAB", "SHIFT_1") == [
-        "Affe", "Apfel", "Apfel", "Auto", "fünf/5a.png", "fünf/5a.png", "Ball", "Ball"]
+        "Affe", "Apfel", "Apfel", "Auto", "fünf/5a.png", "fünf/5a.png", "Ball", "Ball: Favorit 1", "Ball"]
     key_action({"action": "sound", "file": "hupe.mp3"})
     server.sounds.clear()
     press("ENTER")

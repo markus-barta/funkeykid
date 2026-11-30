@@ -333,6 +333,17 @@
     .ui-mtop, .ui-bnav { display: none; }
 
     /* Buchstaben */
+    .ui-favs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 18px; }
+    .ui-favs h3 { font-size: 13px; font-weight: 650; color: var(--ui-tx2); margin: 0 4px 0 0; }
+    .ui-favs ul { display: contents; list-style: none; }
+    .ui-favs li { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--ui-line2); border-radius: 12px; background: var(--ui-s2); }
+    .ui-favs li.off { opacity: .6; }
+    .ui-favs .w { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 38px; padding: 0 4px 0 8px; border-radius: 11px; font-size: 13.5px; color: var(--ui-tx); background: none; border: 0; cursor: pointer; }
+    .ui-favs .w:hover { background: rgba(255,255,255,.05); }
+    .ui-favs .w img { width: 24px; height: 24px; border-radius: 6px; image-rendering: pixelated; }
+    .ui-favs kbd { font: 650 11.5px/1 var(--ui-round); color: var(--ui-tx2); background: var(--ui-s3); border-radius: 6px; padding: 5px 6px; white-space: nowrap; }
+    .ui-favbtn.on { color: #f7c948; }
+    .ui-favbtn.on svg { fill: currentColor; }
     .ui-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
     .ui-seg { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--ui-s2); border: 1px solid var(--ui-line); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
     .ui-seg button { height: 32px; padding: 0 13px; border-radius: 9px; font-size: 13px; font-weight: 600; color: var(--ui-tx2); background: none; border: 0; cursor: pointer; white-space: nowrap; }
@@ -1115,6 +1126,23 @@
                   :disabled="fillBusy" @click="fillStart(fill?.mode || 'missing')" x-text="fill?.status === 'done' ? 'Nochmal versuchen' : 'Weiter'"></button>
           <button type="button" class="ui-ibtn" x-show="!fillRunning()" @click="fillHidden = fill.id" aria-label="Meldung schließen" x-html="ui.ic.x"></button>
         </div>
+      </div>
+      <!-- FUNK-117: the words that Tab (or the star in the editor) marked, and the key that plays each -->
+      <div class="ui-favs" x-show="favRows().length" x-cloak role="group" aria-labelledby="favs-h">
+        <h3 id="favs-h" title="Tab macht das zuletzt gehörte Wort zum Favoriten, Umschalt + Ziffer spielt ihn.">Favoriten</h3>
+        <ul>
+          <template x-for="f in favRows()" :key="f.letter + f.id">
+            <li :class="!f.e.enabled && 'off'">
+              <button type="button" class="w" @click="openEditor(f.letter, f.set, f.id)" :title="favTitle(f)" :aria-label="favTitle(f) + ', bearbeiten'">
+                <kbd x-text="favKey(f.n)"></kbd>
+                <template x-if="f.e.image"><img :src="thumb(f.e.image, 160)" alt="" loading="lazy"></template>
+                <span class="ui-trunc" x-text="f.e.word || f.letter"></span>
+              </button>
+              <button type="button" class="ui-ibtn sm" :disabled="!!favBusy[favId(f)]" @click="favSet(f, f.e.word, false)"
+                      :aria-label="'„' + (f.e.word || f.letter) + '“ ist kein Favorit mehr'" title="Kein Favorit mehr" x-html="ui.ic.x"></button>
+            </li>
+          </template>
+        </ul>
       </div>
       <div class="ui-grid">
         <template x-for="letter in letterAlphabet().filter(l => letterFilterOk(l, ui.letterFilter))" :key="letter">
@@ -2746,6 +2774,8 @@
                         <label class="ui-sr" for="edWord">Wort</label>
                         <input id="edWord" class="ui-wordinp" x-model="e.word" @input="edText(e, 'word')" @change="edText(e, 'word', true)" maxlength="60"
                                :style="'color:' + (e.enabled ? 'var(--ui-tx)' : 'var(--ui-tx3)')">
+                        <button type="button" class="ui-ibtn ui-favbtn" x-show="!edNum()" :class="edFavOn(e) && 'on'" :aria-pressed="edFavOn(e) ? 'true' : 'false'"
+                                :disabled="!!favBusy[favId(edFav(e))]" @click="favSet(edFav(e), e.word, !edFavOn(e))" aria-label="Favorit" :title="edFavTitle(e)" x-html="ui.ic.star"></button>
                         <label class="ui-switch" x-show="!edNum()"><input type="checkbox" role="switch" :checked="e.enabled"
                                @change="edSet(e, { enabled: $event.target.checked }, $event.target.checked ? '„' + e.word + '“ ist wieder an' : '„' + e.word + '“ ist aus')"><span class="tr"></span><span x-text="e.enabled ? 'Aktiv' : 'Aus'"></span></label>
                         <div style="position:relative" x-show="!edNum()" x-data="{ m: false }" @click.outside="m = false" @keydown.escape.stop="m = false">
@@ -3263,6 +3293,7 @@ const FK_UI = {
   ic: {
     play: FK_I('M6 4.8c0-.8.9-1.3 1.6-.9l11.6 6.4c.7.4.7 1.4 0 1.8L7.6 20.5c-.7.4-1.6-.1-1.6-.9V4.8Z'),
     pause: FK_I('M15.75 5.25v13.5m-7.5-13.5v13.5'),
+    star: FK_I('M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z'),
     sparkle: FK_I('M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z'),
     photo: FK_I('m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Z'),
     upload: FK_I('M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5'),
@@ -3364,7 +3395,7 @@ function funkeykid() {
     fileFilters: [{ id: 'all', label: 'Alle' }, { id: 'used', label: 'Benutzt' }, { id: 'unused', label: 'Unbenutzt' }],
     integrations: { elevenlabs: null, openrouter: null },
     integrationsLoading: false,
-    favorites: [],
+    favs: { boot: '', rev: -1, list: [] }, favBusy: {}, _favTimer: null,      // FUNK-117
 
     // ── Quiz (FUNK-39): one queue for every quiz request; state installs only from a newer rev ──
     quiz: { boot: '', rev: -1, active: false, phase: 'idle', session: null, question: null, last: null,
@@ -4761,6 +4792,64 @@ function funkeykid() {
         run: op => this._edWrite('PATCH', this._edUrl(setId, L, '/entries/' + encodeURIComponent(id)), op.body)() });
     },
 
+    // ── favorites (FUNK-117): words of a set; Shift + digit plays the active set's n-th ──
+    favInstall(d) {
+      if (!d || !Array.isArray(d.favorites) || typeof d.rev !== 'number') return false;
+      if (d.boot === this.favs.boot && d.rev < this.favs.rev) return true;       // a late answer
+      this.favs = { boot: d.boot, rev: d.rev, list: d.favorites };
+      return true;
+    },
+    async loadFavs() {
+      clearTimeout(this._favTimer);
+      try {
+        this.favInstall(await this._getJson('/api/favorites', d => d && Array.isArray(d.favorites) && typeof d.rev === 'number'));
+      } catch { clearTimeout(this._favTimer); this._favTimer = setTimeout(() => this.loadFavs(), 5000); }
+    },
+    favId(f) { return f.set + '|' + f.letter + '|' + f.id; },
+    // the active set's, with their word as the page knows it; one whose word is gone has no key
+    favRows() {
+      const out = [];
+      for (const f of this.favs.list) {
+        if (f.set !== this.activeSetId) continue;
+        const e = this.getEntries(f.letter).find(x => x.id === f.id);
+        if (e) out.push({ set: f.set, letter: f.letter, id: f.id, e, n: out.length + 1 });
+      }
+      return out;
+    },
+    favKey(n) { return n > 10 ? '–' : '⇧ ' + n % 10; },
+    favTitle(f) {
+      const w = `„${f.e.word || f.letter}“`;
+      if (f.n > 10) return `${w}: kein Platz mehr (10 Favoriten)`;
+      return f.e.enabled ? `Umschalt + ${f.n % 10} spielt ${w}` : `Umschalt + ${f.n % 10}: ${w} ist aus`;
+    },
+    edFav(e) { return { set: this.ed ? this.ed.setId : '', letter: this.ed ? this.ed.L : '', id: e.id }; },
+    edFavOn(e) { const k = this.favId(this.edFav(e)); return this.favs.list.some(f => this.favId(f) === k); },
+    edFavTitle(e) {
+      if (!this.edFavOn(e)) return 'Zum Favoriten machen';
+      const k = this.favId(this.edFav(e)), r = this.favRows().find(f => this.favId(f) === k);
+      return r && r.n <= 10 ? `Favorit: Umschalt + ${r.n % 10}` : 'Favorit';
+    },
+    // through the editor's queue: after the word itself was written
+    favSet(f, word, on, at, quiet) {
+      const fav = { set: f.set, letter: f.letter, id: f.id }, k = this.favId(fav), w = `„${word || fav.letter}“`;
+      if (this.favBusy[k]) return;
+      this.favBusy = { ...this.favBusy, [k]: true };
+      const write = this._edWrite('PUT', '/api/sets/' + encodeURIComponent(fav.set) + '/favorites', { letter: fav.letter, id: fav.id, on, at }, r => {
+        if (!r) { this.showToast(`${w} gibt es nicht mehr.`, 'error'); return; }
+        this.favInstall(r);
+        if (quiet) return;
+        const was = r.at;
+        this._edPushUndo(() => this.favSet(fav, word, !on, was === null ? undefined : was, true));
+        const row = this.favRows().find(x => this.favId(x) === k);
+        this.showToast(on ? `${w} ist Favorit` + (row && row.n <= 10 ? ` (Umschalt + ${row.n % 10})` : '') : `${w} ist kein Favorit mehr`, 'success', true);
+      });
+      this._edEnqueue({ type: 'fav', run: async () => {
+        const r = await write();
+        if (r !== false) { const { [k]: _, ...rest } = this.favBusy; this.favBusy = rest; }
+        return r;
+      } });
+    },
+
     // ── open, switch, close, load ──
     openEditor(L, setId, sel) {
       setId = setId || this.activeSetId;
@@ -6019,7 +6108,7 @@ function funkeykid() {
       setInterval(() => { if (document.visibilityState === 'visible' && this.pageWait() && this.pageNeed() !== 'lib') this.pageRetry(); }, 5000);
       this._loadVersion();                   // not awaited: a version that hangs must not hold up the library (FUNK-109)
       await this.refresh();
-      try { this.favorites = await this._getJson('/api/favorites', Array.isArray); } catch {}
+      this.loadFavs();                       // FUNK-117
       await this.kbEnsure();                 // key map + keyboard drawing (FUNK-62/63)
       this.loadQuiz();                       // FUNK-39: a quiz may already run
       this.loadProgress();                   // FUNK-40
@@ -6054,6 +6143,7 @@ function funkeykid() {
         opened = performance.now();
         this.loadQuiz(); this.loadProgress(); if (this.tab === 'overview') this.loadDashboard();
         this.loadCosts();                    // FUNK-52: another page may have spent meanwhile
+        this.loadFavs();                     // FUNK-117
         // FUNK-72: job ends and letter changes may have been missed while disconnected
         this.loadJobs().then(() => { for (const id of Object.keys(this.edJobs)) if (this.genJobs[id]) this._edJobEnded(this.genJobs[id]); });
         if (this.ed && !this.ed.loading) this._edRefreshSoon();
@@ -6182,7 +6272,7 @@ function funkeykid() {
         }
       });
       es.addEventListener('favorites', (e) => {
-        this.favorites = JSON.parse(e.data).favorites || [];
+        this.favInstall(JSON.parse(e.data));
       });
       es.addEventListener('quiz', (e) => this._quizEvent(JSON.parse(e.data)));
       es.addEventListener('progress', (e) => { this._progInstall(JSON.parse(e.data)); this.dashSchedule(); });
@@ -6291,7 +6381,7 @@ function funkeykid() {
     },
     libRetryNow() { clearTimeout(this._libTimer); this._libTimer = null; return this.refresh(); },
     _libLate() {                             // what init() asked for in vain
-      this._getJson('/api/favorites', Array.isArray).then(f => { this.favorites = f; }).catch(() => {});
+      this.loadFavs();
       this.kbEnsure();
       if (this.appVersion === '?') this._loadVersion();
       this.loadQuiz(); this.loadProgress(); this.loadDiagnostics(); this.loadVoiceLangs(); this.loadOutdated(); this.loadCosts();

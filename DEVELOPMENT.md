@@ -824,12 +824,15 @@ To update images, put them only into `~/docker/mounts/funkeykid/images/`; pixdco
 
 ---
 
-## Favorites (v2.2+)
+## Favorites (v2.2+, words since FUNK-117)
 
 - **Tab key**: The word heard last becomes a favorite, or is none any more. After something that is no word (number, key sound, random sound) it changes nothing and says so (FUNK-116)
-- **Shift + 1…0**: Plays favorite 1…10; its word is the place from then on
-- Up to 10 favorites, persisted in `settings.json`
-- Favorites display in web UI (SSE `favorites` event)
+- **Shift + 1…0**: Plays the active set's favorite 1…10; its word is the place from then on
+- A favorite is a word of a set: `settings["favorites"]` is a list of `{set, letter, id, entry_index}`. `id` is the entry's id, so it stays its word through edits. `entry_index` (its place among the enabled words when it was marked) is only for releases before FUNK-117, which know a favorite by letter and that number; they run on the same list
+- Up to 10 of a set. One whose word is gone stays in the list and takes no place (undo, an earlier state or an import may bring the word back); a word that is off keeps its place and is silent. Of more than 100 in all, the oldest whose words are gone are dropped
+- `_migrate_favorites()` at start: those without an id become the words they point to now in the active set; saved with the next save
+- The list is replaced, never changed in place: by a key under `_settings_write_lock` (`_keep`), by a page in `_saving("favorites")`. Every change raises `_fav_rev` and sends the SSE event `favorites` with `{boot, rev, favorites}`; `GET /api/favorites` and the answer of the PUT carry the same, and a page keeps the newest
+- The Letters page shows them above the letters, with their keys (`favRows`: the page finds each word in its own copy of the set); the star in the word editor marks a word. Both write through the editor's queue (`favSet`), so a word just added exists by then; the answer of a removal says where it was (`at`), for the undo
 
 ---
 
@@ -988,7 +991,8 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | GET/PUT | `/api/blacklist/{letter}` | Get/set blacklisted words |
 | GET | `/api/jobs` | List generation jobs |
 | GET | `/api/ai-log` | AI request/response log (last 50) |
-| GET | `/api/favorites` | List favorites |
+| GET | `/api/favorites` | `{boot, rev, favorites: [{set, letter, id}]}` |
+| PUT | `/api/sets/{id}/favorites` | `{letter, id, on, at?}`: a word becomes a favorite of its set (in front of its at-th), or is none any more |
 | GET/POST | `/api/sounds` | List/upload sounds |
 | GET/POST | `/api/images` | List/upload images |
 | GET | `/ai/{path}` | Serve ai-generated files |

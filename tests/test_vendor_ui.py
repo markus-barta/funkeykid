@@ -59,3 +59,13 @@ def test_no_unpinned_files_in_the_vendor_folder():
             found.add(os.path.relpath(os.path.join(d, f), UI).replace(os.sep, "/"))
     expected = set(PINS) | {r + ".gz" for r in PINS} | {r.split("/")[0] + "/LICENSE" for r in PINS}
     assert found == expected
+
+
+def test_every_icon_the_page_uses_exists():
+    """x-html of an unknown one draws an empty button, without an error (FUNK-117)."""
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        page = f.read()
+    start = page.index("\n  ic: {")
+    have = set(re.findall(r"^    (\w+): ", page[start:page.index("\n  },", start)], re.M))
+    used = set(re.findall(r"\bui\.ic\.(\w+)", page))
+    assert len(used) > 20 and used <= have

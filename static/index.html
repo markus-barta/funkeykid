@@ -4760,7 +4760,9 @@ function funkeykid() {
     },
     edCur() { return this.ed && !this.ed.loading ? (this.ed.entries.find(x => x.id === this.ed.sel) || null) : null; },
     edOrder() {
-      const order = this.ed && Array.isArray(this.ed.trackOrder) && this.ed.trackOrder.length ? this.ed.trackOrder : ((this.activeSet && this.activeSet.track_order) || []);
+      // the active set's order is kept in one place, also for an editor that is open (FUNK-126); another set's came with its words
+      const own = this.ed && this.ed.setId !== this.activeSetId ? this.ed.trackOrder : null;
+      const order = own && own.length ? own : ((this.activeSet && this.activeSet.track_order) || []);
       const seen = new Set(), rows = [];
       for (const c of order) if (this.trackKinds.includes(c.kind) && !seen.has(c.kind)) { seen.add(c.kind); rows.push({ kind: c.kind, enabled: !!c.enabled }); }
       for (const k of this.trackKinds) if (!seen.has(k)) rows.push({ kind: k, enabled: false });
@@ -6460,7 +6462,7 @@ function funkeykid() {
         if (!this._setsGoing) this.setPick = setId;
         if (setData && ((rev0 === this._setWriteRev && !this._orderSaving && read > this._setShown) || moved)) {
           this._setShown = Math.max(read, this._setShown);
-          this._setShow(setData);
+          this.activeSet = setData;
         } else if (setData) this._scheduleSetReload();
         this.libErr = '';
         this.libOk = true;
@@ -7248,11 +7250,6 @@ function funkeykid() {
         this._previewAudio = null;
       }
     },
-    _setShow(data) {
-      this.activeSet = data;
-      // an open editor follows the order of its set, and only that: its words may be being edited (FUNK-126)
-      if (this.ed && !this.ed.loading && this.ed.setId === this.activeSetId) this.ed.trackOrder = JSON.parse(JSON.stringify(data.track_order));
-    },
     _scheduleSetReload(wait = 800) {
       clearTimeout(this._setReloadTimer);
       this._setReloadTimer = setTimeout(async () => {
@@ -7264,7 +7261,7 @@ function funkeykid() {
           if (sid !== this.activeSetId || read < this._setShown) return;       // a read that started later is shown already (FUNK-117)
           if (rev !== this._setWriteRev || this._orderSaving) { this._scheduleSetReload(); return; }   // a write came meanwhile
           this._setShown = read;
-          this._setShow(data);
+          this.activeSet = data;
           this.statesFresh();
         } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(Math.max(wait, 400) * 2, 30000)); }     // FUNK-111: not shown as saved until a read works
       }, wait);

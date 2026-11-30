@@ -4,8 +4,8 @@ A pure state machine, no I/O: the server injects playback, the display, the SSE
 broadcast, persistence and a scheduler, so every path is unit-tested
 (tests/test_quiz.py) without aiohttp, audio or a keyboard.
 
-Flow: ``start`` → a question (a random letter of the active set, never the same
-twice in a row; its word or sound is played) → the child presses a key →
+Flow: ``start`` → a question (a random letter of the active set that has not come
+in this round, see ``_still_to_come``; its word or sound is played) → the child presses a key →
 ``answer``:
 - right: the "right" jingle, then the letter's own entry; next question;
 - wrong: the "wrong" jingle and the question again, with the letter on the
@@ -128,6 +128,7 @@ class Quiz:
         self._sid = 0
         self._next_planned = None
         self._last_letter = None
+        self._came = set()             # what came in this round: letters, and (letter, word, image)
         self._shown = 0                # numbers the showings of a question: only the latest is renewed
         self._last_activity = now()
         self.boot = "%08x" % self._rng.getrandbits(32)   # a restart starts rev again: clients compare boot
@@ -186,7 +187,6 @@ class Quiz:
                 "questions": config["questions"], "asked": 0, "correct": 0, "first_try": 0,
                 "revealed": 0, "wrong": 0, "letters": {}, "started": self._wall(),
             }
-            self._last_letter = None
             self._last_activity = self._now()
             self._schedule(WATCH_SECONDS, self._on_watch, self._sid)
             self._next()
@@ -228,6 +228,7 @@ class Quiz:
                 if q["tries"] == 0:
                     s["first_try"] += 1
                 q["retry"] = False
+                self._came.update(q["came"])
                 self._result(q["letter"], True, q["tries"] == 0, origin)
                 self._set_phase("feedback")
                 self._show("right", q["letter"], q["word"], q["image"])
@@ -243,6 +244,7 @@ class Quiz:
                 self._play(["wrong", q["clip"]], self._done_cb(self._after_retry))
                 return "wrong"
             s["revealed"] += 1
+            self._came.update(q["came"])
             self._result(q["letter"], False, False, origin)
             self._set_phase("feedback")
             self._show("revealed", q["letter"], q["word"], q["image"])
@@ -263,17 +265,26 @@ class Quiz:
         pool = self._pool(s["config"]["letters"])
         if not pool:
             return self._finish("keine Buchstaben")
-        letters = sorted(pool)
+        letters = self._still_to_come(sorted(pool), lambda l: l)
         letter = self._rng.choice([l for l in letters if l != self._last_letter] or letters)
-        entry = self._rng.choice(pool[letter])
+        entry = self._rng.choice(self._still_to_come(pool[letter], lambda e: (letter, e["word"], e["image"])))
         s["asked"] += 1
         self.question = {"n": s["asked"], "letter": letter, "word": entry["word"], "image": entry["image"],
+                         "came": (letter, (letter, entry["word"], entry["image"])),
                          "clip": pick_clip(entry, s["mode"], self._rng), "files": list(entry["files"]),
                          "tries": 0, "reminders": 0, "retry": False}
         self._last_letter = letter
         self._set_phase("asking")
         self._show_question()
         self._ask()
+
+    def _still_to_come(self, items, key):
+        """The items that have not come in this round; a new round of them when all have (FUNK-122). Rounds go on
+        over several quizzes, and an item counts when its question has ended: a stopped one is still to come."""
+        left = [i for i in items if key(i) not in self._came]
+        if not left:
+            self._came.difference_update(key(i) for i in items)
+        return left or items
 
     def _open(self):
         """A question is up: the child may answer, or it is being played again after a wrong try."""

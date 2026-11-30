@@ -646,6 +646,7 @@
       font-size: 16px; font-weight: 750; cursor: pointer; }
     .ui-quiz-letters button:hover:not(:disabled) { border-color: var(--ui-pri-line); }
     .ui-quiz-letters button.on { background: var(--ui-pri); border-color: var(--ui-pri); color: #fff; }
+    .ui-btn-line[aria-pressed="true"] { background: var(--ui-pri); border-color: var(--ui-pri); color: #fff; }
     .ui-quiz-letters button.na { background: none; border-style: dashed; color: var(--ui-tx3); cursor: not-allowed; }
     .ui-quiz-hist { display: flex; flex-direction: column; }
     .ui-quiz-hist .row { display: grid; grid-template-columns: 130px 90px minmax(180px, 1fr) minmax(60px, auto) auto; align-items: center; gap: 12px;
@@ -1244,7 +1245,7 @@
         </div>
         <details class="ui-quiz-how">
           <summary>So funktioniert das Quiz</summary>
-          <p>Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal<span x-show="quiz.config.hint_letter">, und der Pixoo zeigt den gesuchten Buchstaben</span>; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird die Lösung gezeigt und gespielt.</p>
+          <p>Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal<span x-show="quiz.config.hint_letter">, und der Pixoo zeigt den gesuchten Buchstaben</span>; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird die Lösung gezeigt und gespielt. Jeder Buchstabe kommt einmal dran, bevor einer wiederkommt, auch über mehrere Quiz hinweg.</p>
           <p>Solange das Quiz läuft, antworten die Buchstabentasten, Enter wiederholt die Frage, die Leertaste stoppt den Ton und die Lautstärke geht; alle anderen Tasten sind still. Nach 5 Minuten ohne Taste endet das Quiz von selbst. Auf der Tastatur kann eine Taste die Funktion »Quiz starten/stoppen« bekommen (<button type="button" class="ui-link" @click="go('test')">Tastatur</button> → Tastenbelegung).</p>
         </details>
       </section>
@@ -1291,9 +1292,12 @@
         <section class="ui-card ui-scard" aria-labelledby="qz-let">
           <h3 id="qz-let"><span x-html="ui.ic.grid" aria-hidden="true"></span>Buchstaben
             <span class="ui-sp"></span>
+            <button type="button" class="ui-btn xs ui-btn-line" x-show="quizHard().length" :aria-pressed="quizHardOn() ? 'true' : 'false'"
+                    @click="quizSet({ letters: quizHardOn() ? [] : quizHard() })" x-text="'Schwere (' + quizHard().length + ')'"></button>
             <button type="button" class="ui-btn xs ui-btn-ghost" x-show="quiz.config.letters.length" @click="quizSet({ letters: [] })">Alle</button>
           </h3>
-          <p class="ui-hint" style="margin:-2px 0 8px" x-text="quizLettersLabel() + '. Antippen, um nur bestimmte abzufragen.'"></p>
+          <p class="ui-hint" style="margin:-2px 0 8px"><span x-text="quizLettersLabel() + '. Antippen, um nur bestimmte abzufragen.'"></span>
+            <span x-show="quizHard().length">„Schwere“: bei der letzten Frage nicht beim ersten Mal richtig.</span></p>
           <div class="ui-quiz-letters" role="group" aria-label="Buchstaben für das Quiz">
             <template x-for="l in quiz.alphabet" :key="l">
               <button type="button" :aria-pressed="quiz.config.letters.includes(l) ? 'true' : 'false'"
@@ -3825,6 +3829,12 @@ function funkeykid() {
       const chosen = this.quiz.config.letters;
       if (!chosen.length) return 'alle mit Wort oder Geräusch (' + n + ')';
       return chosen.length + ' gewählt: ' + chosen.join(' ');
+    },
+    // FUNK-122: asked before, and the last question not right at the first try (real keyboard only)
+    quizHard() { return this.quiz.alphabet.filter(l => this.quiz.available[l] && this.prog.letters[l]?.asked && !this.prog.letters[l].streak); },
+    quizHardOn() {
+      const hard = this.quizHard(), chosen = this.quiz.config.letters;
+      return hard.length > 0 && hard.length === chosen.length && hard.every(l => chosen.includes(l));
     },
     quizReadyLine() {                       // FUNK-92
       const c = this.quiz.config, modes = this.quiz.options.modes || {};

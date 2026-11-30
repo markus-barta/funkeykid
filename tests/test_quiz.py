@@ -390,3 +390,85 @@ def test_inactivity_ends_the_session():
     r.t += 1
     assert r.fire("_on_watch") and not r.quiz.active
     assert r.records[0]["reason"] == "inaktiv"
+
+
+# ── rounds: each letter and each word once before any comes again (FUNK-122) ──
+
+def _ask(r, n, stop_every=0, **cfg):
+    """n questions answered right, over several quizzes; what came: [(letter, word)]."""
+    came = []
+    while len(came) < n:
+        if not r.quiz.active:
+            r.start(questions=0, **cfg)
+        came.append((r.target, r.quiz.question["word"]))
+        r.quiz.answer(r.target)
+        if len(came) == n or (stop_every and len(came) % stop_every == 0):
+            r.quiz.stop()                                               # before the next question is up
+        else:
+            r.done()
+            r.fire("_next_if")
+    return came
+
+
+def _thirty():
+    return {l: [entry(f"{l}1"), entry(f"{l}2"), entry(f"{l}3")] for l in UNIVERSE}
+
+
+@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("stop_every", [0, 10, 7, 1])
+def test_every_letter_comes_once_before_any_comes_again(seed, stop_every):
+    r = Rig(pool=_thirty(), seed=seed)
+    letters = [l for l, _ in _ask(r, 90, stop_every)]
+    for i in range(0, 90, 30):
+        assert sorted(letters[i:i + 30]) == sorted(UNIVERSE)
+    assert all(a != b for a, b in zip(letters, letters[1:]))            # also from one round to the next
+    assert letters[:30] != letters[30:60]                               # a new order
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_every_word_of_a_letter_comes_once_before_it_comes_again(seed):
+    r = Rig(pool=_thirty(), seed=seed)
+    came = _ask(r, 180, 10)
+    for letter in UNIVERSE:
+        words = [w for l, w in came if l == letter]
+        assert len(words) == 6
+        assert len(set(words[:3])) == len(set(words[3:])) == 3
+
+
+def test_a_revealed_letter_has_come_a_stopped_one_has_not():
+    r = Rig(pool=_thirty(), seed=3)
+    r.start(questions=0)
+    revealed = r.target
+    for _ in range(qz.MAX_TRIES):
+        r.quiz.answer(r.wrong_letter())
+        r.done()
+    r.fire("_next_if")
+    stopped = r.target
+    r.quiz.answer(r.wrong_letter())                                     # one wrong try, then the parent stops it
+    r.quiz.stop()
+    letters = [l for l, _ in _ask(r, 29)]
+    assert revealed not in letters and stopped in letters
+    assert letters[0] != stopped
+
+
+def test_a_choice_of_letters_has_its_own_rounds_and_leaves_the_others():
+    r = Rig(pool=_thirty(), seed=5)
+    first = [l for l, _ in _ask(r, 10)]
+    chosen = [first[0], first[1], next(l for l in UNIVERSE if l not in first)]
+    some = [l for l, _ in _ask(r, 7, letters=chosen)]
+    assert some[0] == chosen[2]                                         # the one still to come
+    assert set(some[1:4]) == set(some[4:7]) == set(chosen)
+    rest = [l for l, _ in _ask(r, 19)]
+    assert sorted(rest) == sorted(set(UNIVERSE) - set(first) - {chosen[2]})
+
+
+def test_another_set_never_leaves_the_quiz_without_a_question():
+    r = Rig(pool={"A": [entry("affe")], "B": [entry("ball")]})
+    assert {l for l, _ in _ask(r, 2)} == {"A", "B"}
+    r.pool_data = {"A": [entry("apfel")], "C": [entry("clown")]}        # A and B have come, C has not
+    came = _ask(r, 3)
+    assert came[0] == ("C", "clown") and ("A", "apfel") in came
+    r.pool_data = {"A": [entry("apfel")]}
+    assert _ask(r, 2) == [("A", "apfel")] * 2
+    r.pool_data = {"A": [entry(""), entry("")]}                         # words without a text
+    assert _ask(r, 3) == [("A", "")] * 3

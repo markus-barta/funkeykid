@@ -839,7 +839,7 @@ Switching letters does NOT reset the cycle position. Example:
 - Press W → Wasser (idx 0)
 - Press W → Wal (idx 1)
 - Press A → Affe
-- Press W → Wind (idx 2, continues from where you left off)
+- Press W → Wal (idx 1, the word you left off at); W again → Wind (idx 2)
 
 Implemented via the `letter_place` dict (letter → the word played last) — never reset on letter change; a set switch drops it (`_new_place`).
 

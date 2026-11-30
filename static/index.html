@@ -1534,13 +1534,13 @@
         <p class="ui-faint">Funkeykid hebt die Sets von selbst auf: an jedem Tag, an dem sich etwas geändert hat, und vor jedem Löschen. „Zurückholen“ legt einen Stand als eigenes Set neben die anderen, ersetzt wird nichts.</p>
         <div class="ui-errbox" style="margin:0" role="alert" x-show="statesErr">
           <div>
-            <b x-text="states ? 'Frühere Stände nicht aktualisiert' : 'Frühere Stände nicht geladen'"></b>
+            <b x-text="!states ? 'Frühere Stände nicht geladen' : statesUnread ? 'Nicht alle früheren Stände geladen' : 'Frühere Stände nicht aktualisiert'"></b>
             <p x-text="statesErr"></p>
             <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" :disabled="statesBusy" @click="loadStates()" x-text="statesBusy ? 'Lade …' : 'Nochmal versuchen'"></button></div>
           </div>
         </div>
         <p class="ui-faint" x-show="!states && !statesErr">Lade …</p>
-        <p x-show="states && !states.length">Zurzeit gibt es keinen früheren Stand, der anders ist als jetzt.</p>
+        <p x-show="states && !states.length && !statesErr">Zurzeit gibt es keinen früheren Stand, der anders ist als jetzt.</p>
         <ul x-show="states && states.length">
           <template x-for="r in statesShown()" :key="r.id + '/' + r.set">
             <li>
@@ -6268,6 +6268,7 @@ function funkeykid() {
         else if (setData) this._scheduleSetReload();
         this.libErr = '';
         this.libOk = true;
+        this.statesFresh();                  // FUNK-114: what differs from now is another list
         if (this._libTries) { this._libTries = 0; this._libLate(); }
         return true;
       } catch (e) {
@@ -6738,7 +6739,7 @@ function funkeykid() {
           this._setWriteRev++;
           if (!this._orderPending) this._orderSaving = false;
         }
-        if (!failed) return;
+        if (!failed) { this.statesFresh(); return; }
         this.showToast('Reihenfolge nicht gespeichert: ' + failed, 'error');
         if (!this._orderPending) this._scheduleSetReload();     // back to what the device has (a later order still counts)
       });
@@ -6761,7 +6762,6 @@ function funkeykid() {
         try { const fresh = await this.refresh(); if (d) d.fresh = fresh === true; }
         finally { if (!--this._setsGoing) this.setPick = this.activeSetId; }
         if (error) this.showToast(what + ': ' + error, 'error');
-        if (this.tab === 'sets') this.loadStates();      // FUNK-114: what differs from now is another list
         return d;
       });
       this._setsQ = run.catch(() => {});
@@ -6874,7 +6874,7 @@ function funkeykid() {
     },
 
     // ── Earlier states of the sets (FUNK-114) ──
-    states: null, statesErr: '', statesBusy: false, statesAll: false, stateBusy: '', _statesAgain: false, STATES_FIRST,
+    states: null, statesErr: '', statesUnread: 0, statesBusy: false, statesAll: false, stateBusy: '', _statesAgain: false, STATES_FIRST,
     async loadStates() {                      // one read at a time; asked again meanwhile: once more
       if (this.statesBusy) { this._statesAgain = true; return; }
       this.statesBusy = true;
@@ -6885,11 +6885,13 @@ function funkeykid() {
           const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
           if (!res.ok || !Array.isArray(d?.rows)) throw new Error(d?.error || (res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status));
           this.states = d.rows;
-          this.statesErr = '';
-        } catch (err) { this.statesErr = this._netErr(err); }
+          this.statesUnread = d.unread || 0;
+          this.statesErr = d.unread ? (d.unread === 1 ? '1 Stand kann' : d.unread + ' Stände können') + ' gerade nicht gelesen werden.' : '';
+        } catch (err) { this.statesErr = this._netErr(err); this.statesUnread = 0; }
       } while (this._statesAgain);
       this.statesBusy = false;
     },
+    statesFresh() { if (this.tab === 'sets') this.loadStates(); },      // the sets changed, here or elsewhere
     statesShown() { return this.statesAll ? (this.states || []) : (this.states || []).slice(0, STATES_FIRST); },
     stateWhen(r) {
       const t = new Date(r.at * 1000).toLocaleString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -7020,6 +7022,7 @@ function funkeykid() {
           if (sid !== this.activeSetId) return;
           if (rev !== this._setWriteRev || this._orderSaving) { this._scheduleSetReload(); return; }   // a write came meanwhile
           this.activeSet = data;
+          this.statesFresh();
         } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(wait * 2, 30000)); }     // FUNK-111: not shown as saved until a read works
       }, wait);
     },

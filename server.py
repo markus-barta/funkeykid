@@ -103,6 +103,10 @@ def _publish_keyboard_status():
 # Per-letter cycling state: {letter: index} — persists across letter switches
 cycle_index = {}
 last_letter = None
+# Both belong to one set. A key press reads its words and moves the place under the lock, so a press
+# during a switch never carries the old set's place into the new one (FUNK-114 review).
+_place_lock = threading.Lock()
+_place_set = None            # that set (None: not known yet)
 # Per-digit background cycling state: {digit: bg_index}
 number_cycle_index = {}
 last_number = None
@@ -750,9 +754,10 @@ def _write_settings_bytes(payload):
         _settings_write_mode = mode
 
 
-def get_active_set():
-    """Return the active set's letters dict."""
-    set_id = settings.get("active_set", "")
+def get_active_set(set_id=None):
+    """Return the active set's letters dict (or that of set_id, read as the active one a moment ago)."""
+    if set_id is None:
+        set_id = settings.get("active_set", "")
     sets = settings.get("sets", {})
     if set_id in sets:
         return sets[set_id].get("letters", {})
@@ -762,26 +767,42 @@ def get_active_set():
     return {}
 
 
-def get_enabled_entries(letter):
+def get_enabled_entries(letter, set_id=None):
     """Get enabled entries for a letter in the active set."""
-    letters = get_active_set()
+    letters = get_active_set(set_id)
     letter_cfg = letters.get(letter, {})
     return [e for e in letter_cfg.get("entries", []) if e.get("enabled", True)]
 
 
-def _build_flat_playlist():
+def _new_place():
+    """The active set was switched: its words start from the beginning."""
+    global cycle_index, last_letter, _place_set
+    with _place_lock:
+        cycle_index, last_letter, _place_set = {}, None, settings.get("active_set", "")
+
+
+def _own_place(set_id):
+    """With _place_lock held: the place belongs to this set from now on. One of another set is dropped
+    (the switch is on its way to _new_place)."""
+    global cycle_index, last_letter, _place_set
+    if _place_set not in (None, set_id):
+        cycle_index, last_letter = {}, None
+    _place_set = set_id
+
+
+def _build_flat_playlist(set_id=None):
     """Build flat list of (letter, entry_index, entry) from A-Z, enabled entries only."""
-    letters = get_active_set()
+    letters = get_active_set(set_id)
     playlist = []
     for letter in sorted(letters.keys()):
-        for i, entry in enumerate(get_enabled_entries(letter)):
+        for i, entry in enumerate(get_enabled_entries(letter, set_id)):
             playlist.append((letter, i, entry))
     return playlist
 
 
-def _flat_pos_for(letter, entry_index=0):
+def _flat_pos_for(letter, entry_index=0, set_id=None):
     """Find flat playlist position for a given letter + entry index."""
-    playlist = _build_flat_playlist()
+    playlist = _build_flat_playlist(set_id)
     for i, (l, ei, _) in enumerate(playlist):
         if l == letter and ei == entry_index:
             return i
@@ -794,57 +815,53 @@ def _flat_pos_for(letter, entry_index=0):
 
 def _navigate_flat(delta):
     """Move through the flat playlist by delta (+1 = right, -1 = left). Wraps around."""
-    global flat_pos, last_letter, cycle_index
-    playlist = _build_flat_playlist()
-    if not playlist:
-        return
+    global flat_pos, last_letter
+    with _place_lock:
+        set_id = settings.get("active_set", "")
+        playlist = _build_flat_playlist(set_id)
+        if not playlist:
+            return
+        _own_place(set_id)
 
-    # If no position yet, start at beginning (right) or end (left)
-    if flat_pos < 0:
-        flat_pos = 0 if delta > 0 else len(playlist) - 1
+        # If no position yet, start at beginning (right) or end (left)
+        if flat_pos < 0:
+            flat_pos = 0 if delta > 0 else len(playlist) - 1
 
-    new_pos = (flat_pos + delta) % len(playlist)
-    flat_pos = new_pos
-    letter, entry_index, entry = playlist[flat_pos]
-    last_letter = letter
-    cycle_index[letter] = entry_index
+        new_pos = (flat_pos + delta) % len(playlist)
+        flat_pos = new_pos
+        letter, entry_index, entry = playlist[flat_pos]
+        last_letter = letter
+        cycle_index[letter] = entry_index
     _play_entry(letter, entry, entry_index)
 
 
 def _navigate_letter(delta):
     """Jump to next (+1) or previous (-1) letter's first entry. Wraps A↔Z."""
-    global flat_pos, last_letter, cycle_index
-    playlist = _build_flat_playlist()
-    if not playlist:
-        return
-
-    # Build ordered list of unique letters in the playlist
-    seen = set()
-    letter_order = []
-    for l, _, _ in playlist:
-        if l not in seen:
-            seen.add(l)
-            letter_order.append(l)
-
-    if not letter_order:
-        return
-
-    # Find current letter's position in the letter list
-    if last_letter in letter_order:
-        cur = letter_order.index(last_letter)
-    else:
-        cur = 0 if delta > 0 else len(letter_order) - 1
-
-    target_letter = letter_order[(cur + delta) % len(letter_order)]
-
-    # Jump to first entry of that letter
-    for i, (l, ei, entry) in enumerate(playlist):
-        if l == target_letter:
-            flat_pos = i
-            last_letter = l
-            cycle_index[l] = ei
-            _play_entry(l, entry, ei)
+    global flat_pos, last_letter
+    with _place_lock:
+        set_id = settings.get("active_set", "")
+        playlist = _build_flat_playlist(set_id)
+        if not playlist:
             return
+        _own_place(set_id)
+
+        # Build ordered list of unique letters in the playlist
+        letter_order = list(dict.fromkeys(l for l, _, _ in playlist))
+
+        # Find current letter's position in the letter list
+        if last_letter in letter_order:
+            cur = letter_order.index(last_letter)
+        else:
+            cur = 0 if delta > 0 else len(letter_order) - 1
+
+        target_letter = letter_order[(cur + delta) % len(letter_order)]
+
+        # Jump to first entry of that letter
+        i, (l, ei, entry) = next((i, p) for i, p in enumerate(playlist) if p[0] == target_letter)
+        flat_pos = i
+        last_letter = l
+        cycle_index[l] = ei
+    _play_entry(l, entry, ei)
 
 
 # Every stop and every new sequence bumps the generation: a sequence plays only while its
@@ -1223,7 +1240,7 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
 
 def _handle_builtin(key_name):
     """Today's built-in key behaviour (unchanged by FUNK-62)."""
-    global last_letter, cycle_index, favorites, flat_pos
+    global last_letter, favorites, flat_pos
 
     # Space = stop
     if key_name == "SPACE":
@@ -1275,23 +1292,26 @@ def _handle_builtin(key_name):
         _play_number(key_name)
         return
 
-    # Get enabled entries for this letter
-    entries = get_enabled_entries(key_name)
+    with _place_lock:
+        # Get enabled entries for this letter
+        set_id = settings.get("active_set", "")
+        entries = get_enabled_entries(key_name, set_id)
+        if entries:
+            _own_place(set_id)
+            # Position memory: advance index if same letter, keep position if returning
+            if key_name == last_letter:
+                idx = (cycle_index.get(key_name, 0) + 1) % len(entries)
+            else:
+                # Keep last position for this letter (don't reset!)
+                idx = cycle_index.get(key_name, 0) % len(entries)
+            cycle_index[key_name] = idx
+            last_letter = key_name
+            flat_pos = _flat_pos_for(key_name, idx, set_id)
 
     if not entries:
         if settings.get("random_sounds_enabled"):
             _play_random_sound()
         return
-
-    # Position memory: advance index if same letter, keep position if returning
-    if key_name == last_letter:
-        idx = (cycle_index.get(key_name, 0) + 1) % len(entries)
-    else:
-        # Keep last position for this letter (don't reset!)
-        idx = cycle_index.get(key_name, 0) % len(entries)
-    cycle_index[key_name] = idx
-    last_letter = key_name
-    flat_pos = _flat_pos_for(key_name, idx)
 
     _play_entry(key_name, entries[idx], idx)
 
@@ -1344,7 +1364,6 @@ def _toggle_mute():
 
 
 def _activate_next_set():
-    global cycle_index, last_letter
     with _settings_write_lock:              # never counted from a switch that is taken back (its save failed)
         sets = settings.get("sets", {})
         ids = list(sets)
@@ -1354,8 +1373,7 @@ def _activate_next_set():
         nxt = ids[(ids.index(cur) + 1) % len(ids)] if cur in ids else ids[0]
         name = sets[nxt].get("name", nxt)
         _keep(active_set=nxt)
-    cycle_index = {}
-    last_letter = None
+    _new_place()
     print(f"[keymap] next set → {nxt} ({name})", flush=True)
     sse_broadcast("active_set", {"active_set": nxt, "name": name})
     sse_broadcast("keypress", {"letter": "★", "word": name, "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
@@ -2051,12 +2069,12 @@ def _sets_day_tick(state, day, now):
 async def api_set_backups(request):
     """The kept sets that differ from now, newest first."""
     try:
-        states = await asyncio.get_running_loop().run_in_executor(None, set_backups.states)
+        states, unread = await asyncio.get_running_loop().run_in_executor(None, set_backups.read)
         now = {sid: setbackup.summary(_state_set(s)) for sid, s in (settings.get("sets") or {}).items()}
     except Exception as e:
         print(f"[sets] kept states not read: {e}", flush=True)
         return web.json_response({"error": "Die früheren Stände konnten nicht gelesen werden"}, status=500)
-    return web.json_response({"rows": setbackup.rows(states, now), "kept": len(states), "days": setbackup.KEEP_DAYS})
+    return web.json_response({"rows": setbackup.rows(states, now), "kept": len(states), "unread": unread})
 
 
 async def api_set_backup_restore(request):
@@ -2105,10 +2123,8 @@ def _missing_media(s):
 
 def _set_active(set_id):
     """The active-set state change, without saving."""
-    global cycle_index, last_letter
     settings["active_set"] = set_id
-    cycle_index = {}
-    last_letter = None
+    _new_place()
 
 
 def _announce_active(set_id):
@@ -2123,9 +2139,7 @@ def _activate_set(set_id):
 
 def _active_set_changed():
     """The active set was switched: its words start from the beginning, and the pages learn of it."""
-    global cycle_index, last_letter
-    cycle_index = {}
-    last_letter = None
+    _new_place()
     _announce_active(settings["active_set"])           # a key may have switched on meanwhile
 
 
@@ -6633,7 +6647,10 @@ def _free_media_name(base, ext, folders):
     """
     # a default base comes from a word: never a path, never hidden
     base = re.sub(r"[/\\\x00]+", "-", base).lstrip(".") or "file"
-    taken = _issued_media_names | _referenced_names() | set_backups.names()      # FUNK-114: nor a set brought back
+    kept = set_backups.names()                # FUNK-114: nor a set that may be brought back
+    if kept is None:                          # not all of them can be read now: a name that none of them has
+        kept, base = set(), f"{base[:MEDIA_NAME_MAX // 2]}-{uuid.uuid4().hex[:10]}"
+    taken = _issued_media_names | _referenced_names() | kept
 
     def candidate(n):   # at most MEDIA_NAME_MAX characters, suffix and extension included
         suffix = f"-{n}" if n > 1 else ""
@@ -6861,7 +6878,7 @@ def main():
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
 
     settings = load_settings()
-    threading.Thread(target=set_backups.states, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
+    threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
     _load_favorites()
     _progress_start()                        # FUNK-40
     set_count = len(settings.get("sets", {}))

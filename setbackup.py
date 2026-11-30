@@ -5,6 +5,7 @@ moment. It is never changed afterwards. server.py says when to keep one (at star
 before a set is deleted); this module writes, drops, reads and compares them. It knows nothing
 about settings.json: the caller passes the sets and holds whatever lock they need.
 """
+from collections import Counter
 import hashlib
 import json
 import os
@@ -26,16 +27,17 @@ def _digest(value):
 
 
 def summary(s):
-    """What a set holds, small enough to keep for every state: equal "sig" means equal sets."""
-    words, rest, total = {}, {k: v for k, v in s.items() if k not in ("letters", "numbers")}, 0
+    """What a set holds, small enough to keep for every state: equal "sig" means equal sets. An entry's id
+    is no content: a set from before ids (FUNK-72) equals the same set with them."""
+    words, rest = {}, {k: v for k, v in s.items() if k not in ("letters", "numbers")}
     letters = {}
     for letter, cfg in (s.get("letters") or {}).items():
         order = []
         for i, e in enumerate(cfg.get("entries") or []):
-            key = f"{letter}/{e.get('id') or i}"
-            words[key] = _digest(e)[:16]
-            order.append(key)
-            total += 1
+            digest = _digest({k: v for k, v in e.items() if k != "id"})[:16]
+            key = (letter, e.get("id") or i)
+            words[key if key not in words else (letter, i)] = digest
+            order.append(digest)
         letters[letter] = [order, {k: v for k, v in cfg.items() if k != "entries"}]
     numbers = {d: _digest(n)[:16] for d, n in (s.get("numbers") or {}).items()}
     files = set()
@@ -48,9 +50,8 @@ def summary(s):
             stack.extend(v)
         elif isinstance(v, str):
             files.add(v)
-    return {"name": s.get("name") if isinstance(s.get("name"), str) else "", "letters": len(letters), "total": total,
-            "words": words, "numbers": numbers, "rest": _digest([rest, letters]),
-            "sig": _digest([rest, letters, words, numbers]), "strings": files}
+    return {"name": s.get("name") if isinstance(s.get("name"), str) else "", "letters": len(letters),
+            "words": words, "numbers": numbers, "sig": _digest([rest, letters, numbers]), "strings": files}
 
 
 def changes(old, now):
@@ -58,7 +59,10 @@ def changes(old, now):
     gone: words of the old set that the set does not have now; added: the other way round."""
     a, b = old["words"], now["words"]
     both = a.keys() & b.keys()
-    out = {"gone": len(a.keys() - b.keys()), "added": len(b.keys() - a.keys()),
+    # what only one side has by its id may be the same word all the same (an entry from before ids)
+    gone = Counter((k[0], a[k]) for k in a.keys() - b.keys())
+    added = Counter((k[0], b[k]) for k in b.keys() - a.keys())
+    out = {"gone": sum((gone - added).values()), "added": sum((added - gone).values()),
            "changed": sum(1 for k in both if a[k] != b[k]),
            "numbers": sum(1 for d in old["numbers"].keys() | now["numbers"].keys()
                           if old["numbers"].get(d) != now["numbers"].get(d))}
@@ -77,7 +81,7 @@ def rows(states, now):
                 continue
             listed.add(s["sig"])
             out.append({"id": st["id"], "at": st["at"], "why": st["why"], "set": sid, "name": s["name"] or sid,
-                        "letters": s["letters"], "words": s["total"], "deleted": have is None,
+                        "letters": s["letters"], "words": len(s["words"]), "deleted": have is None,
                         "changes": changes(s, have) if have else None})
     return out
 
@@ -92,10 +96,10 @@ class SetBackups:
         self._read = {}                 # file name → what states() says about it (files never change)
 
     def _files(self):
-        """[(ms, why, name)], newest first."""
+        """[(ms, why, name)], newest first. Raises if the folder cannot be read."""
         try:
             names = os.listdir(self.folder)
-        except OSError:
+        except FileNotFoundError:
             return []
         found = ((m, n) for n in names for m in [_FILE.fullmatch(n)] if m)
         return sorted(((int(m[1]), m[2], n) for m, n in found), reverse=True)
@@ -117,16 +121,14 @@ class SetBackups:
             digest = _digest(sets)
             files = self._files()
             if why != "delete" and files and self._newest_digest(files) == digest:
+                self._prune()
                 return None
             ms = max(int(self._now() * 1000), files[0][0] + 1 if files else 0)     # the newest, whatever the clock did
             name = f"sets-{ms:013d}-{why}.json"
             payload = json.dumps({"at": ms / 1000, "why": why, "active_set": active, "sets": sets}, ensure_ascii=True)
             atomicwrite.replace(os.path.join(self.folder, name), payload.encode("ascii"))
             self._newest = (name, digest)
-            try:
-                self._prune()
-            except OSError as e:
-                self._log(f"[sets] old states not dropped: {e}", flush=True)
+            self._prune()
             return str(ms)
 
     def _newest_digest(self, files):
@@ -140,6 +142,13 @@ class SetBackups:
         return self._newest[1]
 
     def _prune(self):
+        """Drop what is too old. A failure is said and tried again next time."""
+        try:
+            self._drop_old()
+        except OSError as e:
+            self._log(f"[sets] old states not dropped: {e}", flush=True)
+
+    def _drop_old(self):
         files = self._files()
         since = (self._now() - KEEP_DAYS * 86400) * 1000
         keep = {f[2] for f in files[:KEEP_NEWEST]}
@@ -173,17 +182,23 @@ class SetBackups:
                     pass
 
     def states(self):
-        """Every readable state, newest first: {"id", "at", "why", "sets": {set id: summary}}."""
-        out = []
+        return self.read()[0]
+
+    def read(self):
+        """(every state, newest first: {"id", "at", "why", "sets": {set id: summary}}, how many cannot be read now).
+        Raises if the folder cannot be read. A damaged file has no sets: no set can be brought back from it."""
+        out, unread = [], 0
         for ms, why, name in self._files():
             with self._lock:
                 st = self._read.get(name)
             if st is None:
                 try:
                     data = self._load(name)
+                except FileNotFoundError:
+                    continue            # dropped meanwhile
                 except OSError as e:
-                    if not isinstance(e, FileNotFoundError):        # dropped meanwhile
-                        self._log(f"[sets] kept state {name} cannot be read now: {e}", flush=True)
+                    self._log(f"[sets] kept state {name} cannot be read now: {e}", flush=True)
+                    unread += 1
                     continue
                 except ValueError as e:
                     self._log(f"[sets] kept state {name} is damaged: {e}", flush=True)
@@ -198,12 +213,20 @@ class SetBackups:
                 with self._lock:
                     self._read[name] = st
             out.append(st)
-        return out
+        return out, unread
 
     def names(self):
-        """Every file name a kept state may refer to: such a name is not given to another file."""
+        """Every file name a kept state may refer to: such a name is not given to another file.
+        None if not every state can be read."""
+        try:
+            states, unread = self.read()
+        except OSError as e:
+            self._log(f"[sets] kept states cannot be read now: {e}", flush=True)
+            return None
+        if unread:
+            return None
         out = set()
-        for st in self.states():
+        for st in states:
             for s in st["sets"].values():
                 out |= s["strings"]
         return out

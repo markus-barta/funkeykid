@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -93,7 +94,7 @@ def test_a_clock_that_goes_back_keeps_the_order(kept, clock):
     clock.t = 1000.0                                    # no real-time clock yet
     assert kept.take({"a": a_set("A", "Aal")}, "a", "start")
     words = [list(s["sets"]["a"]["words"]) for s in kept.states()]
-    assert words == [["A/entry-Aal"], ["A/entry-Affe"]]
+    assert words == [[("A", "entry-Aal")], [("A", "entry-Affe")]]
     kept.take({"b": a_set("B")}, "b", "delete")
     assert len(kept._files()) == 3
 
@@ -179,9 +180,32 @@ def test_a_state_that_cannot_be_read_now_is_read_later(kept, clock, monkeypatch)
     kept.take({"a": a_set("A", "Affe")}, "a", "start")
     real = kept._load
     monkeypatch.setattr(kept, "_load", lambda name: (_ for _ in ()).throw(OSError(5, "I/O error")))
-    assert kept.states() == []
+    assert kept.read() == ([], 1) and kept.names() is None
     monkeypatch.setattr(kept, "_load", real)
-    assert len(kept.states()) == 1
+    assert len(kept.states()) == 1 and kept.read()[1] == 0 and kept.names() is not None
+
+
+def test_a_folder_that_cannot_be_read_is_not_an_empty_one(kept, clock, monkeypatch):
+    assert kept.read() == ([], 0) and kept.names() == set()         # none kept yet
+    kept.take({"a": a_set("A", "Affe")}, "a", "start")
+
+    def no(path):
+        raise OSError(5, "I/O error")
+    monkeypatch.setattr(setbackup.os, "listdir", no)
+    assert kept.names() is None
+    for reading in (kept.read, lambda: kept.get("1", "a"), lambda: kept.take({"a": a_set("A")}, "a", "delete")):
+        with pytest.raises(OSError):
+            reading()
+
+
+def test_old_states_go_also_while_nothing_changes(kept, clock):
+    sets = {"a": a_set("A", "Affe")}
+    for n in range(20):
+        clock.t += 1
+        kept.take(sets, "a", "delete")
+    clock.t += 31 * DAY
+    assert kept.take(sets, "a", "day") is None
+    assert len(kept._files()) == setbackup.KEEP_NEWEST
 
 
 def test_one_set_of_a_state(kept, clock):
@@ -229,6 +253,19 @@ def test_the_rest_of_a_set_counts_too(change):
     change(now)
     assert differ({"a": a_set("A", "Affe", "Aal")}, {"a": now})[0]["changes"] == \
         {"gone": 0, "added": 0, "changed": 0, "numbers": 0, "other": True}
+
+
+def test_an_entry_id_is_no_difference():
+    """Entries got their ids at a start (FUNK-72); a state kept before has none."""
+    a = a_set("A", "Affe", "Aal", "Aal")
+    for e in a["letters"]["A"]["entries"]:
+        e.pop("id")
+    now = a_set("A", "Affe", "Aal")
+    now["letters"]["A"]["entries"].append(entry("another", "Aal"))
+    assert differ({"a": a}, {"a": now}) == [] and differ({"a": now}, {"a": a}) == []
+    now["letters"]["A"]["entries"].append(entry("entry-Ast", "Ast"))
+    now["letters"]["A"]["entries"].pop(1)
+    assert differ({"a": a}, {"a": now})[0]["changes"] == {"gone": 1, "added": 1, "changed": 0, "numbers": 0, "other": False}
 
 
 def test_each_state_of_a_set_is_listed_once():
@@ -298,7 +335,8 @@ def test_start_keeps_the_sets_as_read(st, monkeypatch):
     name = server.set_backups._files()[0][2]
     with open(os.path.join(server.set_backups.folder, name)) as f:
         assert json.load(f)["sets"] == old
-    assert server.settings["sets"]["a"]["letters"]["A"]["entries"][0]["tracks"]["FX"]["file"] == "affe.mp3"
+    now = server.settings["sets"]["a"]["letters"]["A"]["entries"][0]
+    assert now["tracks"]["FX"]["file"] == "affe.mp3" and now["id"] and rows() == []     # migrated is no difference
     server.load_settings()                              # the next start: as migrated
     server.load_settings()
     assert len(server.set_backups._files()) == 2
@@ -380,6 +418,56 @@ def test_the_active_set_deleted_tells_the_pages(st):
     assert st["active_set"] == "a" == on_disk()["active_set"]
     assert server.events == [("active_set", {"active_set": "a", "name": "A"})]
     assert server.cycle_index == {} and server.last_letter is None
+
+
+def press(letter):
+    server._handle_builtin(letter)
+
+
+@pytest.fixture
+def played(st, monkeypatch):
+    played = []
+    monkeypatch.setattr(server, "_place_set", "b", raising=False)
+    monkeypatch.setattr(server, "flat_pos", -1)
+    monkeypatch.setattr(server, "_play_entry", lambda letter, e, idx: played.append(e["word"]))
+    return played
+
+
+SWITCHES = {
+    "delete": lambda: call(server.api_delete_set, Req(set_id="b")),
+    "activate": lambda: call(server.api_activate_set, Req(set_id="a")),
+    "key": lambda: server._activate_next_set(),
+}
+
+
+@pytest.mark.parametrize("how", list(SWITCHES))
+def test_a_press_during_a_switch_leaves_no_place_behind(st, played, monkeypatch, how):
+    """A key that read the old set's words just before the switch moved the place after it: the next
+    press then played the new set's second word."""
+    real, threads = server.get_enabled_entries, []
+
+    def slow(*a):
+        out = real(*a)
+        if not threads:
+            threads.append(threading.Thread(target=SWITCHES[how]))
+            threads[0].start()
+            threads[0].join(0.4)                        # the switch, as far as it gets
+        return out
+    st["sets"] = {"b": st["sets"]["b"], "a": st["sets"]["a"], "c": st["sets"]["c"]}
+    monkeypatch.setattr(server, "get_enabled_entries", slow)
+    press("A")
+    threads[0].join(5)
+    assert st["active_set"] == "a" and server.last_letter is None and server.cycle_index == {}
+    press("A")
+    press("A")
+    assert played == ["Aal", "Affe", "Aal"]
+
+
+@pytest.mark.parametrize("key, word", [("A", "Affe"), ("DOWN", "Affe")])
+def test_a_press_before_the_switch_is_told(st, played, key, word):
+    server.settings["active_set"] = "a"                 # switched, _new_place comes next
+    press(key)
+    assert played == [word] and server._place_set == "a" and server.last_letter == "A"
 
 
 def test_nothing_is_deleted_when_its_state_cannot_be_kept(st, monkeypatch):
@@ -471,6 +559,24 @@ def test_a_name_in_a_kept_state_is_not_given_away(st, tmp_path):
     server._keep_sets("start")
     st["sets"]["a"]["letters"]["A"]["entries"][0]["image"] = ""        # and archived since: the file is gone
     assert server._free_media_name("affe", "png", [str(tmp_path / "images")]) == "affe-2.png"
+
+
+def test_while_a_state_cannot_be_read_names_are_new(st, tmp_path, monkeypatch):
+    st["sets"]["a"]["letters"]["A"]["entries"][0]["image"] = "affe.png"
+    server._keep_sets("start")
+    st["sets"]["a"]["letters"]["A"]["entries"][0]["image"] = ""
+    real = server.set_backups._load
+    monkeypatch.setattr(server.set_backups, "_load", lambda name: (_ for _ in ()).throw(OSError(5, "I/O error")))
+    for base in ("affe", "x" * 190):
+        name = server._free_media_name(base, "png", [str(tmp_path / "images")])
+        assert name not in ("affe.png", "affe-2.png") and len(name) <= server.MEDIA_NAME_MAX
+        assert name.startswith(base[:100] + "-") and name.endswith(".png")
+    assert call(server.api_set_backups, Req()) == (200, {"rows": [], "kept": 0, "unread": 1})
+    monkeypatch.setattr(server.set_backups, "_load", real)
+    assert len(rows()) == 1
+    monkeypatch.setattr(setbackup.os, "listdir", lambda p: (_ for _ in ()).throw(OSError(5, "I/O error")))
+    assert call(server.api_set_backups, Req())[0] == 500
+    assert server._free_media_name("affe", "png", [str(tmp_path / "images")]) != "affe.png"
 
 
 def test_the_routes():

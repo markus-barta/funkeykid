@@ -1138,7 +1138,7 @@
                 <template x-if="f.e.image"><img :src="thumb(f.e.image, 160)" alt="" loading="lazy"></template>
                 <span class="ui-trunc" x-text="f.e.word || f.letter"></span>
               </button>
-              <button type="button" class="ui-ibtn sm" :disabled="!!favBusy[favId(f)]" @click="favSet(f, f.e.word, false)"
+              <button type="button" class="ui-ibtn sm" :disabled="!!favBusy[favId(f)]" @click="_favFocus = f.n - 1; favSet(f, f.e.word, false)"
                       :aria-label="'„' + (f.e.word || f.letter) + '“ ist kein Favorit mehr'" title="Kein Favorit mehr" x-html="ui.ic.x"></button>
             </li>
           </template>
@@ -3395,7 +3395,7 @@ function funkeykid() {
     fileFilters: [{ id: 'all', label: 'Alle' }, { id: 'used', label: 'Benutzt' }, { id: 'unused', label: 'Unbenutzt' }],
     integrations: { elevenlabs: null, openrouter: null },
     integrationsLoading: false,
-    favs: { boot: '', rev: -1, list: [] }, favBusy: {}, _favTimer: null, _favGen: 0,      // FUNK-117
+    favs: { boot: '', rev: -1, list: [] }, favBusy: {}, _favTimer: null, _favGen: 0, _favFocus: null,      // FUNK-117
 
     // ── Quiz (FUNK-39): one queue for every quiz request; state installs only from a newer rev ──
     quiz: { boot: '', rev: -1, active: false, phase: 'idle', session: null, question: null, last: null,
@@ -4824,6 +4824,17 @@ function funkeykid() {
       if (f.n > 10) return `${w}: kein Platz mehr (10 Favoriten)`;
       return f.e.enabled ? `Umschalt + ${f.n % 10} spielt ${w}` : `Umschalt + ${f.n % 10}: ${w} ist aus`;
     },
+    // the × that was pressed is gone with its row: on to the next one's, or to the filter above
+    _favFocusNext() {
+      const i = this._favFocus;
+      this._favFocus = null;
+      if (i === null) return;
+      this.$nextTick(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;      // moved on already
+        const all = document.querySelectorAll('.ui-favs li .ui-ibtn');
+        (all[Math.min(i, all.length - 1)] || document.querySelector('.ui-bar .ui-seg button.on'))?.focus();
+      });
+    },
     edFav(e) { return { set: this.ed ? this.ed.setId : '', letter: this.ed ? this.ed.L : '', id: e.id }; },
     edFavOn(e) { const k = this.favId(this.edFav(e)); return this.favs.list.some(f => this.favId(f) === k); },
     edFavTitle(e) {
@@ -4844,6 +4855,7 @@ function funkeykid() {
         const r = await this._edWrite('PUT', '/api/sets/' + encodeURIComponent(fav.set) + '/favorites', body, d => {
           if (!d) { this.showToast(`${w} gibt es nicht mehr.`, 'error'); return; }
           this.favInstall(d, gen);
+          this._favFocusNext();
           if (undo || !d.changed) return;                      // nothing of ours to take back
           this._edPushUndo(() => this.favSet(fav, word, !on, op));
           const row = this.favRows().find(x => this.favId(x) === k);
@@ -6152,7 +6164,7 @@ function funkeykid() {
         // FUNK-72: job ends and letter changes may have been missed while disconnected
         this.loadJobs().then(() => { for (const id of Object.keys(this.edJobs)) if (this.genJobs[id]) this._edJobEnded(this.genJobs[id]); });
         if (this.ed && !this.ed.loading) this._edRefreshSoon();
-        this._scheduleSetReload();
+        if (this._favGen > 1) this._setMoved(); else this._scheduleSetReload();      // reconnected: maybe another set by now (FUNK-117)
         this.loadFill();                     // FUNK-75: a fill run's steps may have been missed, or the server restarted
         this.loadVoiceLangs(); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
@@ -6213,9 +6225,7 @@ function funkeykid() {
         const d = JSON.parse(e.data);
         this._activeRev++;                     // what a refresh() on its way has read may be from before
         if (d.active_set === this.activeSetId || this._activating.includes(d.active_set)) return;   // this page's own switch
-        await this.refresh();
-        this.loadKeymap();                     // built-in labels follow the set's content
-        this.loadQuiz();                       // the quiz asks the active set's letters (FUNK-39)
+        await this._setMoved();
         const edSet = this.ed ? this.ed.setId : '';
         const editing = !!edSet && edSet !== d.active_set;
         this.showToast(editing
@@ -6446,11 +6456,20 @@ function funkeykid() {
       try {
         const r = await fetch('/api/status', { signal: AbortSignal.timeout(5000) });
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        this.kbApply(await r.json(), asked);
+        const st = await r.json();
+        this.kbApply(st, asked);
         this.kbFails = 0;
         this.updateAgo();
+        // FUNK-117: the set was switched while no event came through (a late answer only reads once more)
+        if (st.active_set && this.libOk && st.active_set !== this.activeSetId && !this._activating.includes(st.active_set)) this._setMoved();
         if (this.showDiag && !this._diagLoading) this.loadDiagnostics();
       } catch { this.kbFails++; }
+    },
+
+    async _setMoved() {
+      await this.refresh();
+      this.loadKeymap();                     // built-in labels follow the set's content
+      this.loadQuiz();                       // the quiz asks the active set's letters (FUNK-39)
     },
 
     // FUNK-101: one door for every keyboard snapshot (events, polls, "Neu verbinden"). Within one server process a

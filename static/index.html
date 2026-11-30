@@ -335,7 +335,7 @@
 
     /* Buchstaben */
     .ui-favs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 18px; }
-    .ui-favs h3 { font-size: 13px; font-weight: 650; color: var(--ui-tx2); margin: 0 4px 0 0; }
+    .ui-favs h2 { font-size: 13px; font-weight: 650; color: var(--ui-tx2); margin: 0 4px 0 0; }
     .ui-favs ul { display: contents; list-style: none; }
     .ui-favs li { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--ui-line2); border-radius: 12px; background: var(--ui-s2); }
     .ui-favs li.off { opacity: .75; border-style: dashed; }
@@ -430,7 +430,7 @@
     .ui-ed-b { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
     .ui-ed.num .ui-ed-b { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }   /* FUNK-76: a digit has no word list */
     .ui-bgs-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
-    .ui-bgs-h h4 { margin: 0; font-size: 15px; font-weight: 700; }
+    .ui-bgs-h h2, .ui-bgs-h h3 { margin: 0; font-size: 15px; font-weight: 700; }
     .ui-bgs-note { font-size: 12.5px; margin: 0 0 12px; }
     .ui-bggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
     .ui-bg { position: relative; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--ui-s3); border: 1px solid var(--ui-line); }
@@ -501,7 +501,8 @@
     @keyframes ui-dlg-in { from { transform: translateY(6px) scale(.98); } to { transform: none; } }
     .ui-dlg { width: min(440px, calc(100vw - 32px)); padding: 22px; border-radius: 20px; background: var(--ui-s2); border: 1px solid var(--ui-line2);
       box-shadow: 0 24px 60px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 12px; }
-    .ui-dlg h3 { margin: 0; font-size: 17px; font-weight: 750; }
+    .ui-dlg form { display: contents; }
+    .ui-dlg h2 { margin: 0; font-size: 17px; font-weight: 750; }
     .ui-dlg p { margin: 0; font-size: 13.5px; color: var(--ui-tx2); line-height: 1.5; }
     .ui-dlg .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
     .ui-btn-danger { background: var(--ui-err); color: #fff; } .ui-btn-danger:hover { background: #ff7a87; }
@@ -513,7 +514,7 @@
     .ui-setcard { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
     .ui-setcard.on { border-color: var(--ui-pri-line); box-shadow: 0 0 0 1px var(--ui-pri-line), 0 12px 30px rgba(106,89,243,.12); }
     .ui-setcard-h { display: flex; align-items: flex-start; gap: 10px; }
-    .ui-setcard-h h3 { margin: 0; font-size: 17px; font-weight: 750; }
+    .ui-setcard-h h2 { margin: 0; font-size: 17px; font-weight: 750; }
     .ui-setcard-h p { margin: 3px 0 0; font-size: 12.5px; }
     .ui-active { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 99px; font-size: 12px; font-weight: 700;
       background: var(--ui-pri-soft); color: #d4ceff; flex: none; }
@@ -541,8 +542,8 @@
     /* FUNK-82: Einstellungen */
     .ui-sgrid { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
     .ui-scard { padding: 18px; display: flex; flex-direction: column; gap: 4px; }
-    .ui-scard h3 { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; font-size: 16px; font-weight: 750; }
-    .ui-scard h3 svg.ui-i { color: var(--ui-pri-hi); }
+    .ui-scard h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; font-size: 16px; font-weight: 750; }
+    .ui-scard h2 svg.ui-i { color: var(--ui-pri-hi); }
     .ui-hint { display: block; font-size: 12px; color: var(--ui-tx3); line-height: 1.45; margin-top: 5px; }
     .ui-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .ui-row > .ui-inp { flex: 1; min-width: 0; }
@@ -611,7 +612,7 @@
     .ui-imp-badges { display: flex; flex-wrap: wrap; gap: 6px; }
     .ui-badge.err { background: var(--ui-err-soft); color: var(--ui-err); }
     .ui-imp-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--ui-line); }
-    .ui-imp-sec h4 { margin: 0; font-size: 13.5px; font-weight: 700; }
+    .ui-imp-sec h3 { margin: 0; font-size: 13.5px; font-weight: 700; }
     .ui-imp-sec summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--ui-tx2); }
     .ui-imp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
     .ui-imp-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -662,7 +663,7 @@
     .ui-relnew { min-height: 0; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: var(--ui-pri-soft); color: #d4ceff; font-size: 13px; }
     .ui-rel { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 18px; align-items: start; }
     .ui-rel-list { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 220px); overflow: auto; padding-right: 4px; }
-    .ui-rel-list h4 { margin: 0 0 6px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ui-tx3); font-weight: 700; }
+    .ui-rel-list h2 { margin: 0 0 6px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ui-tx3); font-weight: 700; }
     .ui-rel-row { display: flex; gap: 10px; padding: 10px 12px; border-radius: 12px; color: inherit; text-decoration: none; border: 1px solid transparent; }
     .ui-rel-row:hover { background: rgba(255,255,255,.04); }
     .ui-rel-row[aria-current="true"] { background: var(--ui-pri-soft); border-color: var(--ui-pri-line); }
@@ -691,7 +692,7 @@
     .ui-rel-tk i { font-style: normal; font-size: 11.5px; padding: 2px 8px; border-radius: 8px; background: var(--ui-s3); color: var(--ui-tx2); }
     .ui-rel-sec { border-top: 1px solid var(--ui-line); padding-top: 10px; }
     .ui-rel-sec summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--ui-tx2); }
-    .ui-rel-sec h5 { margin: 10px 0 4px; font-size: 12px; color: var(--ui-tx3); }
+    .ui-rel-sec h3 { margin: 10px 0 4px; font-size: 12px; color: var(--ui-tx3); }
     .ui-rel-sec ul { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--ui-tx2); }
     .ui-rel-sec li { margin: 2px 0; }
     .ui-rel-sec .sha { margin-left: 6px; font-size: 11px; color: var(--ui-tx3); }
@@ -750,7 +751,7 @@
       box-shadow: 0 8px 22px rgba(106,89,243,.45); transition: transform .15s; }
     .ui-bigplay:hover { transform: scale(1.05); }
     .ui-bigplay svg.ui-i { width: 24px; height: 24px; }
-    .ui-listen h4 { margin: 0; font-size: 15px; font-weight: 700; }
+    .ui-listen h3 { margin: 0; font-size: 15px; font-weight: 700; }
     .ui-steps { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
     .ui-stp { position: relative; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; border-radius: 9px; background: rgba(255,255,255,.06); font-size: 12.5px; font-weight: 600; overflow: hidden; }
     .ui-stp i { width: 8px; height: 8px; border-radius: 50%; }
@@ -764,12 +765,12 @@
     .ui-slot { padding: 14px 16px; }
     .ui-slot.off { background: transparent; border-style: dashed; }          /* its texts stay readable (FUNK-125) */
     .ui-slot.off .ui-kind, .ui-slot.off .ui-wave { opacity: .5; }
-    .ui-slot.off h4 { color: var(--ui-tx2); }
+    .ui-slot.off h3 { color: var(--ui-tx2); }
     .ui-slot-h { display: flex; align-items: center; gap: 10px; }
     .ui-kind { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; }
     .ui-kind.fx { background: rgba(255,159,67,.14); color: var(--ui-fx); } .ui-kind.de { background: rgba(62,207,142,.14); color: var(--ui-de); }
     .ui-kind.en { background: rgba(90,169,255,.14); color: var(--ui-en); } .ui-kind.img { background: rgba(196,139,255,.14); color: var(--ui-img); }
-    .ui-slot-h h4 { margin: 0; font-size: 14.5px; font-weight: 700; }
+    .ui-slot-h h3 { margin: 0; font-size: 14.5px; font-weight: 700; }
     .ui-slot-h p { margin: 0; font-size: 12px; color: var(--ui-tx3); }
     .ui-sp { flex: 1; }
     .ui-player { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 10px 8px 8px; border-radius: 14px; background: var(--ui-s1); border: 1px solid var(--ui-line); min-width: 0; }
@@ -816,7 +817,7 @@
     .ui-sheet { width: min(720px, 100%); max-height: min(720px, 100%); display: flex; flex-direction: column; border-radius: 24px; background: var(--ui-s1); border: 1px solid var(--ui-line2);
       box-shadow: 0 30px 80px rgba(0,0,0,.6); overflow: hidden; }
     .ui-sheet-h { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--ui-line); }
-    .ui-sheet-h h3 { margin: 0; font-size: 17px; flex: 1; font-weight: 700; }
+    .ui-sheet-h h2 { margin: 0; font-size: 17px; flex: 1; font-weight: 700; }
     .ui-sheet-b { overflow-y: auto; padding: 14px 18px 18px; }
     .ui-libgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
     .ui-libimg { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 12px; background: var(--ui-s2); border: 1px solid var(--ui-line); cursor: pointer; color: inherit; text-align: left; }
@@ -830,7 +831,7 @@
     .ui-acpill { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px 0 12px; border-radius: 99px; background: var(--ui-s3); border: 1px solid var(--ui-line2);
       box-shadow: 0 12px 30px rgba(0,0,0,.45); font-size: 13.5px; font-weight: 650; color: var(--ui-tx); cursor: pointer; }
     .ui-acpanel { width: 380px; max-height: 60vh; overflow: auto; padding: 8px; border-radius: 18px; background: var(--ui-s2); border: 1px solid var(--ui-line2); box-shadow: 0 20px 50px rgba(0,0,0,.55); }
-    .ui-acpanel h5 { margin: 6px 8px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--ui-tx3); display: flex; align-items: center; }
+    .ui-acpanel h2 { margin: 6px 8px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--ui-tx3); display: flex; align-items: center; }
     .ui-job { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 11px; font-size: 13px; }
     .ui-job:hover { background: rgba(255,255,255,.03); }
     .ui-job .ui-kind { width: 28px; height: 28px; border-radius: 8px; }
@@ -1010,7 +1011,7 @@
   <!-- Diagnostics Panel -->
   <div x-show="showDiag" x-cloak x-transition class="bg-base-300 border-b border-base-content/10 px-4 py-3">
     <div class="flex items-center justify-between mb-2">
-      <h3 class="font-bold text-sm">Tastatur-Diagnose</h3>
+      <h2 class="font-bold text-sm">Tastatur-Diagnose</h2>
       <div class="flex gap-2">
         <button class="btn btn-xs btn-warning" :disabled="kbSearching" @click="reconnectKeyboard()" x-text="kbSearching ? 'Suche …' : 'Neu verbinden'"></button>
         <button class="btn btn-xs btn-ghost" @click="loadDiagnostics()">Aktualisieren</button>
@@ -1133,7 +1134,7 @@
       </div>
       <!-- FUNK-117: the words that Tab (or the star in the editor) marked, and the key that plays each -->
       <div class="ui-favs" x-show="favRows().length" x-cloak role="group" aria-labelledby="favs-h">
-        <h3 id="favs-h" title="Tab macht das zuletzt gehörte Wort zum Favoriten, Umschalt + Ziffer spielt ihn.">Favoriten</h3>
+        <h2 id="favs-h" title="Tab macht das zuletzt gehörte Wort zum Favoriten, Umschalt + Ziffer spielt ihn.">Favoriten</h2>
         <ul>
           <template x-for="f in favRows()" :key="f.letter + f.id">
             <li :class="f.e.enabled === false && 'off'">
@@ -1151,10 +1152,10 @@
       <div class="ui-grid">
         <template x-for="letter in letterAlphabet().filter(l => letterFilterOk(l, ui.letterFilter))" :key="letter">
           <button type="button" class="ui-tile" :class="!getEntries(letter).length && 'empty'" @click="openEditor(letter)"
-                  :aria-label="'Buchstabe ' + letter + ' bearbeiten'" :style="progTint(letter)" :title="progTitle(letter)">
+                  :style="progTint(letter)" :title="progTitle(letter)">
             <span class="ui-learned" x-show="progLearned(letter)">gelernt</span>
             <div class="ui-tile-top">
-              <span class="ui-glyph" :style="'color:' + randomColor(letter)" x-text="letter"></span>
+              <span class="ui-sr">Buchstabe </span><span class="ui-glyph" :style="'color:' + randomColor(letter)" x-text="letter"></span>
               <template x-if="tileImage(letter)">
                 <img class="ui-tile-img" :src="thumb(tileImage(letter), 160)" alt="" loading="lazy">
               </template>
@@ -1164,7 +1165,7 @@
               <template x-for="k in tileKinds()" :key="k">
                 <span class="ui-st" :class="letterCount(letter, k) < getEntries(letter).length && 'gap'"
                       :title="kindName(k) + ': ' + letterCount(letter, k) + ' von ' + getEntries(letter).length">
-                  <span x-html="kindIcon(k)" aria-hidden="true"></span><span class="num" x-text="letterCount(letter, k) + '/' + getEntries(letter).length"></span>
+                  <span x-html="kindIcon(k)" aria-hidden="true"></span><span class="ui-sr" x-text="kindName(k) + ' '"></span><span class="num" x-text="letterCount(letter, k) + '/' + getEntries(letter).length"></span>
                 </span>
               </template>
               <span class="today num" x-show="prog.letters[letter]?.today?.presses" x-text="(prog.letters[letter]?.today?.presses || 0) + '× heute'"></span>
@@ -1183,10 +1184,10 @@
       <div class="ui-grid">
         <template x-for="digit in numberKeys" :key="digit">
           <button type="button" class="ui-tile" :class="!getNumber(digit)?.word && 'empty'" @click="openEditor(digit)"
-                  :aria-label="'Zahl ' + digit + ' bearbeiten'" :style="progTint(digit)" :title="progTitle(digit)">
+                  :style="progTint(digit)" :title="progTitle(digit)">
             <span class="ui-learned" x-show="progLearned(digit)">gelernt</span>
             <div class="ui-tile-top">
-              <span class="ui-glyph" :style="'color:' + randomColor(digit)" x-text="digit"></span>
+              <span class="ui-sr">Zahl </span><span class="ui-glyph" :style="'color:' + randomColor(digit)" x-text="digit"></span>
               <template x-if="firstNumberBg(digit)">
                 <img class="ui-tile-img" :src="thumb(firstNumberBg(digit), 160)" alt="" loading="lazy">
               </template>
@@ -1194,11 +1195,11 @@
             <div class="ui-tile-words" x-text="getNumber(digit)?.word || 'Noch kein Wort'"></div>
             <div class="ui-tile-meta">
               <span class="ui-st" :class="!numberBgOn(digit) && 'gap'" :title="numberBgOn(digit) + ' von ' + numberBgs(digit).length + ' Hintergründen aktiv'">
-                <span x-html="ui.ic.photo" aria-hidden="true"></span><span class="num" x-text="numberBgOn(digit) + '/' + numberBgs(digit).length"></span>
+                <span x-html="ui.ic.photo" aria-hidden="true"></span><span class="ui-sr">Hintergründe </span><span class="num" x-text="numberBgOn(digit) + '/' + numberBgs(digit).length"></span>
               </span>
               <template x-for="k in setKinds()" :key="k">
                 <span class="ui-st" :class="!numberHasTrack(digit, k) && 'gap'" :title="kindName(k) + (numberHasTrack(digit, k) ? ': vorhanden' : ': fehlt')">
-                  <span x-html="kindIcon(k)" aria-hidden="true"></span><span class="num" x-text="numberHasTrack(digit, k) ? '1/1' : '0/1'"></span>
+                  <span x-html="kindIcon(k)" aria-hidden="true"></span><span class="ui-sr" x-text="kindName(k) + ' '"></span><span class="num" x-text="numberHasTrack(digit, k) ? '1/1' : '0/1'"></span>
                 </span>
               </template>
               <span class="today num" x-show="prog.letters[digit]?.today?.presses" x-text="(prog.letters[digit]?.today?.presses || 0) + '× heute'"></span>
@@ -1254,7 +1255,7 @@
 
       <div class="ui-setgrid ui-sgrid" style="margin-top:16px">
         <section class="ui-card ui-scard" aria-labelledby="qz-set">
-          <h3 id="qz-set"><span x-html="ui.ic.cog" aria-hidden="true"></span>Einstellungen</h3>
+          <h2 id="qz-set"><span x-html="ui.ic.cog" aria-hidden="true"></span>Einstellungen</h2>
           <p class="ui-hint" style="margin:-2px 0 4px" x-show="quiz.active">Gelten ab dem nächsten Quiz.</p>
           <div class="ui-field">
             <label id="qz-mode">Frage</label>
@@ -1292,12 +1293,12 @@
         </section>
 
         <section class="ui-card ui-scard" aria-labelledby="qz-let">
-          <h3 id="qz-let"><span x-html="ui.ic.grid" aria-hidden="true"></span>Buchstaben
+          <h2 id="qz-let"><span x-html="ui.ic.grid" aria-hidden="true"></span>Buchstaben
             <span class="ui-sp"></span>
             <button type="button" class="ui-btn xs ui-btn-line" x-show="quizHard().length" :aria-pressed="quizHardOn() ? 'true' : 'false'"
                     @click="quizPickHard()" x-text="'Schwere (' + quizHard().length + ')'"></button>
             <button type="button" class="ui-btn xs ui-btn-ghost" x-show="quiz.config.letters.length" @click="quizSet({ letters: [] })">Alle</button>
-          </h3>
+          </h2>
           <p class="ui-hint" style="margin:-2px 0 8px"><span x-text="quizLettersLabel() + '. Antippen, um nur bestimmte abzufragen.'"></span>
             <span x-show="quizHard().length">„Schwere“: bei der letzten Frage nicht beim ersten Mal richtig.</span></p>
           <div class="ui-quiz-letters" role="group" aria-label="Buchstaben für das Quiz">
@@ -1317,7 +1318,7 @@
       </div>
 
       <section class="ui-card ui-scard" style="margin-top:16px" aria-labelledby="qz-hist">
-        <h3 id="qz-hist"><span x-html="ui.ic.chart" aria-hidden="true"></span>Verlauf</h3>
+        <h2 id="qz-hist"><span x-html="ui.ic.chart" aria-hidden="true"></span>Verlauf</h2>
         <p class="ui-hint" x-show="!quiz.history.length">Noch kein Quiz gespielt.</p>
         <div class="ui-quiz-hist" x-show="quiz.history.length">
           <template x-for="(h, i) in quiz.history" :key="i + '-' + h.started">
@@ -1383,7 +1384,7 @@
           <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
               <div class="flex flex-wrap items-center gap-2">
-                <h3 class="font-bold mr-auto">Die letzten 30 Tage</h3>
+                <h2 class="font-bold mr-auto">Die letzten 30 Tage</h2>
                 <div class="ui-seg" role="radiogroup" aria-label="Was der Verlauf zeigt">
                   <template x-for="m in dashMetrics" :key="m.id">
                     <button type="button" role="radio" :aria-checked="dashMetric === m.id ? 'true' : 'false'"
@@ -1415,7 +1416,7 @@
           <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-3">
               <div class="flex items-baseline gap-2">
-                <h3 class="font-bold mr-auto">Welche Tasten?</h3>
+                <h2 class="font-bold mr-auto">Welche Tasten?</h2>
                 <span class="text-xs opacity-60" x-text="dashRangeLabel()"></span>
               </div>
               <div class="dash-kb" role="group" aria-label="Tastatur: wie oft jede Taste gedrückt wurde">
@@ -1444,7 +1445,7 @@
           <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
               <div class="flex items-center gap-2">
-                <h3 class="font-bold mr-auto" x-text="dashAll ? 'Alle Tasten' : 'Am meisten gedrückt'"></h3>
+                <h2 class="font-bold mr-auto" x-text="dashAll ? 'Alle Tasten' : 'Am meisten gedrückt'"></h2>
                 <button type="button" class="ui-btn xs ui-btn-ghost" @click="dashAll = !dashAll" x-text="dashAll ? 'Nur die Top 10' : 'Alle 40 zeigen'"></button>
               </div>
               <div class="overflow-x-auto" x-show="dashTop().length">
@@ -1473,7 +1474,7 @@
 
           <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
-              <h3 class="font-bold">Letzte Sitzungen</h3>
+              <h2 class="font-bold">Letzte Sitzungen</h2>
               <ul class="dash-sessions">
                 <template x-for="x in (dash ? dash.recent : [])" :key="x.id">
                   <li>
@@ -1516,7 +1517,7 @@
           <section class="ui-card ui-setcard" :class="sid === activeSetId && 'on'" :aria-label="'Set ' + meta.name">
             <div class="ui-setcard-h">
               <div style="min-width:0;flex:1">
-                <h3 class="ui-trunc" x-text="meta.name"></h3>
+                <h2 class="ui-trunc" x-text="meta.name"></h2>
                 <p class="ui-faint" x-show="meta.description" x-text="meta.description"></p>
               </div>
               <span class="ui-active" x-show="sid === activeSetId"><span x-html="ui.ic.check" aria-hidden="true"></span>Aktiv</span>
@@ -1976,7 +1977,7 @@
       <div class="ui-setgrid ui-sgrid" x-show="setOk">
         <!-- Tastatur -->
         <section class="ui-card ui-scard" aria-labelledby="st-kb">
-          <h3 id="st-kb"><span x-html="ui.ic.keyboard" aria-hidden="true"></span>Tastatur</h3>
+          <h2 id="st-kb"><span x-html="ui.ic.keyboard" aria-hidden="true"></span>Tastatur</h2>
           <div class="ui-field">
             <label for="settings-language">Sprache der Tastatur</label>
             <select id="settings-language" class="ui-inp" @change="kbSetLanguage({ language: $event.target.value })">
@@ -2015,7 +2016,7 @@
 
         <!-- Ton -->
         <section class="ui-card ui-scard" aria-labelledby="st-snd">
-          <h3 id="st-snd"><span x-html="ui.ic.speaker" aria-hidden="true"></span>Ton</h3>
+          <h2 id="st-snd"><span x-html="ui.ic.speaker" aria-hidden="true"></span>Ton</h2>
           <div class="ui-field">
             <label for="st-vol">Lautstärke <span class="num" x-text="settings.volume + ' %'"></span></label>
             <input id="st-vol" type="range" class="ui-range" min="0" max="100" step="5" x-model.number="settings.volume" @change="autoSave()">
@@ -2052,7 +2053,7 @@
 
         <!-- Sprachen & Stimmen (FUNK-85) -->
         <section class="ui-card ui-scard" aria-labelledby="st-voices">
-          <h3 id="st-voices"><span x-html="ui.ic.voice" aria-hidden="true"></span>Sprachen &amp; Stimmen</h3>
+          <h2 id="st-voices"><span x-html="ui.ic.voice" aria-hidden="true"></span>Sprachen &amp; Stimmen</h2>
           <p class="ui-hint" style="margin:0">Jede Sprache spricht mit ihrer eigenen Stimme, und ElevenLabs erfährt die Sprache, damit „Ball“ deutsch klingt.
             Vor vielen neuen Stimmen erst „Testen“: das spricht „<span x-text="'Bär. Eis. Ball. Bagger.'"></span>“ (einmal ein paar Zeichen, danach gratis).</p>
           <template x-for="l in vlangs.languages" :key="l.code">
@@ -2085,7 +2086,7 @@
 
         <!-- Pixoo -->
         <section class="ui-card ui-scard" aria-labelledby="st-px">
-          <h3 id="st-px"><span x-html="ui.ic.photo" aria-hidden="true"></span>Pixoo-Anzeige</h3>
+          <h2 id="st-px"><span x-html="ui.ic.photo" aria-hidden="true"></span>Pixoo-Anzeige</h2>
           <div class="ui-field">
             <label for="st-mode">Anzeige-Modus</label>
             <select id="st-mode" class="ui-inp" x-model="settings.display_mode" @change="autoSave()">
@@ -2102,7 +2103,7 @@
 
         <!-- KI -->
         <section class="ui-card ui-scard" aria-labelledby="st-ai">
-          <h3 id="st-ai"><span x-html="ui.ic.sparkle" aria-hidden="true"></span>KI-Anweisungen</h3>
+          <h2 id="st-ai"><span x-html="ui.ic.sparkle" aria-hidden="true"></span>KI-Anweisungen</h2>
           <p class="ui-hint" style="margin:0">Gelten für alle Wörter. Für ein einzelnes Wort gibt es eigene Anweisungen im Editor. Stand und Verbrauch: <button type="button" class="ui-link" @click="go('ailog')">KI &amp; Dienste</button>.</p>
           <div class="ui-field">
             <label for="st-psound">Geräusch <span>Platzhalter {word}</span></label>
@@ -2144,7 +2145,7 @@
 
         <!-- Fortschritt (FUNK-40) -->
         <section class="ui-card ui-scard" aria-labelledby="st-prog">
-          <h3 id="st-prog"><span x-html="ui.ic.chart" aria-hidden="true"></span>Fortschritt</h3>
+          <h2 id="st-prog"><span x-html="ui.ic.chart" aria-hidden="true"></span>Fortschritt</h2>
           <p class="ui-hint" style="margin:0">Je Buchstabe und Ziffer: wie oft die Taste gedrückt wurde und wie das Quiz lief. Es zählt nur die echte Tastatur, nicht die Testtasten hier. Je kräftiger die Farbe einer Karte, desto öfter wurde die Taste gedrückt.</p>
           <span class="ui-hint" x-show="prog.since" x-text="'Gezählt seit ' + progDate(prog.since)"></span>
           <div class="ui-field">
@@ -2184,7 +2185,7 @@
         <nav class="ui-rel-list" aria-label="Versionen">
           <template x-for="day in relDays()" :key="day.key">
             <section>
-              <h4 x-text="day.label"></h4>
+              <h2 x-text="day.label"></h2>
               <template x-for="r in day.items" :key="r.version">
                 <a class="ui-rel-row" :href="'#/releases/' + r.version" :aria-current="rel.sel === r.version ? 'true' : null"
                    @click="if (!$event.metaKey && !$event.ctrlKey && !$event.shiftKey && $event.button === 0) { $event.preventDefault(); relSelect(r.version); }">
@@ -2235,7 +2236,7 @@
               <summary x-text="'Änderungen im Code (' + relCur().changes.filter(c => c.type !== 'release').length + ')'"></summary>
               <template x-for="g in relGroups(relCur())" :key="g.id">
                 <div>
-                  <h5 x-text="g.label + ' (' + g.items.length + ')'"></h5>
+                  <h3 x-text="g.label + ' (' + g.items.length + ')'"></h3>
                   <ul>
                     <template x-for="c in g.items" :key="c.commit">
                       <li><span x-text="relSubject(c)"></span>
@@ -2332,7 +2333,7 @@
 
       <!-- archive -->
       <section class="ui-card ui-farch" x-show="files.archiveOpen" x-transition>
-        <div class="ui-bgs-h"><h4>Archiv</h4><span class="ui-faint" style="font-size:12.5px">Archivierte Dateien liegen auf dem Gerät in /data/archive</span></div>
+        <div class="ui-bgs-h"><h2>Archiv</h2><span class="ui-faint" style="font-size:12.5px">Archivierte Dateien liegen auf dem Gerät in /data/archive</span></div>
         <template x-if="!files.archive"><div class="ui-faint" style="padding:10px 0">Lädt …</div></template>
         <template x-if="files.archive">
           <div class="ui-farch-cols">
@@ -2367,7 +2368,7 @@
                   'bg-error': integrations.elevenlabs?.status === 'error',
                   'bg-base-300': !integrations.elevenlabs || integrations.elevenlabs?.status === 'not_configured'
                 }"></div>
-                <h3 class="font-bold text-sm">ElevenLabs</h3>
+                <h2 class="font-bold text-sm">ElevenLabs</h2>
                 <span class="ui-badge">Sound</span>
               </div>
               <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
@@ -2419,7 +2420,7 @@
                   'bg-error': integrations.openrouter?.status === 'error',
                   'bg-base-300': !integrations.openrouter || integrations.openrouter?.status === 'not_configured'
                 }"></div>
-                <h3 class="font-bold text-sm">OpenRouter</h3>
+                <h2 class="font-bold text-sm">OpenRouter</h2>
                 <span class="ui-badge">Bild & Wort</span>
               </div>
               <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
@@ -2471,10 +2472,10 @@
 
       <!-- Kosten (FUNK-52): what funkeykid's own AI calls cost, per UTC day -->
       <section class="ui-card ui-scard" style="margin-bottom:16px" aria-labelledby="costs-h">
-        <h3 id="costs-h"><span x-html="ui.ic.chart" aria-hidden="true"></span>Kosten
+        <h2 id="costs-h"><span x-html="ui.ic.chart" aria-hidden="true"></span>Kosten
           <span class="ui-sp"></span>
           <span class="ui-hint" style="margin:0;font-weight:500" x-show="costs && costs.since_ts" x-text="costs ? costSinceLine() : ''"></span>
-        </h3>
+        </h2>
         <p class="ui-errbox ui-capwarn" style="margin:0 0 8px" role="alert" x-show="costs && costs.over_cap"
            x-text="costs ? 'Tageslimit erreicht: heute ' + costUsd(costs.today.openrouter.usd) + ' bei OpenRouter, Limit ' + costUsd(costs.daily_cap_usd) + '.' : ''"></p>
         <p class="ui-hint" x-show="!costs && !costsErr">Kosten werden geladen …</p>
@@ -2864,7 +2865,7 @@
                         <!-- backgrounds (a digit, FUNK-76): the digit shows on one of them; pressing again switches -->
                         <template x-if="edNum()">
                         <section class="ui-card ui-pic" aria-label="Hintergründe">
-                          <div class="ui-bgs-h"><h4>Hintergründe</h4><span class="ui-faint num" style="font-size:12.5px" x-text="edBgSummary()"></span></div>
+                          <div class="ui-bgs-h"><h3>Hintergründe</h3><span class="ui-faint num" style="font-size:12.5px" x-text="edBgSummary()"></span></div>
                           <p class="ui-faint ui-bgs-note">Beim Drücken erscheint die Ziffer auf einem aktiven Hintergrund. Nochmal drücken wechselt ihn.</p>
                           <div class="ui-bggrid">
                             <template x-for="(b, bi) in ed.backgrounds" :key="bi + ':' + b.image">
@@ -2923,7 +2924,7 @@
                           <section class="ui-card ui-listen" aria-label="So hört es dein Kind">
                             <button type="button" class="ui-bigplay" @click="edPlaySeq(e)" :aria-label="pl.seq ? 'Stopp' : 'Abspielen wie beim Tastendruck (Leertaste)'" :title="pl.seq ? 'Stopp' : 'Abspielen (Leertaste)'"><span x-html="pl.seq ? ui.ic.pause : ui.ic.play"></span></button>
                             <div style="min-width:0">
-                              <h4>So hört es dein Kind</h4>
+                              <h3>So hört es dein Kind</h3>
                               <div class="ui-steps">
                                 <template x-for="(k, si) in edOrder().slice().sort((a, b) => b.enabled - a.enabled)" :key="k.kind">
                                   <div style="display:contents">
@@ -2945,7 +2946,7 @@
                               <section class="ui-card ui-slot" :class="!cfg.enabled && 'off'" :aria-label="kindName(cfg.kind)" x-data="{ k: cfg.kind }">
                                 <div class="ui-slot-h">
                                   <span class="ui-kind" :class="k.toLowerCase()" x-html="kindIcon(k)"></span>
-                                  <div style="min-width:0"><h4 x-text="kindName(k)"></h4><p class="ui-trunc" x-text="edSlotSub(e, k)"></p></div>
+                                  <div style="min-width:0"><h3 x-text="kindName(k)"></h3><p class="ui-trunc" x-text="edSlotSub(e, k)"></p></div>
                                   <span class="ui-sp"></span>
                                   <label class="ui-switch" x-show="cfg.enabled && e.tracks[k].file" :title="'Diese Spur bei „' + e.word + '“ abspielen'">
                                     <input type="checkbox" role="switch" :checked="e.tracks[k].enabled" :aria-label="kindName(k) + ' abspielen'"
@@ -3071,9 +3072,9 @@
   <div class="ui-scrim ui-dlg-scrim" style="z-index:95;padding:16px" x-show="dlg" x-cloak @mousedown.self="dlgAnswer(false)">
     <template x-if="dlg">
       <!-- keys typed here never reach the page's own key handling (editor shortcuts, the Tastatur tab) -->
-      <form class="ui-dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlgTitle" :aria-describedby="dlg.text ? 'dlgText' : null"
-            @submit.prevent="dlgAnswer(true)" @keydown.escape.stop.prevent="dlgAnswer(false)" @keydown.stop>
-        <h3 id="dlgTitle" x-text="dlg.title"></h3>
+      <div class="ui-dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlgTitle" :aria-describedby="dlg.text ? 'dlgText' : null"
+           @keydown.escape.stop.prevent="dlgAnswer(false)" @keydown.stop><form @submit.prevent="dlgAnswer(true)">
+        <h2 id="dlgTitle" x-text="dlg.title"></h2>
         <p id="dlgText" x-show="dlg.text" x-text="dlg.text"></p>
         <template x-if="dlg.input">
           <input class="ui-inp" data-dlg-focus x-model="dlg.value" :maxlength="dlg.max" aria-labelledby="dlgTitle" autocomplete="off">
@@ -3083,7 +3084,7 @@
           <button type="submit" class="ui-btn sm" :class="dlg.danger ? 'ui-btn-danger' : 'ui-btn-pri'" :data-dlg-focus="!dlg.input && !dlg.danger ? '' : null"
                   :disabled="dlg.input && !(dlg.value || '').trim()" x-text="dlg.ok"></button>
         </div>
-      </form>
+      </form></div>
     </template>
   </div>
 
@@ -3094,7 +3095,7 @@
       <template x-if="setImport">
       <div class="ui-sheet ui-imp" role="dialog" aria-modal="true" aria-labelledby="set-import-title">
         <div class="ui-sheet-h">
-          <h3 id="set-import-title">Set importieren</h3>
+          <h2 id="set-import-title">Set importieren</h2>
           <button type="button" class="ui-ibtn" @click="setImportCancel()" aria-label="Abbrechen" title="Abbrechen"><span x-html="ui.ic.x"></span></button>
         </div>
         <div class="ui-sheet-b ui-imp-b">
@@ -3110,7 +3111,7 @@
             <span class="ui-badge err" x-show="setImportCount('missing')" x-text="setImportCount('missing') + (setImportCount('missing') === 1 ? ' fehlt' : ' fehlen')"></span>
           </div>
           <section class="ui-imp-sec" x-show="setImportCount('conflict')">
-            <h4>Gleicher Name, anderer Inhalt</h4>
+            <h3>Gleicher Name, anderer Inhalt</h3>
             <p class="ui-hint">»Umbenennen« speichert die Datei aus dem Import unter neuem Namen (nichts geht verloren). »Vorhandene behalten« nimmt die Datei, die schon hier ist. »Überschreiben« ersetzt sie, auch für andere Sets, die sie benutzen.</p>
             <template x-for="f in (setImport ? setImport.files.filter(f => f.status === 'conflict') : [])" :key="f.path">
               <div class="ui-imp-row">
@@ -3126,7 +3127,7 @@
             </template>
           </section>
           <section class="ui-imp-sec" x-show="setImportCount('missing')">
-            <h4>Fehlen in der Datei und hier</h4>
+            <h3>Fehlen in der Datei und hier</h3>
             <p class="ui-hint">Diese Einträge werden übernommen, spielen die fehlende Datei aber nicht ab.</p>
             <ul class="ui-imp-list">
               <template x-for="f in (setImport ? setImport.files.filter(f => f.status === 'missing') : [])" :key="f.path">
@@ -3161,7 +3162,7 @@
     <template x-if="vp">
       <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="vpTitle">
         <div class="ui-sheet-h">
-          <h3 id="vpTitle" x-text="'Stimme für ' + vp.label"></h3>
+          <h2 id="vpTitle" x-text="'Stimme für ' + vp.label"></h2>
           <button type="button" class="ui-ibtn" @click="vpClose()" aria-label="Schließen"><span x-html="ui.ic.x"></span></button>
         </div>
         <div class="ui-vtabs" role="tablist">
@@ -3213,7 +3214,7 @@
     <template x-if="lib">
       <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="libTitle">
         <div class="ui-sheet-h">
-          <h3 id="libTitle" x-text="(lib.kind === 'IMG' ? 'Bild' : kindName(lib.kind)) + ' aus der Bibliothek'"></h3>
+          <h2 id="libTitle" x-text="(lib.kind === 'IMG' ? 'Bild' : kindName(lib.kind)) + ' aus der Bibliothek'"></h2>
           <button type="button" class="ui-ibtn" @click="libClose()" aria-label="Schließen"><span x-html="ui.ic.x"></span></button>
         </div>
         <div style="padding:12px 18px 0"><input class="ui-inp" x-model="lib.q" placeholder="Suchen …" aria-label="Suchen" x-init="$nextTick(() => $el.focus())"></div>
@@ -3245,7 +3246,7 @@
   <!-- ═══ Activity: every AI job of this server, running, finished or failed (FUNK-72) ═══ -->
   <div class="ui-ac" x-show="acJobs().length" x-cloak>
     <div class="ui-acpanel" x-show="ui.acOpen" x-transition.origin.bottom.right @click.outside="ui.acOpen = false">
-      <h5>KI-Aufträge<span class="ui-sp"></span><button type="button" class="ui-btn xs ui-btn-ghost" @click="acClear()" x-show="acJobs().some(j => j.status === 'done' || j.status === 'error')">Erledigte ausblenden</button></h5>
+      <h2>KI-Aufträge<span class="ui-sp"></span><button type="button" class="ui-btn xs ui-btn-ghost" @click="acClear()" x-show="acJobs().some(j => j.status === 'done' || j.status === 'error')">Erledigte ausblenden</button></h2>
       <template x-for="j in acJobs().slice(0, 30)" :key="j.id">
         <div class="ui-job">
           <span class="ui-kind" :class="(j.kind || (j.type === 'image' ? 'IMG' : 'FX')).toLowerCase()" x-html="kindIcon(j.kind || (j.type === 'image' ? 'IMG' : 'FX'))"></span>

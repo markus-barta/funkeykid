@@ -12,6 +12,7 @@ To update one: download the exact version from the package
 """
 import hashlib
 import gzip
+import html.parser
 import os
 import re
 
@@ -101,3 +102,50 @@ def test_a_row_is_keyed_by_its_place_only_where_places_do_not_move():
     lists = {"(diag.logs||[])", "dashRows", "p.shape", "fileUses(f).slice(0, 4)", "fileUses(f).slice(0, 2)", "4", "16",
              "wave(e.tracks[k].file)", "wave(row.f)"}
     assert by_place == objects | lists, by_place ^ (objects | lists)
+
+
+class _Outline(html.parser.HTMLParser):
+    """The headings of each page (x-show="tab === …"), each dialog and what stands beside them, in order."""
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr", "path", "circle", "line", "polygon", "polyline", "rect"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.parts = [], {}
+
+    def _part(self):
+        return next((name for _, name in reversed(self.stack) if name), "rest")
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        page = re.match(r"tab === '(\w+)'", a.get("x-show") or "")
+        name = page[1] if page else (a.get("aria-labelledby") if a.get("role") in ("dialog", "alertdialog") else None)
+        if re.fullmatch("h[1-6]", tag):
+            self.parts.setdefault(self._part(), []).append(int(tag[1]))
+        if tag not in self.VOID:
+            self.stack.append((tag, name))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                return
+
+
+def test_headings_start_below_the_title_and_skip_no_level():
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        page = f.read()
+    o = _Outline()
+    o.feed(page[page.index("<body"):page.index("<script>", page.index("<body"))])
+    assert {"letters", "quiz", "overview", "sets", "test", "settings", "releases", "files", "ailog", "edTitle", "dlgTitle", "libTitle"} <= set(o.parts)
+    assert o.parts["rest"][0] == 1 and o.parts["rest"].count(1) == 1        # the page's title, once
+    for part, levels in o.parts.items():
+        levels = levels[1:] if part == "rest" else levels
+        assert levels[0] == 2, part
+        assert all(b <= a + 1 and b >= 2 for a, b in zip(levels, levels[1:])), (part, levels)
+
+
+def test_a_tile_is_named_by_what_is_written_on_it():
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        page = f.read()
+    tiles = re.findall(r'<button type="button" class="ui-tile"(?:[^<>"]|"[^"]*")*>', page)
+    assert len(tiles) == 2 and not any("aria-label" in t for t in tiles)

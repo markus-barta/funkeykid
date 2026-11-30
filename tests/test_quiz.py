@@ -447,7 +447,7 @@ def test_a_revealed_letter_has_come_a_stopped_one_has_not():
     r.quiz.answer(r.wrong_letter())                                     # one wrong try, then the parent stops it
     r.quiz.stop()
     letters = [l for l, _ in _ask(r, 29)]
-    assert revealed not in letters and stopped in letters
+    assert sorted(letters) == sorted(set(UNIVERSE) - {revealed})        # the rest of the round, with the stopped one
     assert letters[0] != stopped
 
 

@@ -2617,9 +2617,9 @@ async def api_import_set_preview(request):
         return web.json_response({"error": "upload the ZIP as multipart field 'file'"}, status=400)
     os.makedirs(IMPORT_DIR, exist_ok=True)
     if _pending_imports() >= MAX_PENDING_IMPORTS:
-        return web.json_response({"error": "too many imports open at once: import or cancel one first"}, status=429)
+        return web.json_response({"error": "Zu viele Importe gleichzeitig offen: erst einen importieren oder abbrechen"}, status=429)
     if shutil.disk_usage(IMPORT_DIR).free < setbundle.MAX_UPLOAD_BYTES + DISK_RESERVE_BYTES:
-        return web.json_response({"error": "not enough free disk space for an import"}, status=507)
+        return web.json_response({"error": "Zu wenig freier Speicher für einen Import"}, status=507)
     token = uuid.uuid4().hex
     path = os.path.join(IMPORT_DIR, f"{token}.zip")
     loop = asyncio.get_running_loop()
@@ -2677,7 +2677,7 @@ async def api_import_set_commit(request):
         return web.json_response({"error": str(e)}, status=400)
     imp = set_imports.pop(token, None)        # claimed now: a second commit of the same preview finds nothing
     if imp is None:
-        return web.json_response({"error": "this preview has expired or was already imported: upload the file again"},
+        return web.json_response({"error": "Diese Vorschau ist abgelaufen oder schon importiert. Ist das Set nicht in der Liste, lade die Datei nochmal hoch."},
                                  status=404)
     _committing[token] = imp["path"]          # still staged: counted and protected until removed
     try:
@@ -2693,7 +2693,7 @@ async def _commit_import(imp, name, resolutions, activate, stands=lambda sid: No
     for base in (SOUNDS_DIR, IMAGES_DIR):
         os.makedirs(base, exist_ok=True)
         if shutil.disk_usage(base).free < needed + DISK_RESERVE_BYTES:
-            return web.json_response({"error": "not enough free disk space for the set's files"}, status=507)
+            return web.json_response({"error": "Zu wenig freier Speicher für die Dateien des Sets"}, status=507)
     try:
         data, summary, txn = await asyncio.get_running_loop().run_in_executor(
             None, setbundle.apply, imp["path"], imp["set"], imp["members"], SOUNDS_DIR, IMAGES_DIR, resolutions)
@@ -2722,11 +2722,11 @@ async def _commit_import(imp, name, resolutions, activate, stands=lambda sid: No
             if _settings_file_unchanged(before) or _restore_settings_file(before):
                 txn.rollback()                    # settings.json does not name the set: its files can go
                 print(f"[sets] import of {sid} undone: settings not saved ({e})", flush=True)
-                return web.json_response({"error": "the settings could not be saved: nothing was imported"}, status=500)
+                return web.json_response({"error": "Die Einstellungen konnten nicht gespeichert werden; nichts wurde importiert"}, status=500)
             txn.commit()                          # settings.json may name the set: keep its files
             print(f"[sets] import of {sid} failed and settings.json could not be restored ({e})", flush=True)
-            return web.json_response({"error": "the settings could not be saved, and the previous settings could not be "
-                                               "restored: check the Sets tab after a restart"}, status=500)
+            return web.json_response({"error": "Die Einstellungen konnten nicht gespeichert und nicht wiederhergestellt werden: "
+                                               "bitte nach einem Neustart unter Sets prüfen"}, status=500)
     txn.commit()
     if activate:
         _announce_active(sid)
@@ -3525,6 +3525,9 @@ async def api_get_sounds(request):
     return web.json_response(files)
 
 
+_normalize_all_lock = threading.Lock()         # one run at a time: two would write the same files
+
+
 async def api_normalize_all_sounds(request):
     """Batch-normalize every mp3 in /data/sounds (FUNK-1).
 
@@ -3539,13 +3542,24 @@ async def api_normalize_all_sounds(request):
     if not _normalize_enabled():
         return web.json_response({"error": "audio_normalize ist deaktiviert"}, status=400)
     try:
-        proc = subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5)
+        proc = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5))
         if proc.returncode != 0:
             return web.json_response({"error": "ffmpeg nicht verfügbar"}, status=500)
     except FileNotFoundError:
         return web.json_response({"error": "ffmpeg nicht installiert"}, status=500)
+    except subprocess.TimeoutExpired:
+        return web.json_response({"error": "ffmpeg antwortet nicht"}, status=500)
+    if not _normalize_all_lock.acquire(blocking=False):
+        return web.json_response({"error": "Das Angleichen läuft schon"}, status=409)
 
     def _run():
+        try:
+            _normalize_all()
+        finally:
+            _normalize_all_lock.release()
+
+    def _normalize_all():
         import shutil as _sh
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
         files = sorted(f for f in os.listdir(SOUNDS_DIR) if f.lower().endswith(".mp3"))
@@ -3813,6 +3827,13 @@ async def api_upload_image(request):
     finally:
         _remove_quiet(tmp)
     return web.json_response({"ok": True, "file": name})
+
+
+async def api_stop(request):
+    """Stop what plays on the device (the page's "Alles stoppen", FUNK-130). No key press: whatever the space bar is
+    assigned to, right after a start too, and neither a key to learn nor activity in the quiz, which goes on."""
+    stop_all_sounds()
+    return web.json_response({"ok": True, "quiz": quiz_engine.active})
 
 
 async def api_test_key(request):
@@ -6680,8 +6701,10 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                 data=payload,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                d = json.load(resp)
+            def ask(req=req):                                      # off the event loop: everything else goes on (FUNK-130)
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return json.load(resp)
+            d = await asyncio.get_running_loop().run_in_executor(None, ask)
             cost = _or_cost(d)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
@@ -7193,6 +7216,7 @@ def create_app():
     app.router.add_post("/api/images/upload", api_upload_image)
     # Test
     app.router.add_post("/api/test/{letter}", api_test_key)
+    app.router.add_post("/api/stop", api_stop)
     app.router.add_get("/api/layout/{name}", api_get_layout)
     app.router.add_get("/api/keymap", api_get_keymap)
     app.router.add_post("/api/keymap-suggestions", api_apply_suggestions)

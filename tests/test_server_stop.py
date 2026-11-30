@@ -1,0 +1,174 @@
+"""FUNK-130: "Alles stoppen" is a request of its own, a word suggestion does not hold up everything else,
+and the page's requests all end and say in German how.
+
+server.py needs aiohttp; its tests run where aiohttp is present (the lab venv) and are skipped elsewhere.
+"""
+import asyncio
+import io
+import json
+import os
+import re
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+
+
+@pytest.fixture
+def server(monkeypatch):
+    pytest.importorskip("aiohttp")
+    import server
+    return server
+
+
+class Req:
+    def __init__(self, body=None, **match):
+        self._body, self.match_info, self.headers = body, match, {}
+
+    async def json(self):
+        return self._body
+
+
+class FakeQuiz:
+    def __init__(self, active):
+        self.active, self.calls = active, []
+
+    def __getattr__(self, name):
+        return lambda *a, **k: self.calls.append(name)
+
+
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("started", [0, None])          # long ago, just now
+def test_stop_stops_whatever_the_space_bar_does_and_is_no_key(server, monkeypatch, active, started):
+    quiz, stopped, events = FakeQuiz(active), [], []
+    monkeypatch.setattr(server, "quiz_engine", quiz)
+    monkeypatch.setattr(server, "startup_time", time.time() if started is None else started)
+    monkeypatch.setattr(server, "stop_all_sounds", lambda: stopped.append(1))
+    monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: events.append(a))
+    monkeypatch.setattr(server, "_active_keymap", lambda pid=None: {"SPACE": {"action": "letter", "letter": "A"}})
+    monkeypatch.setattr(server, "play_sound_sequence", lambda *a, **k: pytest.fail("played"))
+    res = asyncio.run(server.api_stop(Req()))
+    assert res.status == 200 and json.loads(res.body) == {"ok": True, "quiz": active}
+    assert stopped == [1] and events == [] and quiz.calls == []
+
+
+def test_the_page_stops_with_it(server):
+    with open(os.path.join(ROOT, "server.py"), encoding="utf-8") as f:
+        assert 'add_post("/api/stop", api_stop)' in f.read()
+    body = page()
+    stop = body[body.index("async stopAll()"):body.index("async normalizeAllSounds()")]
+    assert "'/api/stop'" in stop and "/api/test/" not in stop
+
+
+def test_normalizing_everything_runs_once_at_a_time(server, monkeypatch, tmp_path):
+    (tmp_path / "a.mp3").write_bytes(b"x")
+    monkeypatch.setattr(server, "SOUNDS_DIR", str(tmp_path))
+    monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(tmp_path / "ai"))
+    monkeypatch.setattr(server, "_normalize_enabled", lambda: True)
+    monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
+    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: type("P", (), {"returncode": 0})())
+    going, go_on, runs = threading.Event(), threading.Event(), []
+
+    def slow(src, dst):
+        runs.append(src)
+        going.set()
+        go_on.wait(5)
+        return False
+    monkeypatch.setattr(server, "normalize_mp3", slow)
+
+    def press():
+        res = asyncio.run(server.api_normalize_all_sounds(Req()))
+        return res.status, json.loads(res.body)
+    assert press()[0] == 200 and going.wait(5)
+    assert press() == (409, {"error": "Das Angleichen läuft schon"})
+    go_on.set()
+    for _ in range(100):
+        if not server._normalize_all_lock.locked():
+            break
+        time.sleep(0.02)
+    assert len(runs) == 1 and press()[0] == 200         # and again when it is done
+    for _ in range(100):
+        if not server._normalize_all_lock.locked():
+            break
+        time.sleep(0.02)
+    assert len(runs) == 2 and not server._normalize_all_lock.locked()
+
+
+def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch):
+    import urllib.request
+    monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
+    answered = threading.Event()
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    def model(req, timeout=None):                       # answers only after something else was answered
+        assert answered.wait(5), "the event loop is held up"
+        return Resp(json.dumps({"choices": [{"message": {"content": '{"word": "Affe"}'}}]}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", model)
+
+    async def both():
+        first = asyncio.ensure_future(server.api_suggest_word(Req({"letter": "A"})))
+        await asyncio.sleep(0.05)
+        answered.set()                                  # another request's turn
+        return await first
+    assert json.loads(asyncio.run(both()).body)["word"] == "Affe"
+
+
+# ── the page ─────────────────────────────────────────────────────────────────
+
+def page():
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        return f.read()
+
+
+def calls(text, name):
+    """The argument text of every call of ``name``, with its line number."""
+    out = []
+    for m in re.finditer(r"(?<![\w.$])%s\(|\.%s\(" % (name, name), text):
+        depth, i = 1, m.end()
+        while depth:
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            i += 1
+        out.append((text.count("\n", 0, m.start()) + 1, text[m.end():i - 1]))
+    return out
+
+
+# the editor's writes, one after another: no limit (a write given up and sent again could arrive after a later one),
+# but "Keine Antwort …" after 15 seconds
+UNLIMITED = ("url, { method, json: body }",
+             "'/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: change }",
+             "this._edUrl(setId, L, '/entries/' + encodeURIComponent(id) + '/archive'), { method: 'POST', json: {} }")
+
+
+def test_every_request_of_the_page_ends():
+    text = page()
+    found = calls(text, "fetch")
+    assert len(found) > 10
+    for line, args in found:
+        if args.startswith("url, Object.assign({}, opts"):
+            continue                                    # _api itself: its callers below
+        assert "signal" in args, f"index.html:{line}: no time limit: fetch({args[:90]})"
+    without = [(line, args) for line, args in calls(text, "_api")
+               if "signal" not in args and not args.startswith("url, opts = {}")]
+    assert sorted(a for _, a in without) == sorted(UNLIMITED), without
+    assert "this.edSlow = true; }, 15000)" in text
+
+
+def test_no_raw_error_text_is_shown():
+    text = page()
+    for m in re.finditer(r"\b(?:e|err|error)\??\.message\b", text):
+        line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.start())]
+        assert "_netErr(err) {" in line or line.strip().startswith("console."), line.strip()[:160]
+    assert "'HTTP ' +" not in text

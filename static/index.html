@@ -646,6 +646,7 @@
       font-size: 16px; font-weight: 750; cursor: pointer; }
     .ui-quiz-letters button:hover:not(:disabled) { border-color: var(--ui-pri-line); }
     .ui-quiz-letters button.on { background: var(--ui-pri); border-color: var(--ui-pri); color: #fff; }
+    .ui-btn-line[aria-pressed="true"] { background: var(--ui-pri); border-color: var(--ui-pri); color: #fff; }
     .ui-quiz-letters button.na { background: none; border-style: dashed; color: var(--ui-tx3); cursor: not-allowed; }
     .ui-quiz-hist { display: flex; flex-direction: column; }
     .ui-quiz-hist .row { display: grid; grid-template-columns: 130px 90px minmax(180px, 1fr) minmax(60px, auto) auto; align-items: center; gap: 12px;
@@ -1244,7 +1245,7 @@
         </div>
         <details class="ui-quiz-how">
           <summary>So funktioniert das Quiz</summary>
-          <p>Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal<span x-show="quiz.config.hint_letter">, und der Pixoo zeigt den gesuchten Buchstaben</span>; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird die Lösung gezeigt und gespielt.</p>
+          <p>Ein Wort oder Geräusch wird abgespielt, das Kind drückt den passenden Buchstaben. Richtig: ein Jingle, dann der Eintrag des Buchstabens. Falsch: ein leiser Ton und die Frage noch einmal<span x-show="quiz.config.hint_letter">, und der Pixoo zeigt den gesuchten Buchstaben</span>; nach <span x-text="quiz.options.max_tries"></span> Fehlversuchen wird die Lösung gezeigt und gespielt. Jeder Buchstabe kommt einmal dran, bevor einer wiederkommt, auch über mehrere Quiz hinweg.</p>
           <p>Solange das Quiz läuft, antworten die Buchstabentasten, Enter wiederholt die Frage, die Leertaste stoppt den Ton und die Lautstärke geht; alle anderen Tasten sind still. Nach 5 Minuten ohne Taste endet das Quiz von selbst. Auf der Tastatur kann eine Taste die Funktion »Quiz starten/stoppen« bekommen (<button type="button" class="ui-link" @click="go('test')">Tastatur</button> → Tastenbelegung).</p>
         </details>
       </section>
@@ -1291,9 +1292,12 @@
         <section class="ui-card ui-scard" aria-labelledby="qz-let">
           <h3 id="qz-let"><span x-html="ui.ic.grid" aria-hidden="true"></span>Buchstaben
             <span class="ui-sp"></span>
+            <button type="button" class="ui-btn xs ui-btn-line" x-show="quizHard().length" :aria-pressed="quizHardOn() ? 'true' : 'false'"
+                    @click="quizPickHard()" x-text="'Schwere (' + quizHard().length + ')'"></button>
             <button type="button" class="ui-btn xs ui-btn-ghost" x-show="quiz.config.letters.length" @click="quizSet({ letters: [] })">Alle</button>
           </h3>
-          <p class="ui-hint" style="margin:-2px 0 8px" x-text="quizLettersLabel() + '. Antippen, um nur bestimmte abzufragen.'"></p>
+          <p class="ui-hint" style="margin:-2px 0 8px"><span x-text="quizLettersLabel() + '. Antippen, um nur bestimmte abzufragen.'"></span>
+            <span x-show="quizHard().length">„Schwere“: bei der letzten Frage nicht beim ersten Mal richtig.</span></p>
           <div class="ui-quiz-letters" role="group" aria-label="Buchstaben für das Quiz">
             <template x-for="l in quiz.alphabet" :key="l">
               <button type="button" :aria-pressed="quiz.config.letters.includes(l) ? 'true' : 'false'"
@@ -3410,7 +3414,7 @@ function funkeykid() {
             config: { mode: 'word', questions: 10, letters: [], hint_image: true, hint_letter: true, remind_seconds: 0 },
             history: [], alphabet: [], available: {},
             options: { modes: {}, questions: [], remind_seconds: [], max_tries: 2 } },
-    quizBusy: false, _quizQ: Promise.resolve(), _quizEdits: 0,
+    quizBusy: false, _quizQ: Promise.resolve(), _quizEdits: 0, _quizPicks: 0, _quizTimer: null,
 
     // ── Progress per letter (FUNK-40): same pattern as the quiz: one queue, newer rev wins ──
     prog: { boot: '', rev: -1, today: '', since: '', mastery: 3, mastery_choices: [], days_kept: 30,
@@ -3492,9 +3496,18 @@ function funkeykid() {
         catch (err) { this.quizErr = this._netErr(err); if (this.quizOk) throw err; return false; }
       });
     },
+    // FUNK-122: the letters a quiz can ask follow the words while its page is open (opening it reads them anyway);
+    // not read: what is shown may be old, so it is tried again
+    _quizSoon(wait = 800) {
+      clearTimeout(this._quizTimer);
+      this._quizTimer = setTimeout(async () => {
+        if (this.tab === 'quiz' && !(await this.loadQuiz())) this._quizSoon(Math.min(wait * 2, 30000));
+      }, wait);
+    },
     quizSet(patch) {
       Object.assign(this.quiz.config, patch);              // shown at once
       this._quizEdits++;
+      if (patch.letters) this._quizPicks++;
       return this.quizQueue(async () => {
         // the config as it is when this save runs: a later click is never lost
         const config = JSON.parse(JSON.stringify(this.quiz.config));
@@ -3825,6 +3838,25 @@ function funkeykid() {
       const chosen = this.quiz.config.letters;
       if (!chosen.length) return 'alle mit Wort oder Geräusch (' + n + ')';
       return chosen.length + ' gewählt: ' + chosen.join(' ');
+    },
+    // FUNK-122: asked before, and the last question not right at the first try (real keyboard only)
+    quizHard() { return this.quiz.alphabet.filter(l => this.quiz.available[l] && this.prog.letters[l]?.asked && !this.prog.letters[l].streak); },
+    quizHardOn() {
+      const hard = this.quizHard(), chosen = this.quiz.config.letters;
+      return hard.length > 0 && hard.length === chosen.length && hard.every(l => chosen.includes(l));
+    },
+    // Read first: what can be asked also changes without an event (a track of the whole set, a deleted file).
+    quizPickHard() {
+      if (this.quizHardOn()) return this.quizSet({ letters: [] });
+      const picks = this._quizPicks;
+      return this.quizQueue(async () => {
+        try { if (!(await this._quizRequest('GET', '/api/quiz'))) return; }
+        catch (err) { this.showToast('Quiz: ' + this._netErr(err), 'error'); return; }
+        if (picks !== this._quizPicks) return;               // a newer choice of letters stays
+        const hard = this.quizHard();
+        if (hard.length) this.quizSet({ letters: hard });    // queued behind this step
+        else this.showToast('Die schweren Buchstaben haben gerade kein Wort und kein Geräusch', 'error');
+      });
     },
     quizReadyLine() {                       // FUNK-92
       const c = this.quiz.config, modes = this.quiz.options.modes || {};
@@ -6282,7 +6314,7 @@ function funkeykid() {
       // a letter changed on the server (a save, a finished job): the grid follows (FUNK-72)
       es.addEventListener('letter', (e) => {
         const d = JSON.parse(e.data);
-        if (d.set_id === this.activeSetId) this._scheduleSetReload();
+        if (d.set_id === this.activeSetId) { this._scheduleSetReload(); this._quizSoon(); }
         if (this.tab === 'files') { clearTimeout(this._fileUsageTimer); this._fileUsageTimer = setTimeout(() => this.loadFileUsage(), 800); }   // FUNK-78
         // the open letter changed elsewhere (another page, a job): take it when nothing of ours is pending
         if (this.ed && d.origin !== FK_CLIENT && d.set_id === this.ed.setId && d.letter === this.ed.L) this._edRefreshSoon();

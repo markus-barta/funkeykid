@@ -258,7 +258,7 @@ A set travels as one ZIP. The logic is in `setbundle.py`, with tests in `tests/t
 - **What stays:** the newest 10, the first of each of the last 30 days, every `delete` of the last 30 days, at most 100 files.
 - **What the page shows** (`GET /api/set-backups`): the sets of the states that differ from now, each state of a set once, with the words that are gone, changed or added, and the digits. Both sides go through `_state_set()` (as the export, with all digits), so a normalization or migration is no difference. An entry id is no content. States that cannot be read right now are counted (`unread`) and said on the page; damaged ones (`damaged`) too, and what is readable in them is still listed.
 - **Bringing one back** adds a set: a deleted one under its own id and name, otherwise `<Name> (Stand 29.11.)` under a free id. Nothing is replaced or activated. The answer counts the sounds and pictures that are no longer in the library (archived since).
-- **Names:** a file name in a kept state is not given to another generated file (`_free_media_name`); while not every state can be read, generated names get a random part.
+- **Names:** a file name in a kept state is not given to another generated file (`_free_media_name`); while not every state can be read whole, generated names get a random part.
 
 Deleting the active set sends `active_set` and starts the next set's words from the beginning (`_active_set_changed`). The place in the words (`cycle_index`, `last_letter`) belongs to one set (`_place_set`): a key reads its words and moves the place under `_place_lock`, every switch clears it there (`_new_place`).
 

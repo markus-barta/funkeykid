@@ -2039,7 +2039,7 @@ SET_NAME_MAX = 60             # as the page's dialogs take it
 
 def _state_set(s):
     """A set from a kept state, or the same set now, in the shape they are compared and brought back in."""
-    out = _export_copy(s)
+    out = _export_copy({**s, "numbers": s.get("numbers") or {}})      # null before the first start (_seed_numbers)
     list(_move_sz_letters(out))               # as at a start (FUNK-46)
     _seed_numbers(out)                        # a set made today gets its digits at the next start
     for n in out["numbers"].values():

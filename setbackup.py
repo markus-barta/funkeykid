@@ -219,13 +219,13 @@ class SetBackups:
 
     def names(self):
         """Every file name a kept state may refer to: such a name is not given to another file.
-        None if not every state can be read."""
+        None if not every state can be read whole."""
         try:
             states, unread = self.read()
         except OSError as e:
             self._log(f"[sets] kept states cannot be read now: {e}", flush=True)
             return None
-        if unread:
+        if unread or any(st["damaged"] for st in states):
             return None
         out = set()
         for st in states:

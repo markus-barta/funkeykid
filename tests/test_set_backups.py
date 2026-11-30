@@ -575,6 +575,31 @@ def test_a_damaged_state_is_said(st):
         assert call(server.api_set_backups, Req()) == (200, {"rows": [], "kept": 1, "unread": 0, "damaged": 1})
 
 
+@pytest.mark.parametrize("broken", [{"letters": {"B": [1]}}, None])
+def test_while_a_state_is_damaged_names_are_new(st, tmp_path, broken):
+    st["sets"]["a"]["letters"]["A"]["entries"][0]["image"] = "affe.png"
+    if broken:
+        st["sets"]["a"]["letters"].update(broken["letters"])
+    server._keep_sets("start")
+    if not broken:
+        with open(os.path.join(server.set_backups.folder, server.set_backups._files()[0][2]), "w") as f:
+            f.write("{")
+    st["sets"]["a"] = a_set("A")
+    for _ in range(2):
+        assert server._free_media_name("affe", "png", [str(tmp_path / "images")]) not in ("affe.png", "affe-2.png")
+
+
+def test_a_set_without_digits_from_before_comes_back(st):
+    with open(server.SETTINGS_PATH, "w") as f:
+        json.dump({"active_set": "a", "sets": {"a": {**a_set("A", "Affe"), "numbers": None}, "b": a_set("B")}}, f)
+    server.load_settings()
+    assert rows() == []                                 # migrated is no difference
+    server.settings["sets"].pop("a")
+    d = call(server.api_set_backup_restore, Req({"set": "a"}, state_id=rows()[0]["id"]))[1]
+    back = server.settings["sets"][d["id"]]
+    assert back["letters"]["A"]["entries"][0]["word"] == "Affe" and len(back["numbers"]) == 10
+
+
 def test_sz_words_from_before_come_back_under_sz(st):
     old = a_set("A")
     old["letters"] = {"ß": {"entries": [entry("sz-eins", "Straße")]}, "SS": {"entries": [entry("sz-zwei", "Fuß")]}}

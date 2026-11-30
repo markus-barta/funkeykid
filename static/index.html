@@ -6869,7 +6869,7 @@ function funkeykid() {
     },
     async deleteSet(sid, returnTo) {
       const yes = await this.ask({ title: `Set „${this.sets[sid]?.name || sid}“ löschen?`, ok: 'Löschen', danger: true, returnTo,
-        text: 'Das Set und seine Zuordnungen werden gelöscht. 30 Tage lang kannst du es unter „Frühere Stände“ zurückholen. Bilder und Töne bleiben in der Bibliothek.' });
+        text: 'Das Set und seine Zuordnungen werden gelöscht. Du kannst es danach unter „Frühere Stände“ zurückholen. Bilder und Töne bleiben in der Bibliothek.' });
       if (!yes) return;
       if (await this._setsWrite('Nicht gelöscht', `/api/sets/${encodeURIComponent(sid)}`, { method: 'DELETE' })) this.showToast('Set gelöscht');
     },

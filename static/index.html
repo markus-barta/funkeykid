@@ -4135,31 +4135,29 @@ function funkeykid() {
     },
     _kbFollow(now) {
       if (!this._kmMatches(now.km)) { this._kbInstall(now); return; }        // switched meanwhile: another drawing
-      const old = this.kbSelKey(), sel = this.kmSel, edited = !!sel && this._kmEdited();
-      this.km = now.km; this.kb = now.kb; this.kbProfile = now.p; this.kbErr = '';
+      const sel = this.kmSel, edited = !!sel && this._kmEdited();
+      this.km = now.km; this.kb = now.kb; this.kbErr = '';
+      if (!this._kbDraw(now.p, edited) && sel && !edited) this.kmSelect(sel);
+      this._kmSettle();
+    },
+    // the drawing as it is now, whoever changed it: the selected key stays, and its panel belongs to what it sends. True if that changed
+    _kbDraw(p, edited) {
+      const old = this.kbSelKey();
+      this.kbProfile = p;
       const key = this.kbSelKey();
       if (old && key) this._kbTakeForm(key);
-      if (this.kbSelSlot && (!key || key.code !== old?.code)) {               // the key sends something else now
-        if (edited) this.showToast('Diese Taste wurde auf einer anderen Seite geändert: bitte die Belegung neu wählen', 'error');
-        if (!key) this.kbSelSlot = null;
-        if (key?.code && !this.kbIsShift(key.code)) this.kmSelect(key.code); else this.kmSel = null;
-      } else if (sel && !edited) this.kmSelect(sel);
-      this._kmSettle();
+      const owns = key && (!this.kmSel || this.kmSel === key.code || this.kbFindKey(this.kmSel)?.slot === key.slot);      // an id of its own, or one it sends in another mode
+      if (!this.kbSelSlot || (owns && key.code === old?.code)) return false;
+      if (edited) this.showToast('Diese Taste wurde geändert: bitte die Belegung neu wählen', 'error');
+      if (!key) this.kbSelSlot = null;
+      if (key?.code && !this.kbIsShift(key.code)) this.kmSelect(key.code); else this.kmSel = null;
+      return true;
     },
     // A list response only updates the profile list. Language, "Standard" and the
     // selection are installed by _reload() together with the key map they belong to.
     _applyList(data) { if (data && Array.isArray(data.profiles)) this.kb = Object.assign({}, this.kb, { profiles: data.profiles }); },
     async _refreshList() {
       try { this._applyList(await this._getJson('/api/keyboards', d => this._isObj(d))); } catch { this._kbFollowSoon(); }
-    },
-    // install a profile snapshot and keep the selection consistent with it, whoever saved
-    _installProfile(p, savedSlot) {
-      this.kbProfile = p;
-      const sel = this.kbSelKey();
-      if (!sel) { if (this.kbSelSlot) { this.kbSelSlot = null; this.kmSel = null; } return; }
-      if (sel.slot === savedSlot) this._kbTakeForm(sel);
-      const want = sel.code && !this.kbIsShift(sel.code) ? sel.code : null;
-      if (want !== this.kmSel) { if (want) this.kmSelect(want); else this.kmSel = null; }
     },
     kbIsShift(code) { return code === 'LEFTSHIFT' || code === 'RIGHTSHIFT'; },
     kbStyle() {
@@ -4436,7 +4434,7 @@ function funkeykid() {
         this.showToast('Taste »' + name + '« gespeichert');
         if (this._kbPickN === pick) for (const f of Object.keys(patch)) this._kbBase[f] = typed[f];      // stored now; what was typed since the click stays
         // a strictly newer snapshot of the profile on screen (rev guards against any reordering)
-        if (this.kbProfile?.id === pid && data.id === pid && (data.rev || 0) > (this.kbProfile.rev || 0)) this._installProfile(data, slot);
+        if (this.kbProfile?.id === pid && data.id === pid && (data.rev || 0) > (this.kbProfile.rev || 0)) this._kbDraw(data, !!this.kmSel && this._kmEdited());
         await this._loadKeymap();      // built-in labels for a new code
         await this._refreshList();     // silhouette in the profile list
       });

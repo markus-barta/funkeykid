@@ -258,8 +258,13 @@ def test_a_key_relabelled_since_the_click_is_not_assigned(st, handler, body):
         assert status == 409 and d["key"] == query["slot"] and "anderen Seite" in d["error"]
     assert call(server.api_put_keyboard_key, Req({"code": "F13"}, profile_id="custom-k", slot="mute"))[0] == 200
     assert send(slot="mute", code="MUTE")[0] == 409 and on_disk()["keymaps"] == before
-    assert send(slot="mute", code="F13")[0] == 200                  # the key as it is now; the id may be another one it sends
+    assert send(slot="mute", code="F13")[0] == 409                  # MUTE is not its id any more
     assert send()[0] == 200                                          # the id alone (the list, an older page)
+    # an id the key sends in another mode is its own, until it is another key's code
+    also = lambda: call(handler, Req(body, query={"profile": "custom-k", "slot": "cut", "code": "CUT"}, key_id="META+X"))[0]      # noqa: E731
+    assert also() == 200
+    assert call(server.api_put_keyboard_key, Req({"code": "META+X"}, profile_id="custom-k", slot="mute"))[0] == 200
+    assert also() == 409
     status, d = call(handler, Req(body, query={"profile": "pc-de", "slot": "mute", "code": "F13"}, key_id="MUTE"))
     assert status == 409 and "key" not in d                          # switched: that comes first
 

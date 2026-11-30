@@ -1540,7 +1540,8 @@
           </div>
         </div>
         <p class="ui-faint" x-show="!states && !statesErr">Lade …</p>
-        <p x-show="states && !states.length && !statesErr">Zurzeit gibt es keinen früheren Stand, der anders ist als jetzt.</p>
+        <p x-show="statesDamaged" x-text="statesDamaged === 1 ? '1 aufgehobener Stand ist beschädigt und lässt sich nicht ganz zurückholen.' : statesDamaged + ' aufgehobene Stände sind beschädigt und lassen sich nicht ganz zurückholen.'"></p>
+        <p x-show="states && !states.length && !statesErr && !statesDamaged">Zurzeit gibt es keinen früheren Stand, der anders ist als jetzt.</p>
         <ul x-show="states && states.length">
           <template x-for="r in statesShown()" :key="r.id + '/' + r.set">
             <li>
@@ -6874,7 +6875,7 @@ function funkeykid() {
     },
 
     // ── Earlier states of the sets (FUNK-114) ──
-    states: null, statesErr: '', statesUnread: 0, statesBusy: false, statesAll: false, stateBusy: '', _statesAgain: false, STATES_FIRST,
+    states: null, statesErr: '', statesUnread: 0, statesDamaged: 0, statesBusy: false, statesAll: false, stateBusy: '', _statesAgain: false, STATES_FIRST,
     async loadStates() {                      // one read at a time; asked again meanwhile: once more
       if (this.statesBusy) { this._statesAgain = true; return; }
       this.statesBusy = true;
@@ -6886,6 +6887,7 @@ function funkeykid() {
           if (!res.ok || !Array.isArray(d?.rows)) throw new Error(d?.error || (res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status));
           this.states = d.rows;
           this.statesUnread = d.unread || 0;
+          this.statesDamaged = d.damaged || 0;
           this.statesErr = d.unread ? (d.unread === 1 ? '1 Stand kann' : d.unread + ' Stände können') + ' gerade nicht gelesen werden.' : '';
         } catch (err) { this.statesErr = this._netErr(err); this.statesUnread = 0; }
       } while (this._statesAgain);

@@ -172,6 +172,7 @@ def test_a_damaged_state_or_set_hides_no_other(kept, clock):
         f.write('{"sets": [')
     states = kept.states()
     assert [list(s["sets"]) for s in states] == [[], ["a"], ["a"]]
+    assert [s["damaged"] for s in states] == [True, True, False]
     n = len(kept.logs)
     assert n == 3 and kept.states() == states and len(kept.logs) == n       # said once
 
@@ -206,6 +207,18 @@ def test_old_states_go_also_while_nothing_changes(kept, clock):
     clock.t += 31 * DAY
     assert kept.take(sets, "a", "day") is None
     assert len(kept._files()) == setbackup.KEEP_NEWEST
+
+
+def test_a_state_dropped_while_it_is_read_is_not_remembered(kept, clock, monkeypatch):
+    kept.take({"a": a_set("A", "Affe")}, "a", "start")
+    real = kept._load
+
+    def slow(name):
+        data = real(name)
+        os.remove(os.path.join(kept.folder, name))
+        return data
+    monkeypatch.setattr(kept, "_load", slow)
+    assert len(kept.states()) == 1 and kept._read == {}
 
 
 def test_one_set_of_a_state(kept, clock):
@@ -554,6 +567,27 @@ def test_a_damaged_state_changes_nothing(st):
     assert st == before
 
 
+def test_a_damaged_state_is_said(st):
+    server._keep_sets("start")
+    with open(os.path.join(server.set_backups.folder, server.set_backups._files()[0][2]), "w") as f:
+        f.write("{")
+    for _ in range(2):
+        assert call(server.api_set_backups, Req()) == (200, {"rows": [], "kept": 1, "unread": 0, "damaged": 1})
+
+
+def test_sz_words_from_before_come_back_under_sz(st):
+    old = a_set("A")
+    old["letters"] = {"ß": {"entries": [entry("sz-eins", "Straße")]}, "SS": {"entries": [entry("sz-zwei", "Fuß")]}}
+    with open(server.SETTINGS_PATH, "w") as f:
+        json.dump({"active_set": "a", "sets": {"a": old}}, f)
+    server.load_settings()
+    assert rows() == []                                 # migrated is no difference
+    server.settings["sets"]["a"]["letters"]["ß"]["entries"].pop()
+    d = call(server.api_set_backup_restore, Req({"set": "a"}, state_id=rows()[0]["id"]))[1]
+    server.settings["active_set"] = d["id"]
+    assert [e["word"] for e in server.get_enabled_entries("ß")] == ["Straße", "Fuß"]
+
+
 def test_a_name_in_a_kept_state_is_not_given_away(st, tmp_path):
     st["sets"]["a"]["letters"]["A"]["entries"][0]["image"] = "affe.png"
     server._keep_sets("start")
@@ -571,7 +605,7 @@ def test_while_a_state_cannot_be_read_names_are_new(st, tmp_path, monkeypatch):
         name = server._free_media_name(base, "png", [str(tmp_path / "images")])
         assert name not in ("affe.png", "affe-2.png") and len(name) <= server.MEDIA_NAME_MAX
         assert name.startswith(base[:100] + "-") and name.endswith(".png")
-    assert call(server.api_set_backups, Req()) == (200, {"rows": [], "kept": 0, "unread": 1})
+    assert call(server.api_set_backups, Req()) == (200, {"rows": [], "kept": 0, "unread": 1, "damaged": 0})
     monkeypatch.setattr(server.set_backups, "_load", real)
     assert len(rows()) == 1
     monkeypatch.setattr(setbackup.os, "listdir", lambda p: (_ for _ in ()).throw(OSError(5, "I/O error")))

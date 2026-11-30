@@ -185,8 +185,8 @@ class SetBackups:
         return self.read()[0]
 
     def read(self):
-        """(every state, newest first: {"id", "at", "why", "sets": {set id: summary}}, how many cannot be read now).
-        Raises if the folder cannot be read. A damaged file has no sets: no set can be brought back from it."""
+        """(every state, newest first: {"id", "at", "why", "sets": {set id: summary}, "damaged"}, how many cannot be
+        read now). Raises if the folder cannot be read. What is damaged (a file, or sets in it) cannot be brought back."""
         out, unread = [], 0
         for ms, why, name in self._files():
             with self._lock:
@@ -202,16 +202,18 @@ class SetBackups:
                     continue
                 except ValueError as e:
                     self._log(f"[sets] kept state {name} is damaged: {e}", flush=True)
-                    data = {"sets": {}}
-                sums = {}
-                for sid, s in data["sets"].items():
+                    data = None
+                sums, damaged = {}, data is None
+                for sid, s in (data or {"sets": {}})["sets"].items():
                     try:
                         sums[sid] = summary(self._normalize(s))
                     except Exception as e:      # a set the page could not show either
-                        self._log(f"[sets] kept state {name}: set {sid} cannot be read: {e}", flush=True)
-                st = {"id": str(ms), "at": ms / 1000, "why": why, "sets": sums}
+                        self._log(f"[sets] kept state {name}: set {sid} is damaged: {e}", flush=True)
+                        damaged = True
+                st = {"id": str(ms), "at": ms / 1000, "why": why, "sets": sums, "damaged": damaged}
                 with self._lock:
-                    self._read[name] = st
+                    if os.path.exists(os.path.join(self.folder, name)):     # not dropped meanwhile
+                        self._read[name] = st
             out.append(st)
         return out, unread
 

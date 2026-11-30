@@ -451,6 +451,22 @@ def load_settings():
     return settings
 
 
+def _move_sz_letters(s):
+    """One set: the entries under a legacy ß key move to ß, after those it has. Yields (legacy key, enabled
+    ß entries before them, how many moved)."""
+    letters = s.get("letters") if isinstance(s, dict) else None
+    if not isinstance(letters, dict):
+        return
+    for legacy in keymap.LEGACY_SZ_KEYS:
+        if legacy not in letters:
+            continue
+        old = letters.pop(legacy) or {}
+        cur = letters.setdefault("ß", {"entries": []})
+        before = sum(1 for e in cur.get("entries", []) if e.get("enabled", True))
+        cur.setdefault("entries", []).extend(old.get("entries") or [])
+        yield legacy, before, len(old.get("entries") or [])
+
+
 def _migrate_sz_letter():
     """Move ß content stored under "SS" (ß.upper()) or "ẞ" before FUNK-46 to "ß".
 
@@ -461,18 +477,10 @@ def _migrate_sz_letter():
     active = settings.get("active_set")
     shift = {}   # legacy key → enabled ß entries before its own in the active set (favorites index those)
     for sid, s in (settings.get("sets") or {}).items():
-        letters = s.get("letters") if isinstance(s, dict) else None
-        if not isinstance(letters, dict):
-            continue
-        for legacy in keymap.LEGACY_SZ_KEYS:
-            if legacy not in letters:
-                continue
-            old = letters.pop(legacy) or {}
-            cur = letters.setdefault("ß", {"entries": []})
+        for legacy, before, n in _move_sz_letters(s):
             if sid == active:
-                shift[legacy] = sum(1 for e in cur.get("entries", []) if e.get("enabled", True))
-            cur.setdefault("entries", []).extend(old.get("entries") or [])
-            print(f"[migrate] set {sid}: {len(old.get('entries') or [])} ß entries moved from {legacy} to ß", flush=True)
+                shift[legacy] = before
+            print(f"[migrate] set {sid}: {n} ß entries moved from {legacy} to ß", flush=True)
     for fav in settings.get("favorites") or []:
         if isinstance(fav, dict) and fav.get("letter") in keymap.LEGACY_SZ_KEYS:
             if isinstance(fav.get("entry_index"), int):
@@ -2032,6 +2040,7 @@ SET_NAME_MAX = 60             # as the page's dialogs take it
 def _state_set(s):
     """A set from a kept state, or the same set now, in the shape they are compared and brought back in."""
     out = _export_copy(s)
+    list(_move_sz_letters(out))               # as at a start (FUNK-46)
     _seed_numbers(out)                        # a set made today gets its digits at the next start
     for n in out["numbers"].values():
         _normalize_number_entry(n)
@@ -2074,7 +2083,8 @@ async def api_set_backups(request):
     except Exception as e:
         print(f"[sets] kept states not read: {e}", flush=True)
         return web.json_response({"error": "Die früheren Stände konnten nicht gelesen werden"}, status=500)
-    return web.json_response({"rows": setbackup.rows(states, now), "kept": len(states), "unread": unread})
+    return web.json_response({"rows": setbackup.rows(states, now), "kept": len(states), "unread": unread,
+                              "damaged": sum(1 for st in states if st["damaged"])})
 
 
 async def api_set_backup_restore(request):

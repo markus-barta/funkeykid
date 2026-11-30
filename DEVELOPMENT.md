@@ -256,7 +256,7 @@ A set travels as one ZIP. The logic is in `setbundle.py`, with tests in `tests/t
 
 - **When:** at start, as read from `settings.json` and before any migration (`load_settings`); when the day changes (`_sets_day_tick` in the progress loop, retried after 10 minutes); before a set is deleted. A state equal to the newest one is not written again, except before a deletion. Keeping a state never stops the start or the loop; a deletion is refused (500) if its state cannot be kept.
 - **What stays:** the newest 10, the first of each of the last 30 days, every `delete` of the last 30 days, at most 100 files.
-- **What the page shows** (`GET /api/set-backups`): the sets of the states that differ from now, each state of a set once, with the words that are gone, changed or added, and the digits. Both sides go through `_state_set()` (as the export, with all digits), so a normalization or migration is no difference. An entry id is no content. States that cannot be read right now are counted (`unread`) and said on the page; a damaged file counts as empty.
+- **What the page shows** (`GET /api/set-backups`): the sets of the states that differ from now, each state of a set once, with the words that are gone, changed or added, and the digits. Both sides go through `_state_set()` (as the export, with all digits), so a normalization or migration is no difference. An entry id is no content. States that cannot be read right now are counted (`unread`) and said on the page; damaged ones (`damaged`) too, and what is readable in them is still listed.
 - **Bringing one back** adds a set: a deleted one under its own id and name, otherwise `<Name> (Stand 29.11.)` under a free id. Nothing is replaced or activated. The answer counts the sounds and pictures that are no longer in the library (archived since).
 - **Names:** a file name in a kept state is not given to another generated file (`_free_media_name`); while not every state can be read, generated names get a random part.
 
@@ -964,7 +964,7 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | PUT | `/api/keyboards/{id}/keys/{slot}` | Edit a custom key: `label`, `name`, `shift`, `altgr`, `fn`, `icon`, `code`, `w` |
 | GET | `/api/keyboards/{id}/export` | Profile + key map as a JSON file (FUNK-64) |
 | POST | `/api/keyboards/import` | `{"bundle", "name"?}`: new custom profile from an export, never activated |
-| GET | `/api/set-backups` | Kept sets that differ from now: `{rows: [{id, at, why, set, name, letters, words, deleted, changes}], kept, unread}` (FUNK-114) |
+| GET | `/api/set-backups` | Kept sets that differ from now: `{rows: [{id, at, why, set, name, letters, words, deleted, changes}], kept, unread, damaged}` (FUNK-114) |
 | POST | `/api/set-backups/{state}/restore` | `{set}`: add that set from a kept state → `{id, name, missing}` (FUNK-114) |
 | GET | `/api/sets/{id}/export` | The set as a ZIP: `funkeykid-set.json` + `sounds/…` + `images/…` (FUNK-43) |
 | POST | `/api/sets/import/preview` | Multipart `file`: check a set ZIP, return a token, the counts and each file's status |

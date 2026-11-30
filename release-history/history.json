@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-29T23:13:53Z",
+  "generated_at": "2026-11-30T00:59:11Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261129231351.0.0.json",
+        "source": "release-notes/261130005909.0.0.json",
+        "snapshot_sha256": "d8478ea6ad91b44439318cdfef635a67b2f2499a19f49a3338fdbe6c56e6e944",
+        "captured_at": "2026-11-30T00:59:09Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-114",
+            "pill_en": "Bring sets back",
+            "pill_de": "Sets zurückholen",
+            "benefit_en": "A deleted set or a wrong edit noticed the next day can be taken back: funkeykid keeps earlier states of the sets, and the Sets page brings one back next to the current one.",
+            "benefit_de": "Ein gelöschtes Set oder eine falsche Änderung von gestern lässt sich zurückholen: Funkeykid hebt frühere Stände der Sets auf, und die Seite Sets legt einen davon neben das heutige Set.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Bring sets back",
+        "intro": ""
+      },
+      "version": "261130005909.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 51,
+      "state": "reserved",
+      "reserved_at": "2026-11-30T00:59:09Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Bring sets back",
+      "tickets": [
+        "FUNK-114"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261129231351.0.0:release-notes/261129231351.0.0.json",
         "snapshot_sha256": "fcd23540a9845e8da15d5e5436e13c8d97532d91b1b88cbf64c4e43f9497dbc0",
         "captured_at": "2026-11-29T23:13:51Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261129231351.0.0",
-      "tag": "",
+      "tag": "v261129231351.0.0",
       "release_channel": "stable",
       "release_sequence": 50,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-29T23:13:51Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-29T23:15:09Z",
       "published_at": null,
       "headline": "Silent keys counted",
       "tickets": [
         "FUNK-113"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "4f221e694a78c93c6a78665ddeb141a1cdf1a253",
+          "subject": "feat: keys without effect are counted and kept across restarts (FUNK-113) (#57)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-113"
+          ],
+          "at": "2026-11-30T00:14:58+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-113",
+              "pill_en": "Silent keys counted",
+              "pill_de": "Stumme Tasten gezählt",
+              "benefit_en": "The page shows which keys your child presses that do nothing yet, and how often, so you know which ones are worth a function. A restart no longer empties the list.",
+              "benefit_de": "Die Seite zeigt, welche Tasten dein Kind drückt, die noch nichts tun, und wie oft. So siehst du, welche eine Funktion verdienen. Ein Neustart leert die Liste nicht mehr.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "4f221e694a78c93c6a78665ddeb141a1cdf1a253",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/4f221e694a78c93c6a78665ddeb141a1cdf1a253",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3690,7 +3762,7 @@
     }
   ],
   "pending": {
-    "base_version": "261129231351.0.0",
+    "base_version": "261130005909.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

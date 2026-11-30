@@ -321,11 +321,24 @@ class SwitchAfter:
             server._activate_next_set()
 
 
-@pytest.mark.parametrize("heard, again", [("5", "fünf/5a.png"), ("A", "Affe")])
-def test_a_switch_during_enter_makes_it_no_other_sets(st, monkeypatch, heard, again):
-    press(heard)
-    monkeypatch.setattr(server, "_place_lock", SwitchAfter(server._place_lock))
-    assert [w for w in press("ENTER") if w != "Zwei"] == [again]
+@pytest.mark.parametrize("key, before, word", [
+    ("ENTER", "5", "fünf/5a.png"), ("ENTER", "A", "Affe"), ("5", None, "fünf/5a.png"), ("A", None, "Affe"),
+    ("RIGHT", None, "Affe"), ("DOWN", None, "Affe"), ("SHIFT_1", None, "Affe")])
+def test_a_press_before_a_switch_plays_its_own_sets(st, monkeypatch, key, before, word):
+    """The switch comes right after the press has chosen: its word, its picture and its set's tracks."""
+    for of_set, kind in (("eins", "DE"), ("zwei", "EN")):
+        s = st["sets"][of_set]
+        s["track_order"] = [{"kind": k, "enabled": k == kind} for k in ("FX", "DE", "EN")]
+        for e in (s["letters"]["A"]["entries"][0], s["numbers"]["5"]):
+            e["tracks"] = {"DE": {"file": "hupe.mp3", "enabled": True}, "EN": {"file": "klick.mp3", "enabled": True}}
+    server.favorites.append({"letter": "A", "entry_index": 0})
+    if before:
+        press(before)
+    server.sounds.clear()
+    with monkeypatch.context() as m:
+        m.setattr(server, "_place_lock", SwitchAfter(server._place_lock))
+        assert [w for w in press(key) if w != "Zwei"] == [word]
+    assert server.sounds == [[(os.path.join(server.SOUNDS_DIR, "hupe.mp3"), 100)]]
     assert st["active_set"] == "zwei" and press("ENTER") == []
 
 

@@ -328,9 +328,11 @@ def _normalize_track_order(order):
     return out
 
 
-def _get_active_set_cfg():
-    """Return full active-set dict (metadata + letters + numbers + track_order)."""
-    set_id = settings.get("active_set", "")
+def _get_active_set_cfg(set_id=None):
+    """Return full active-set dict (metadata + letters + numbers + track_order), or that of set_id,
+    read as the active one a moment ago."""
+    if set_id is None:
+        set_id = settings.get("active_set", "")
     sets = settings.get("sets", {})
     if set_id in sets:
         return sets[set_id]
@@ -339,9 +341,9 @@ def _get_active_set_cfg():
     return {}
 
 
-def _get_active_track_order():
-    """Return normalized track_order of the active set."""
-    return _normalize_track_order(_get_active_set_cfg().get("track_order"))
+def _get_active_track_order(set_id=None):
+    """Return normalized track_order of the active set (or that of set_id)."""
+    return _normalize_track_order(_get_active_set_cfg(set_id).get("track_order"))
 
 
 def _voice_profile(lang):
@@ -376,9 +378,10 @@ def _voice_for_kind(kind):
     return p["voice_id"] if p else None
 
 
-def _collect_playable_files(entry):
-    """Resolve entry + active set's track_order into a list of (path, volume_pct)."""
-    order = _get_active_track_order()
+def _collect_playable_files(entry, order=None):
+    """Resolve entry + track_order (None: the active set's) into a list of (path, volume_pct)."""
+    if order is None:
+        order = _get_active_track_order()
     tracks = entry.get("tracks") or {}
     files = []
     for cfg in order:
@@ -859,9 +862,10 @@ def _heard_word(set_id):
 def _again(set_id):
     """With _place_lock held: what plays once more what was heard last, or None."""
     kind, *what = _heard or (None,)
+    order = _get_active_track_order(set_id)
     if kind == "word":
         word = _heard_word(set_id)
-        return functools.partial(_play_entry, *word) if word else None
+        return functools.partial(_play_entry, *word, order) if word else None
     if kind == "number":
         digit, image = what
         cfg = get_active_numbers(set_id).get(digit)
@@ -869,7 +873,7 @@ def _again(set_id):
             return None
         images = [b.get("image", "") for b in _enabled_backgrounds(cfg)]     # the same picture while it is one of them
         idx = images.index(image) if image in images else 0
-        return functools.partial(_show_number, digit, cfg, idx, images[idx] if images else "")
+        return functools.partial(_show_number, digit, cfg, idx, images[idx] if images else "", order)
     if kind == "key":
         return functools.partial(_play_key_sound, *what)
     if kind == "random":
@@ -902,8 +906,8 @@ def _navigate_flat(delta):
         _own_place(set_id)
         here = None if last_letter is None else (last_letter, _spot(last_letter, letters.get(last_letter, [])))
         (letter, index), entry = words[_step([spot for spot, _ in words], here, delta)]
-        entry_index = _go(letter, index, entry, letters[letter])
-    _play_entry(letter, entry, entry_index)
+        entry_index, order = _go(letter, index, entry, letters[letter]), _get_active_track_order(set_id)
+    _play_entry(letter, entry, entry_index, order)
 
 
 def _navigate_letter(delta):
@@ -916,8 +920,8 @@ def _navigate_letter(delta):
         _own_place(set_id)
         letter = list(letters)[_step(list(letters), last_letter, delta)]
         index, entry = next((i, e) for i, e, on in letters[letter] if on)
-        entry_index = _go(letter, index, entry, letters[letter])
-    _play_entry(letter, entry, entry_index)
+        entry_index, order = _go(letter, index, entry, letters[letter]), _get_active_track_order(set_id)
+    _play_entry(letter, entry, entry_index, order)
 
 
 # Every stop and every new sequence bumps the generation: a sequence plays only while its
@@ -1077,13 +1081,13 @@ def _set_volume(new):
         display.publish_volume(settings.get("volume", level))
 
 
-def _play_entry(key_name, entry, entry_index=0):
-    """Play an entry's tracks in the active set's configured order."""
+def _play_entry(key_name, entry, entry_index, order):
+    """Play an entry's tracks in this order: its set's, read together with it (a switch may have come since)."""
     _normalize_letter_entry(entry)
     word = entry.get("word", key_name)
     image = entry.get("image", "")
 
-    files = _collect_playable_files(entry)
+    files = _collect_playable_files(entry, order)
     first_sound = os.path.basename(files[0][0]) if files else ""
     print(f"[key] {key_name} → {word} ({len(files)} tracks, image={image})", flush=True)
 
@@ -1141,13 +1145,14 @@ def _play_number(digit):
             image = bgs[idx].get("image", "")
         last_number = digit
         _heard = ("number", digit, image)
-    _show_number(digit, cfg, idx, image)
+        order = _get_active_track_order(set_id)
+    _show_number(digit, cfg, idx, image, order)
 
 
-def _show_number(digit, cfg, idx, image):
+def _show_number(digit, cfg, idx, image, order):
     _normalize_number_entry(cfg)
     word = cfg.get("word", digit)
-    files = _collect_playable_files(cfg)
+    files = _collect_playable_files(cfg, order)
     first_sound = os.path.basename(files[0][0]) if files else ""
     print(f"[num] {digit} → {word} ({len(files)} tracks, image={image})", flush=True)
     try:
@@ -1358,14 +1363,14 @@ def _handle_builtin(key_name):
             spot = _spot(key_name, entries)
             same = key_name == last_letter
             index, entry = next((w for w in words if spot is None or w[0] > spot or (w[0] == spot and not same)), words[0])
-            entry_index = _go(key_name, index, entry, entries)
+            entry_index, order = _go(key_name, index, entry, entries), _get_active_track_order(set_id)
 
     if not words:
         if settings.get("random_sounds_enabled"):
             _play_random_sound()
         return
 
-    _play_entry(key_name, entry, entry_index)
+    _play_entry(key_name, entry, entry_index, order)
 
 
 def _play_random_sound():
@@ -1782,7 +1787,8 @@ def _play_favorite(fav_idx):
         _own_place(set_id)
         index, entry = words[n]
         _go(letter, index, entry, entries)
-    _play_entry(letter, entry, n)
+        order = _get_active_track_order(set_id)
+    _play_entry(letter, entry, n, order)
 
 
 def _save_favorites():

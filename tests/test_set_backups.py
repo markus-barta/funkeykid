@@ -477,7 +477,7 @@ def press(letter):
 def played(st, monkeypatch):
     played = []
     monkeypatch.setattr(server, "_place_set", "b", raising=False)
-    monkeypatch.setattr(server, "_play_entry", lambda letter, e, idx: played.append(e["word"]))
+    monkeypatch.setattr(server, "_play_entry", lambda letter, e, idx, order: played.append(e["word"]))
     return played
 
 

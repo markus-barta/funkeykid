@@ -20,6 +20,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
   - **Editor:** a word list plus one word in focus. Changes save by themselves, with undo. "So hört es dein Kind" plays a word the way the keyboard does. A Pixoo preview shows the 64×64 picture.
   - **AI generation:** never shows a broken picture. A new file fills an empty slot; when replacing, it is offered as "current vs new". Failures show their reason in plain German. An activity list shows every AI job. See DEVELOPMENT.md § Entry editor.
 - **Übersicht** (FUNK-42): a dashboard tab for parents. Key presses, play time, quiz accuracy, learned letters and days played for today, 7 or 30 days; a 30-day chart; the keyboard as a heat map of the most-pressed keys; the top keys and the last play sessions; CSV export of the sessions (90 days) and the per-key totals. See DEVELOPMENT.md § Übersicht.
+- **Earlier states of the sets** (FUNK-114): funkeykid keeps the sets as they were, on every day with a change and before a set is deleted. The Sets page lists what differs from now and brings a set back beside the others; nothing is replaced.
 - **Set export / import** (FUNK-43): a set travels as one ZIP with all its sounds and pictures, for backups, siblings or another device. Importing shows a preview first, and if a file with the same name but other content already exists, you choose per file: rename, keep or overwrite.
 
 ### Multi-track audio model (v3.0.0)

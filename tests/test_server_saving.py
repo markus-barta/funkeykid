@@ -95,6 +95,8 @@ WRITES = {
     "set order": (server.api_update_set, lambda: Req({"track_order": [{"kind": "EN", "enabled": False}]}, set_id="c")),
     "set delete": (server.api_delete_set, lambda: Req(set_id="a")),
     "active set delete": (server.api_delete_set, lambda: Req(set_id="b")),
+    "set brought back": (server.api_set_backup_restore, lambda: Req({"set": "a"}, state_id="1764457200000")),
+    "deleted set brought back": (server.api_set_backup_restore, lambda: Req({"set": "gone"}, state_id="1764457200000")),
     "set activate": (server.api_activate_set, lambda: Req(set_id="a")),
     "letter": (server.api_put_letter, lambda: Req({"entries": [{"word": "Ast"}]}, set_id="a", letter="A")),
     "letter of an empty set": (server.api_put_letter, lambda: Req({"entries": [{"word": "Ast"}]}, set_id="b", letter="A")),
@@ -117,7 +119,10 @@ WRITES = {
 
 
 @pytest.fixture(params=list(WRITES))
-def write(request):
+def write(request, monkeypatch):
+    # the kept states are files of their own (FUNK-114, test_set_backups.py): these tests break settings.json
+    monkeypatch.setattr(server.set_backups, "take", lambda *a: "1")
+    monkeypatch.setattr(server.set_backups, "get", lambda *a: {"name": "A", "letters": {"A": {"entries": [entry("e1", "Aal")]}}, "numbers": {}})
     handler, req = WRITES[request.param]
     return lambda: call(handler, req())
 

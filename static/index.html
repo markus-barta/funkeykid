@@ -518,6 +518,14 @@
     .ui-order-row.off .nm { color: var(--ui-tx3); font-weight: 500; }      /* FUNK-100: switched off, but readable */
     .ui-order-row.off .ui-kind { opacity: .85; }
     .ui-setacts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    /* FUNK-114: earlier states of the sets */
+    .ui-states { margin-top: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+    .ui-states > p { margin: 0; font-size: 13px; max-width: 78ch; }
+    .ui-states ul { list-style: none; margin: 4px 0 0; padding: 0; }
+    .ui-states li { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--ui-line); }
+    .ui-states li > div { flex: 1 1 220px; min-width: 0; }
+    .ui-states li b { font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
+    .ui-states li p { margin: 2px 0 0; font-size: 12.5px; color: var(--ui-tx2); }
     /* FUNK-82: Einstellungen */
     .ui-sgrid { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
     .ui-scard { padding: 18px; display: flex; flex-direction: column; gap: 4px; }
@@ -1520,6 +1528,35 @@
         </template>
       </div>
 
+      <!-- Earlier states of the sets (FUNK-114) -->
+      <section class="ui-card ui-states" aria-labelledby="states-h">
+        <h2 class="ui-ctitle" id="states-h" tabindex="-1">Frühere Stände</h2>
+        <p class="ui-faint">Funkeykid hebt die Sets von selbst auf: an jedem Tag, an dem sich etwas geändert hat, und vor jedem Löschen. „Zurückholen“ legt einen Stand als eigenes Set neben die anderen, ersetzt wird nichts.</p>
+        <div class="ui-errbox" style="margin:0" role="alert" x-show="statesErr">
+          <div>
+            <b x-text="states ? 'Frühere Stände nicht aktualisiert' : 'Frühere Stände nicht geladen'"></b>
+            <p x-text="statesErr"></p>
+            <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" :disabled="statesBusy" @click="loadStates()" x-text="statesBusy ? 'Lade …' : 'Nochmal versuchen'"></button></div>
+          </div>
+        </div>
+        <p class="ui-faint" x-show="!states && !statesErr">Lade …</p>
+        <p x-show="states && !states.length">Zurzeit gibt es keinen früheren Stand, der anders ist als jetzt.</p>
+        <ul x-show="states && states.length">
+          <template x-for="r in statesShown()" :key="r.id + '/' + r.set">
+            <li>
+              <div>
+                <b x-text="r.name"></b> <span class="ui-badge warn" x-show="r.deleted">gelöscht</span>
+                <p x-text="stateWhen(r) + ' · ' + r.words + (r.words === 1 ? ' Wort' : ' Wörter')"></p>
+                <p class="ui-faint" x-show="r.changes" x-text="stateChanges(r.changes)"></p>
+              </div>
+              <button type="button" class="ui-btn sm ui-btn-line" :aria-busy="stateBusy === r.id + '/' + r.set ? 'true' : 'false'" @click="stateBack(r)"
+                      :aria-label="r.name + ', ' + stateWhen(r) + ': zurückholen'"><span x-html="ui.ic.retry" aria-hidden="true"></span><span x-text="stateBusy === r.id + '/' + r.set ? 'Holt …' : 'Zurückholen'"></span></button>
+            </li>
+          </template>
+        </ul>
+        <button type="button" class="ui-btn sm ui-btn-ghost" style="align-self:flex-start" x-show="states && states.length > STATES_FIRST" @click="statesAll = !statesAll" :aria-expanded="statesAll ? 'true' : 'false'"
+                x-text="statesAll ? 'Weniger zeigen' : 'Alle ' + (states ? states.length : 0) + ' zeigen'"></button>
+      </section>
       <!-- Set import preview (FUNK-43) -->
     </div>
 
@@ -3214,6 +3251,7 @@
 // ── FUNK-72: icons (fixed SVG strings), navigation, filters. Outside the component: never reactive. ──
 const FK_I = d => '<svg class="ui-i" viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>';
 const FK_AUDIO = { ctx: null };
+const STATES_FIRST = 5;    // FUNK-114: so many earlier states are shown before "Alle … zeigen"
 const SET_NAME_MAX = 60;   // FUNK-80: a set name as the dialog takes it (sets from an import may be longer)
 // what PUT /api/settings accepts from this page (FUNK-108), and the prompt fields inside ai_prompts
 const SET_TYPES = { keyboard_device: 'string', volume: 'number', random_sounds_enabled: 'boolean', display_mode: 'string', pixoo_ip: 'string',
@@ -4224,6 +4262,7 @@ function funkeykid() {
       if (t === 'overview') this.loadDashboard();
       if (t === 'ailog') { this.loadAiLog(); this.loadIntegrations(); this.loadCosts(); }
       if (t === 'files') { this.loadFileUsage(); this._refreshLists(); }
+      if (t === 'sets') this.loadStates();                  // FUNK-114
       if (t === 'settings') this.loadVoiceLangs();          // FUNK-85: fresh, and a failed first load recovers
       if (t === 'letters') { this.loadOutdated(); this.loadVoiceLangs(); }   // FUNK-87: "Stimmen neu erzeugen" count
       if (t === 'releases') {                               // FUNK-88: the list route, then the running release on desktop
@@ -6722,6 +6761,7 @@ function funkeykid() {
         try { const fresh = await this.refresh(); if (d) d.fresh = fresh === true; }
         finally { if (!--this._setsGoing) this.setPick = this.activeSetId; }
         if (error) this.showToast(what + ': ' + error, 'error');
+        if (this.tab === 'sets') this.loadStates();      // FUNK-114: what differs from now is another list
         return d;
       });
       this._setsQ = run.catch(() => {});
@@ -6828,9 +6868,53 @@ function funkeykid() {
     },
     async deleteSet(sid, returnTo) {
       const yes = await this.ask({ title: `Set „${this.sets[sid]?.name || sid}“ löschen?`, ok: 'Löschen', danger: true, returnTo,
-        text: 'Das Set und seine Zuordnungen werden gelöscht. Bilder und Töne bleiben in der Bibliothek.' });
+        text: 'Das Set und seine Zuordnungen werden gelöscht. 30 Tage lang kannst du es unter „Frühere Stände“ zurückholen. Bilder und Töne bleiben in der Bibliothek.' });
       if (!yes) return;
       if (await this._setsWrite('Nicht gelöscht', `/api/sets/${encodeURIComponent(sid)}`, { method: 'DELETE' })) this.showToast('Set gelöscht');
+    },
+
+    // ── Earlier states of the sets (FUNK-114) ──
+    states: null, statesErr: '', statesBusy: false, statesAll: false, stateBusy: '', _statesAgain: false, STATES_FIRST,
+    async loadStates() {                      // one read at a time; asked again meanwhile: once more
+      if (this.statesBusy) { this._statesAgain = true; return; }
+      this.statesBusy = true;
+      do {
+        this._statesAgain = false;
+        try {
+          const res = await fetch('/api/set-backups', { signal: AbortSignal.timeout(15000) });
+          const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
+          if (!res.ok || !Array.isArray(d?.rows)) throw new Error(d?.error || (res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status));
+          this.states = d.rows;
+          this.statesErr = '';
+        } catch (err) { this.statesErr = this._netErr(err); }
+      } while (this._statesAgain);
+      this.statesBusy = false;
+    },
+    statesShown() { return this.statesAll ? (this.states || []) : (this.states || []).slice(0, STATES_FIRST); },
+    stateWhen(r) {
+      const t = new Date(r.at * 1000).toLocaleString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return r.why === 'delete' ? 'Vor einem Löschen, ' + t : 'Stand ' + t;
+    },
+    stateChanges(c) {
+      if (!c) return '';                      // deleted: there is nothing to compare with
+      const words = (n, one, many) => n ? [n === 1 ? one : n + many] : [];
+      return [...words(c.gone, '1 Wort, das jetzt fehlt', ' Wörter, die jetzt fehlen'),
+              ...words(c.changed, '1 Wort anders', ' Wörter anders'),
+              ...words(c.added, '1 neues Wort noch nicht dabei', ' neue Wörter noch nicht dabei'),
+              ...words(c.numbers, '1 Zahl anders', ' Zahlen anders'),
+              ...(c.other ? ['Name, Beschreibung oder Reihenfolge anders'] : [])].join(' · ');
+    },
+    async stateBack(r) {
+      if (this.stateBusy) return;
+      this.stateBusy = r.id + '/' + r.set;
+      const d = await this._setsWrite('Nicht zurückgeholt', `/api/set-backups/${encodeURIComponent(r.id)}/restore`, this._setsJson('POST', { set: r.set }));
+      this.stateBusy = '';
+      if (!d) return;
+      this.showToast(`Set „${d.name}“ ist wieder da` + (d.missing ? `, ${d.missing === 1 ? '1 Bild oder Ton fehlt' : d.missing + ' Bilder oder Töne fehlen'} in der Bibliothek` : '')
+        + '. Gespielt wird weiter das aktive Set.');
+      if (r.deleted) setTimeout(() => {       // its row goes: the keyboard focus does not go with it
+        if (this.tab === 'sets' && (!document.activeElement || document.activeElement === document.body)) document.getElementById('states-h')?.focus({ preventScroll: true });
+      }, 600);
     },
 
     // ── Settings (auto-save) ──

@@ -250,6 +250,18 @@ A set travels as one ZIP. The logic is in `setbundle.py`, with tests in `tests/t
 - **Import, step 2 (commit):** the token is claimed at once, so a second commit fails. Files are written through temp files under a lock. A conflict is resolved per file: `rename` (the default: stored as `name-2.ext`, with references rewritten), `keep` (use the file here) or `overwrite` (replaces it for every set that uses it). The import always creates a new set with a fresh id, and activates it only if asked.
 - **Not in scope:** merging into an existing set. Blacklist and favourites are global, not part of a set.
 
+### Earlier states of the sets (FUNK-114)
+
+`setbackup.py` keeps states of all sets in `/data/set-backups/sets-<ms>-<why>.json` (`{at, why, active_set, sets}`; no other settings, no media). Tests: `tests/test_set_backups.py`.
+
+- **When:** at start, as read from `settings.json` and before any migration (`load_settings`); when the day changes (`_sets_day_tick` in the progress loop, retried after 10 minutes); before a set is deleted. A state equal to the newest one is not written again, except before a deletion. Keeping a state never stops the start or the loop; a deletion is refused (500) if its state cannot be kept.
+- **What stays:** the newest 10, the first of each of the last 30 days, every `delete` of the last 30 days, at most 100 files.
+- **What the page shows** (`GET /api/set-backups`): the sets of the states that differ from now, each state of a set once, with the words that are gone, changed or added, and the digits. Both sides go through `_state_set()` (as the export, with all digits), so a normalization or migration is no difference.
+- **Bringing one back** adds a set: a deleted one under its own id and name, otherwise `<Name> (Stand 29.11.)` under a free id. Nothing is replaced or activated. The answer counts the sounds and pictures that are no longer in the library (archived since).
+- **Names:** a file name in a kept state is not given to another generated file (`_free_media_name`).
+
+Deleting the active set sends `active_set` and starts the next set's words from the beginning (`_active_set_changed`).
+
 ### Language migration (FUNK-64)
 
 `settings.language` replaces `settings.keyboard_layout`. A missing `language` is taken from `keyboard_layout` (`profiles.language_of`), so an existing `de` or `us` setup keeps its letter mapping. Every key that had a role before keeps it. Only keys that had no built-in role gain one: the umlaut keys (and only if the set has content for them), the pad digits and pad Enter. `PUT /api/language` writes `keyboard_layout` in step, so a rollback to an older image still finds the same layout. `PUT /api/settings` never writes `keyboard_layout` any more.
@@ -952,6 +964,8 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | PUT | `/api/keyboards/{id}/keys/{slot}` | Edit a custom key: `label`, `name`, `shift`, `altgr`, `fn`, `icon`, `code`, `w` |
 | GET | `/api/keyboards/{id}/export` | Profile + key map as a JSON file (FUNK-64) |
 | POST | `/api/keyboards/import` | `{"bundle", "name"?}`: new custom profile from an export, never activated |
+| GET | `/api/set-backups` | Kept sets that differ from now: `{rows: [{id, at, why, set, name, letters, words, deleted, changes}], kept, days}` (FUNK-114) |
+| POST | `/api/set-backups/{state}/restore` | `{set}`: add that set from a kept state → `{id, name, missing}` (FUNK-114) |
 | GET | `/api/sets/{id}/export` | The set as a ZIP: `funkeykid-set.json` + `sounds/…` + `images/…` (FUNK-43) |
 | POST | `/api/sets/import/preview` | Multipart `file`: check a set ZIP, return a token, the counts and each file's status |
 | POST | `/api/sets/import/commit` | `{"token", "name"?, "resolutions"?, "activate"?}`: import as a new set |

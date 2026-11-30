@@ -31,7 +31,7 @@ json.dump({'base_image':os.environ.get('BASE_IMAGE'),'python':sys.version.split(
 open('/app/build-provenance.json','w'),indent=1)"
 
 # App code
-COPY atomicwrite.py keyboard.py keymap.py profiles.py progress.py quiz.py setbundle.py display.py server.py version.py versioning.py versioning_bundle.py releasehistory.py version.json ./
+COPY atomicwrite.py keyboard.py keymap.py profiles.py progress.py quiz.py setbackup.py setbundle.py display.py server.py version.py versioning.py versioning_bundle.py releasehistory.py version.json ./
 COPY release-history/ ./release-history/
 COPY static/ ./static/
 # The Pixoo scene (FUNK-102): scripts/deploy_scene.sh takes it from here to the display host

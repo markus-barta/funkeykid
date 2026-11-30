@@ -1293,7 +1293,7 @@
           <h3 id="qz-let"><span x-html="ui.ic.grid" aria-hidden="true"></span>Buchstaben
             <span class="ui-sp"></span>
             <button type="button" class="ui-btn xs ui-btn-line" x-show="quizHard().length" :aria-pressed="quizHardOn() ? 'true' : 'false'"
-                    @click="quizSet({ letters: quizHardOn() ? [] : quizHard() })" x-text="'Schwere (' + quizHard().length + ')'"></button>
+                    @click="quizPickHard()" x-text="'Schwere (' + quizHard().length + ')'"></button>
             <button type="button" class="ui-btn xs ui-btn-ghost" x-show="quiz.config.letters.length" @click="quizSet({ letters: [] })">Alle</button>
           </h3>
           <p class="ui-hint" style="margin:-2px 0 8px"><span x-text="quizLettersLabel() + '. Antippen, um nur bestimmte abzufragen.'"></span>
@@ -3414,7 +3414,7 @@ function funkeykid() {
             config: { mode: 'word', questions: 10, letters: [], hint_image: true, hint_letter: true, remind_seconds: 0 },
             history: [], alphabet: [], available: {},
             options: { modes: {}, questions: [], remind_seconds: [], max_tries: 2 } },
-    quizBusy: false, _quizQ: Promise.resolve(), _quizEdits: 0, _quizTimer: null,
+    quizBusy: false, _quizQ: Promise.resolve(), _quizEdits: 0, _quizPicks: 0, _quizTimer: null,
 
     // ── Progress per letter (FUNK-40): same pattern as the quiz: one queue, newer rev wins ──
     prog: { boot: '', rev: -1, today: '', since: '', mastery: 3, mastery_choices: [], days_kept: 30,
@@ -3507,6 +3507,7 @@ function funkeykid() {
     quizSet(patch) {
       Object.assign(this.quiz.config, patch);              // shown at once
       this._quizEdits++;
+      if (patch.letters) this._quizPicks++;
       return this.quizQueue(async () => {
         // the config as it is when this save runs: a later click is never lost
         const config = JSON.parse(JSON.stringify(this.quiz.config));
@@ -3843,6 +3844,19 @@ function funkeykid() {
     quizHardOn() {
       const hard = this.quizHard(), chosen = this.quiz.config.letters;
       return hard.length > 0 && hard.length === chosen.length && hard.every(l => chosen.includes(l));
+    },
+    // Read first: what can be asked also changes without an event (a track of the whole set, a deleted file).
+    quizPickHard() {
+      if (this.quizHardOn()) return this.quizSet({ letters: [] });
+      const picks = this._quizPicks;
+      return this.quizQueue(async () => {
+        try { if (!(await this._quizRequest('GET', '/api/quiz'))) return; }
+        catch (err) { this.showToast('Quiz: ' + this._netErr(err), 'error'); return; }
+        if (picks !== this._quizPicks) return;               // a newer choice of letters stays
+        const hard = this.quizHard();
+        if (hard.length) this.quizSet({ letters: hard });    // queued behind this step
+        else this.showToast('Die schweren Buchstaben haben gerade kein Wort und kein Geräusch', 'error');
+      });
     },
     quizReadyLine() {                       // FUNK-92
       const c = this.quiz.config, modes = this.quiz.options.modes || {};

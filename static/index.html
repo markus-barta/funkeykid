@@ -231,6 +231,7 @@
       --rounded-box: 1rem; --rounded-btn: 0.7rem; --rounded-badge: 1.9rem; --tab-radius: 0.6rem;
     }
     html, body { background: var(--ui-bg); }
+    body.bg-base-200 { background: #171b21; }   /* the theme's own value: without oklch() and on a light system DaisyUI falls back to a light one (FUNK-121) */
     body { font-family: var(--ui-font); color: var(--ui-tx); -webkit-font-smoothing: antialiased; }
     .ui-muted { color: var(--ui-tx2); } .ui-faint { color: var(--ui-tx3); } .num { font-variant-numeric: tabular-nums; }
     .ui-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -337,7 +338,7 @@
     .ui-favs h3 { font-size: 13px; font-weight: 650; color: var(--ui-tx2); margin: 0 4px 0 0; }
     .ui-favs ul { display: contents; list-style: none; }
     .ui-favs li { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--ui-line2); border-radius: 12px; background: var(--ui-s2); }
-    .ui-favs li.off { opacity: .6; }
+    .ui-favs li.off { opacity: .75; border-style: dashed; }
     .ui-favs .w { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 38px; padding: 0 4px 0 8px; border-radius: 11px; font-size: 13.5px; color: var(--ui-tx); background: none; border: 0; cursor: pointer; }
     .ui-favs .w:hover { background: rgba(255,255,255,.05); }
     .ui-favs .w img { width: 24px; height: 24px; border-radius: 6px; image-rendering: pixelated; }
@@ -572,7 +573,7 @@
     .ui-ailog-more { padding: 5px 0; color: var(--ui-tx2); }
     .ui-ailog-more:hover { color: var(--ui-tx); }
     .ui-foot-a { display: inline-flex; align-items: center; min-height: 24px; padding: 0 2px; }
-    #fk-version { padding: 4px 0; }   /* the shared adapter's copy button (role=button): ≥ 24 px tall, its renderer untouched */
+    #fk-version { padding: 4px 0; color: #b4abff; }   /* the shared adapter's copy button (role=button): ≥ 24 px tall, its renderer untouched */
     /* FUNK-52: Kosten */
     .ui-costs-t { width: 100%; min-width: 420px; border-collapse: collapse; font-size: 13px; }
     .ui-costs-t th, .ui-costs-t td { padding: 7px 8px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -2562,7 +2563,7 @@
           style="font-size:11.5px; letter-spacing:0.04em; color:var(--ui-tx3)">
     <span><strong style="letter-spacing:0.08em">funkeykid</strong>
       <!-- INSPR CalVer3 version (FUNK-60): rendered by the shared adapter below; Alpine must not touch it -->
-      <span class="text-primary" id="fk-version" x-ignore>…</span>
+      <span id="fk-version" x-ignore>…</span>
       <select id="fk-version-display" aria-label="Versionsanzeige" disabled
               style="background:transparent; color:inherit; font-size:9px; border:0; padding:0 2px">
         <option value="pretty">Pretty</option>

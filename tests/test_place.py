@@ -372,6 +372,41 @@ def test_a_set_deleted_during_a_press_plays_its_own_tracks(st, monkeypatch, key,
     assert press("ENTER") == [] and press("A") == ["ant"]
 
 
+class DeletedMeanwhile(dict):
+    """settings: the active set is deleted between a look at active_set and one at the sets."""
+    armed = False
+
+    def get(self, key, *a):
+        if key == "sets" and self.armed and "eins" in self["sets"]:
+            del self["sets"]["eins"]
+        return super().get(key, *a)
+
+
+@pytest.mark.parametrize("key, words", [("ENTER", []), ("TAB", []), ("5", ["five/x.png"]), ("A", ["ant"]), ("LEFT", ["zoo"])])
+def test_a_set_deleted_as_a_press_looks_for_it(st, monkeypatch, key, words):
+    """The id of the old set came with the next one's words: the place and what was heard went on in it."""
+    settings = DeletedMeanwhile(st)
+    monkeypatch.setattr(server, "settings", settings)
+    press("A", "A", "5", "5")
+    settings.armed = True
+    assert press(key) == words and "eins" not in settings["sets"]
+    settings["active_set"] = "zwei"                     # as api_delete_set does next
+    server._new_place()
+    assert press("ENTER") == [] and press("A") == ["ant"]
+
+
+def test_the_active_set_does_not_exist(st):
+    st["active_set"] = "weg"                            # the first one counts
+    assert press("A", "A", "ENTER", "RIGHT", "5", "ENTER", "B", "TAB", "SHIFT_1") == [
+        "Affe", "Apfel", "Apfel", "Auto", "fünf/5a.png", "fünf/5a.png", "Ball", "Ball"]
+    key_action({"action": "sound", "file": "hupe.mp3"})
+    server.sounds.clear()
+    press("ENTER")
+    assert len(server.sounds) == 1
+    st["sets"] = {}
+    assert press("A", "RIGHT", "DOWN", "5", "ENTER", "TAB", "SHIFT_1") == []
+
+
 def test_a_random_sound_of_the_set_before_is_not_repeated(st, monkeypatch):
     words_of(st, "A")[0]["tracks"] = {"DE": {"file": "hupe.mp3", "enabled": True}}
 

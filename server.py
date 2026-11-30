@@ -329,10 +329,11 @@ def _normalize_track_order(order):
 
 
 def _active():
-    """(the active set's id, its full dict: metadata + letters + numbers + track_order), read together."""
+    """(the active set's id, its full dict: metadata + letters + numbers + track_order). Both are of one set:
+    the first one while the active one is just being deleted."""
     set_id = settings.get("active_set", "")
     sets = dict(settings.get("sets", {}))       # as it is now
-    return set_id, sets[set_id] if set_id in sets else next(iter(sets.values()), {})
+    return (set_id, sets[set_id]) if set_id in sets else next(iter(sets.items()), (set_id, {}))
 
 
 def _get_active_set_cfg():
@@ -782,7 +783,7 @@ def get_enabled_entries(letter):
 def _new_place():
     """The active set was switched: its words start from the beginning."""
     with _place_lock:
-        _drop_place(settings.get("active_set", ""))
+        _drop_place(_active()[0])
 
 
 def _own_place(set_id):
@@ -838,7 +839,7 @@ def _hear(what, set_id):
     """Something that is no word is heard, while ``set_id`` is the active set."""
     global _heard
     with _place_lock:
-        if settings.get("active_set", "") == set_id:
+        if _active()[0] == set_id:
             _own_place(set_id)
             _heard = what
 
@@ -1457,7 +1458,7 @@ def _run_keymap_action(kid, action):
         return
     if kind in ("sound", "imgsound"):
         action = dict(action)
-        _hear(("key", kid, action), settings.get("active_set", ""))
+        _hear(("key", kid, action), _active()[0])
         _play_key_sound(kid, action)
 
 

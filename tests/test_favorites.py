@@ -226,6 +226,23 @@ def test_an_undo_brings_back_an_eleventh(st):
     assert put("A2", op="back2", undo="away")[0] == 409                     # undone once
 
 
+def test_an_undo_while_the_word_or_its_set_is_gone(st):
+    """Another page removed the word meanwhile, and brings it back later."""
+    three(st)
+    put("Ball", on=False, letter="B", op="away")
+    gone = words_of(st, "B").pop(0)
+    assert put("Ball", letter="B", op="new")[0] == 404
+    assert put("Ball", letter="B", op="back", undo="away")[1]["changed"] and words(st) == ["ant", "Affe", "Ball", "Auto"]
+    assert st["favorites"][2] == favorite("Ball", 0, "B") and keys() == ["Affe", "Auto"]
+    words_of(st, "B").append(gone)
+    assert keys() == ["Affe", "Ball", "Auto"]
+    put("Affe", on=False, op="away2")
+    one = st["sets"].pop("eins")
+    assert put("Affe", op="new2")[0] == 404 and put("Affe", op="back2", undo="away2")[1]["changed"]
+    st["sets"]["eins"] = one
+    assert words(st) == ["ant", "Affe", "Ball", "Auto"]
+
+
 def test_an_undo_after_a_restart(st, monkeypatch):
     three(st)
     put("Affe", on=False, op="away")

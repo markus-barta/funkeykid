@@ -1740,7 +1740,7 @@ def _quiz_key(key_name, action, virtual=False):
 FAVORITES_MAX = 10          # of a set: the digits
 FAVORITES_KEPT = 100        # in all, with those whose word is gone
 _fav_rev = 0                # a page takes the newest snapshot
-_fav_ops = {}               # a page's change by its id: {"key", "on", "changed", "at"}; a retry answers the same, an undo names it
+_fav_ops = {}               # a page's change by its id: {"key", "on", "changed", "at", "was"}; a retry answers the same, an undo names it
 FAV_OPS_KEPT = 300
 _fav_made = {}              # which of them made a favorite what it is now: {key: op}
 
@@ -1901,23 +1901,25 @@ async def api_put_favorite(request):
     with _settings_write_lock:
         done = _fav_ops.get(op)
         if done is None:
-            cfg = settings.get("sets", {}).get(set_id)
-            if not isinstance(cfg, dict):
-                return web.json_response({"error": "Dieses Set gibt es nicht mehr"}, status=404)
             of_set = [f for f in _favorites() if f["set"] == set_id]
             at = next((i for i, f in enumerate(of_set) if _fav_is(f, fav)), None)
             undone = _fav_ops.get(undo)
             if undone and (undone["key"] != key or undone["on"] == on or not undone["changed"]):
                 undone = None
-            done = {"key": key, "on": on, "changed": on != (at is not None), "at": at}
-            if done["changed"] and on:
+            done = {"key": key, "on": on, "changed": on != (at is not None), "at": at, "was": None if at is None else of_set[at]}
+            if done["changed"] and on and undone:       # as it was: its word or set may be gone and come back, too
+                new = _favorites_with(undone["was"], undone["at"])
+            elif done["changed"] and on:
+                cfg = settings.get("sets", {}).get(set_id)
+                if not isinstance(cfg, dict):
+                    return web.json_response({"error": "Dieses Set gibt es nicht mehr"}, status=404)
                 word = _fav_word(cfg, fav)
                 if not word:
                     return web.json_response({"error": "entry not found"}, status=404)
-                if not undone and len(_favorites_there(set_id, cfg)) >= FAVORITES_MAX:
+                if len(_favorites_there(set_id, cfg)) >= FAVORITES_MAX:
                     return web.json_response({"error": f"Es gibt schon {FAVORITES_MAX} Favoriten. Nimm zuerst einen weg."}, status=409)
                 fav["entry_index"] = sum(1 for i, _, e_on in _entries(fav["letter"], cfg) if e_on and i < word[0])
-                new = _favorites_with(fav, undone["at"] if undone else None)
+                new = _favorites_with(fav)
             elif done["changed"]:
                 new = [f for f in _favorites() if not _fav_is(f, fav)]
                 if undo is not None and _fav_made.get(key) != undo:

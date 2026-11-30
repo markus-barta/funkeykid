@@ -179,21 +179,18 @@ def test_a_start_sent_again_starts_nothing_twice(server, jobs, handler, body):
     status, first = send("a" * 10)
     assert status == 200 and "existing" not in first
     assert server.gen_jobs[first["job_id"]]["ops"] == ["a" * 10]     # what the page finds it by
-    for state in ("queued", "generating", "done"):
+    for state in ("queued", "generating", "done", "error"):          # one id, one job
         server.gen_jobs[first["job_id"]]["status"] = state
         status, again = send("a" * 10)
         assert status == 200 and again["job_id"] == first["job_id"] and again["existing"] is True
-    server.gen_jobs[first["job_id"]]["status"] = "error"             # failed: asked for again, it starts again
-    second = send("a" * 10)[1]
-    assert second["job_id"] != first["job_id"]
-    assert send("b" * 10)[1]["job_id"] not in (first["job_id"], second["job_id"]) and "existing" not in send(None)[1]
+    assert send("b" * 10)[1]["job_id"] != first["job_id"] and "existing" not in send(None)[1]
     for bad in ("short", 7, "x" * 41, ["a"]):
         assert send(bad)[0] == 400
     for _ in range(100):
-        if len(jobs) == 4:
+        if len(jobs) == 3:
             break
         time.sleep(0.02)
-    assert len(jobs) == 4
+    assert len(jobs) == 3
 
 
 def test_a_job_that_is_already_made_for_the_slot_is_found_by_the_new_id_too(server, jobs):

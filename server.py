@@ -5662,14 +5662,14 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
 
 def _job_op(data):
     """The page's own id of this start (FUNK-130) and the job that already has it: (op, job). A page whose answer got
-    lost finds its job by it ("ops"), and a start sent again starts nothing twice (one that failed may start again).
-    Raises ValueError."""
+    lost finds its job by it ("ops"), and a start sent again starts nothing twice: one id, one job, also one that
+    failed (the page then shows why, and asks with a new id). Raises ValueError."""
     op = data.get("op")
     if op is None:
         return None, None
     if not isinstance(op, str) or not 6 <= len(op) <= 40:
         raise ValueError("op must be an id")
-    return op, next((j for j in list(gen_jobs.values()) if op in j.get("ops", ()) and j.get("status") != "error"), None)
+    return op, next((j for j in list(gen_jobs.values()) if op in j.get("ops", ())), None)
 
 
 def _job_again(job):

@@ -141,7 +141,8 @@ def test_headings_start_below_the_title_and_skip_no_level():
     for part, levels in o.parts.items():
         levels = levels[1:] if part == "rest" else levels
         assert levels[0] == 2, part
-        assert all(b <= a + 1 and b >= 2 for a, b in zip(levels, levels[1:])), (part, levels)
+        # h3 at most: what is hidden (the word list on a phone, a digit's backgrounds) never leaves a gap below an h2
+        assert set(levels) <= {2, 3}, (part, levels)
 
 
 def test_a_tile_is_named_by_what_is_written_on_it():

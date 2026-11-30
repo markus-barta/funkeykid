@@ -1160,7 +1160,7 @@
                 <img class="ui-tile-img" :src="thumb(tileImage(letter), 160)" alt="" loading="lazy">
               </template>
             </div>
-            <div class="ui-tile-words" x-text="getEntries(letter).length ? getEntries(letter).map(e => (e.enabled ? '' : '(') + e.word + (e.enabled ? '' : ')')).join(' · ') : 'Noch keine Wörter'"></div>
+            <div class="ui-tile-words" x-text="tileWords(letter)"></div>
             <div class="ui-tile-meta" x-show="getEntries(letter).length">
               <template x-for="k in tileKinds()" :key="k">
                 <span class="ui-st" :class="letterCount(letter, k) < getEntries(letter).length && 'gap'"
@@ -4501,6 +4501,12 @@ function funkeykid() {
     },
 
     // ══ Buchstaben (FUNK-72) ══
+    // two lines of it are seen; it is also part of the tile's name (FUNK-129), so it ends
+    tileWords(l) {
+      const es = this.getEntries(l);
+      return (es.slice(0, 12).map(e => e.enabled ? e.word : `(${e.word})`).join(' · ') || 'Noch keine Wörter')
+        + (es.length > 12 ? ` · und ${es.length - 12} weitere` : '');
+    },
     thumb(f, size) { return f ? `/thumbs/${size}/${encodeURIComponent(f)}` : ''; },
     tileImage(l) {
       const es = this.getEntries(l);

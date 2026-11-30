@@ -6629,7 +6629,7 @@ function funkeykid() {
     kbBattHint(short = false) {
       const b = this.hw.last_battery_level;
       if (this.hw.connected || b == null) return '';
-      return 'Akku zuletzt ' + b + ' %' + (short ? '' : this.kbBattLow() ? ': vielleicht leer.' : '.');
+      return 'Akku zuletzt ' + b + ' %' + (!short && this.kbBattLow() ? ': vielleicht leer' : '');
     },
     kbBattLow() {
       const b = this.hw.last_battery_level, th = this.hw.battery_low_threshold;

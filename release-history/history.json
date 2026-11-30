@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-30T02:55:08Z",
+  "generated_at": "2026-11-30T04:54:59Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261130025505.0.0.json",
+        "source": "release-notes/261130045456.0.0.json",
+        "snapshot_sha256": "32b0c2a1a0cfc8783a8166e092f76b594447cf33dba2f296495d2e3a7d9e5f10",
+        "captured_at": "2026-11-30T04:54:56Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-117",
+            "pill_en": "Visible favourites",
+            "pill_de": "Favoriten sichtbar",
+            "benefit_en": "A favourite stays the word it was marked for, and the Letters page shows which key plays which favourite.",
+            "benefit_de": "Ein Favorit bleibt das Wort, das markiert wurde, und die Buchstaben-Seite zeigt, welche Taste welchen Favoriten spielt.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Visible favourites",
+        "intro": ""
+      },
+      "version": "261130045456.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 54,
+      "state": "reserved",
+      "reserved_at": "2026-11-30T04:54:56Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Visible favourites",
+      "tickets": [
+        "FUNK-117"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261130025505.0.0:release-notes/261130025505.0.0.json",
         "snapshot_sha256": "6dd57b5a4292f72bf57bff15b2a267c19db8e282cdbf39e796b29b1fb177198f",
         "captured_at": "2026-11-30T02:55:05Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261130025505.0.0",
-      "tag": "",
+      "tag": "v261130025505.0.0",
       "release_channel": "stable",
       "release_sequence": 53,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-30T02:55:05Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-30T02:56:41Z",
       "published_at": null,
       "headline": "Repeat what was heard",
       "tickets": [
         "FUNK-116"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "ba248e21544670d3780158fa2f452c87a93e578b",
+          "subject": "fix: arrow keys start at the first word, and Enter repeats what was last heard (FUNK-116) (#60)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-116"
+          ],
+          "at": "2026-11-30T03:56:30+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-116",
+              "pill_en": "Repeat what was heard",
+              "pill_de": "Nochmal das Gehörte",
+              "benefit_en": "Enter repeats exactly what the child just heard, also numbers and key sounds, and the arrow keys no longer skip the first word.",
+              "benefit_de": "Enter wiederholt genau das, was das Kind gerade gehört hat, auch Zahlen und eigene Tastentöne, und die Pfeile überspringen das erste Wort nicht mehr.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "ba248e21544670d3780158fa2f452c87a93e578b",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/ba248e21544670d3780158fa2f452c87a93e578b",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3906,7 +3978,7 @@
     }
   ],
   "pending": {
-    "base_version": "261130025505.0.0",
+    "base_version": "261130045456.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

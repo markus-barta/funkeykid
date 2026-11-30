@@ -248,7 +248,7 @@ A set travels as one ZIP. The logic is in `setbundle.py`, with tests in `tests/t
 
   Each referenced file then gets a status: `new`, `same` (identical, reused), `conflict` (same name, other content), `local` (not in the ZIP, but here) or `missing`. Previews expire after an hour.
 - **Import, step 2 (commit):** the token is claimed at once, so a second commit fails. Files are written through temp files under a lock. A conflict is resolved per file: `rename` (the default: stored as `name-2.ext`, with references rewritten), `keep` (use the file here) or `overwrite` (replaces it for every set that uses it). The import always creates a new set with a fresh id, and activates it only if asked.
-- **Not in scope:** merging into an existing set. Blacklist and favourites are global, not part of a set.
+- **Not in scope:** merging into an existing set. The blacklist is global. Favourites are kept outside the sets (each names its set, FUNK-117): a ZIP has none.
 
 ### Earlier states of the sets (FUNK-114)
 
@@ -824,12 +824,16 @@ To update images, put them only into `~/docker/mounts/funkeykid/images/`; pixdco
 
 ---
 
-## Favorites (v2.2+)
+## Favorites (v2.2+, words since FUNK-117)
 
 - **Tab key**: The word heard last becomes a favorite, or is none any more. After something that is no word (number, key sound, random sound) it changes nothing and says so (FUNK-116)
-- **Shift + 1…0**: Plays favorite 1…10; its word is the place from then on
-- Up to 10 favorites, persisted in `settings.json`
-- Favorites display in web UI (SSE `favorites` event)
+- **Shift + 1…0**: Plays the active set's favorite 1…10; its word is the place from then on
+- A favorite is a word of a set: `settings["favorites"]` is a list of `{set, letter, id, entry_index}`. `id` is the entry's id, so it stays its word through edits. `entry_index` (its place among the enabled words when it was marked) is only for releases before FUNK-117, which know a favorite by letter and that number; they run on the same list
+- Up to 10 of a set. One whose word is gone stays in the list and takes no place (undo or an earlier state may bring the word back; no new set gets the id of a deleted one that a favorite still names); a word that is off keeps its place and is silent. Of more than 100 in all, the oldest whose words are gone are dropped
+- `_migrate_favorites()` at start: those without an id become the words they point to now in the active set; saved with the next save
+- The list is replaced, never changed in place: by a key under `_settings_write_lock` (`_keep`), by a page in `_saving("favorites")`. Tab and Shift + digit take that lock before `_place_lock`, so they never act on a page's write that is then taken back; the word editor's writes change an entry list within it, too (`_entries_saving`). Every change raises `_fav_rev` and sends the SSE event `favorites` with `{boot, rev, favorites}`; `GET /api/favorites` and the answer of the PUT carry the same, and a page keeps the newest
+- The Letters page shows them above the letters, with their keys (`favRows`: the page finds each word in its own copy of the set); the star in the word editor marks a word. Both write through the editor's queue (`favSet`), so a word just added exists by then
+- Each page change has its own id (`op`; the server remembers the last 300 since its start): a retry answers the same and changes nothing more, and only a change that did something offers an undo. An undo names that id (`undo`): a removal is put back where it was (`_fav_order` keeps the places of those taken away; also as an eleventh, once), a mark is taken away only while it is still the one that change made. After a restart of the server there is nothing to undo
 
 ---
 
@@ -988,7 +992,8 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | GET/PUT | `/api/blacklist/{letter}` | Get/set blacklisted words |
 | GET | `/api/jobs` | List generation jobs |
 | GET | `/api/ai-log` | AI request/response log (last 50) |
-| GET | `/api/favorites` | List favorites |
+| GET | `/api/favorites` | `{boot, rev, favorites: [{set, letter, id}]}` |
+| PUT | `/api/sets/{id}/favorites` | `{letter, id, on, op?, undo?}`: a word becomes a favorite of its set, or is none any more → `{changed, boot, rev, favorites}` |
 | GET/POST | `/api/sounds` | List/upload sounds |
 | GET/POST | `/api/images` | List/upload images |
 | GET | `/ai/{path}` | Serve ai-generated files |

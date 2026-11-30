@@ -201,7 +201,7 @@ A release whose code changes the stored data on start or on first use is a **mig
      [ ${#ID} -eq 64 ] || { echo "no running funkeykid container: stop"; exit 1; }
      echo "old container (record the full ID for step 3): $ID"
      B=/data/backup-$NEW-pre-$(date -u +%Y%m%dT%H%M%SZ)
-     docker exec funkeykid mkdir "$B"
+     docker exec funkeykid mkdir -m 700 "$B"
      for f in $FILES; do              # a file the migration will create does not exist yet: listed in ABSENT
        docker exec funkeykid sh -c "if [ -e \"/data/$f\" ]; then mkdir -p \"$B/$(dirname $f)\" && cp -a \"/data/$f\" \"$B/$f\" && cmp \"/data/$f\" \"$B/$f\"; else echo \"$f\" >> \"$B/ABSENT\"; fi"
      done
@@ -225,7 +225,7 @@ A release whose code changes the stored data on start or on first use is a **mig
      NOW=$(docker ps -q --no-trunc --filter name=^funkeykid$)
      [ "$NOW" = "$OLD" ] || { echo "the old release is not the one running: stop"; exit 1; }
      B=/data/backup-$NEW-$(date -u +%Y%m%dT%H%M%SZ)
-     docker exec funkeykid mkdir "$B"
+     docker exec funkeykid mkdir -m 700 "$B"
      for f in $FILES; do              # a file the migration will create does not exist yet: listed in ABSENT
        docker exec funkeykid sh -c "if [ -e \"/data/$f\" ]; then mkdir -p \"$B/$(dirname $f)\" && cp -a \"/data/$f\" \"$B/$f\" && cmp \"/data/$f\" \"$B/$f\"; else echo \"$f\" >> \"$B/ABSENT\"; fi"
      done

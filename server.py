@@ -400,8 +400,6 @@ def _collect_playable_files(entry, order=None):
                 vol = 100
             files.append((path, max(0, min(200, vol))))
     return files
-# Favorites: list of {letter, entry_index} — up to 10
-favorites = []
 # AI generation jobs tracking
 gen_jobs = {}  # {job_id: {type, kind, word, status, filename, started, finished, error, error_code, error_detail}}
 BOOT_ID = uuid.uuid4().hex[:12]   # this server process: a page sees from it that the server restarted (jobs are in memory)
@@ -453,6 +451,7 @@ def load_settings():
             print("[migrate] letter entries got ids", flush=True)
         except Exception as e:
             print(f"[migrate] entry ids not saved: {e}", flush=True)
+    _migrate_favorites()                        # FUNK-117: by those ids
     current_volume = settings.get("volume", 100)
     return settings
 
@@ -487,7 +486,8 @@ def _migrate_sz_letter():
             if sid == active:
                 shift[legacy] = before
             print(f"[migrate] set {sid}: {n} ß entries moved from {legacy} to ß", flush=True)
-    for fav in settings.get("favorites") or []:
+    favs = settings.get("favorites")
+    for fav in favs if isinstance(favs, list) else []:
         if isinstance(fav, dict) and fav.get("letter") in keymap.LEGACY_SZ_KEYS:
             if isinstance(fav.get("entry_index"), int):
                 fav["entry_index"] += shift.get(fav["letter"], 0)
@@ -1731,62 +1731,246 @@ def _quiz_key(key_name, action, virtual=False):
         _KEYMAP_FUNCS[func]()
 
 
+# ── Favorites (FUNK-117) ─────────────────────────────────────────────────────
+# A favorite is a word of a set: {"set", "letter", "id"}. Shift + digit plays the active set's favorites in the
+# order of the list. One whose word is gone stays in the list (the word may come back) and takes no place.
+# "entry_index" is where the word was among the enabled ones when it was marked: a release before FUNK-117 knows
+# a favorite by its letter and that number. The list is replaced, never changed in place.
+
+FAVORITES_MAX = 10          # of a set: the digits
+FAVORITES_KEPT = 100        # in all, with those whose word is gone
+_fav_rev = 0                # a page takes the newest snapshot
+_fav_ops = {}               # a page's change by its id: {"key", "on", "changed", "was"}; a retry answers the same, an undo names it
+FAV_OPS_KEPT = 300
+_fav_made = {}              # which of them made a favorite what it is now: {key: op}
+_fav_order = {}             # set → its favorites in order, with those taken away since the start: an undo puts one back there.
+                            # The very dicts of the list: a word marked anew is another one, with a place of its own
+
+
+def _favorites():
+    return settings.get("favorites") or []
+
+
+def _fav_key(f):
+    return f["set"], f["letter"], f["id"]
+
+
+def _fav_is(f, fav):
+    return _fav_key(f) == _fav_key(fav)
+
+
+def _fav_word(cfg, fav):
+    """(index, entry, is it on) of a favorite's word in its set, or None if it is gone."""
+    return next((w for w in _entries(fav["letter"], cfg) if w[1].get("id") == fav["id"]), None)
+
+
+def _favorites_there(set_id, cfg):
+    """The set's favorites whose word is there, in the order of their keys."""
+    return [f for f in _favorites() if f["set"] == set_id and _fav_word(cfg, f)]
+
+
+def _fav_line(set_id):
+    """A set's order. Looked at before every change, so that a favorite taken away keeps its place in it."""
+    line = _fav_order.setdefault(set_id, [])
+    there = [f for f in _favorites() if f["set"] == set_id]
+    line.extend(f for f in there if not any(f is x for x in line))
+    away = [f for f in line if not any(f is x for x in there)]
+    for f in away[:max(0, len(line) - 2 * FAVORITES_KEPT)]:
+        del line[next(i for i, x in enumerate(line) if x is f)]
+    return line
+
+
+def _favorites_with(fav, back=False):
+    """The list with this one more: the last one, or (back) where it was."""
+    favs = list(_favorites())
+    n, line = len(favs), _fav_line(fav["set"])
+    place = next((i for i, x in enumerate(line) if x is fav), None) if back else None
+    if place is not None:
+        n = next((i for i, f in enumerate(favs) if any(f is x for x in line[place:])), n)
+    favs.insert(n, fav)
+    sets = settings.get("sets", {})
+    for f in [f for f in favs if f is not fav and not (f["set"] in sets and _fav_word(sets[f["set"]], f))]:
+        if len(favs) > FAVORITES_KEPT:
+            favs.remove(f)          # the oldest whose word is gone
+    return favs
+
+
+def _fav_sets():
+    """The sets that a favorite names, or a page's change that may still be undone."""
+    return {f["set"] for f in _favorites()} | {done["key"][0] for done in _fav_ops.values()}
+
+
+def _fav_snapshot():
+    with _settings_write_lock:
+        return {"boot": BOOT_ID, "rev": _fav_rev,
+                "favorites": [{k: f[k] for k in ("set", "letter", "id")} for f in _favorites()]}
+
+
+def _tell_favorites():
+    global _fav_rev
+    with _settings_write_lock:
+        _fav_rev += 1
+        sse_broadcast("favorites", _fav_snapshot())
+
+
+def _say(symbol, text):
+    sse_broadcast("keypress", {"letter": symbol, "word": text, "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
+
+
 def _toggle_favorite():
     """The word heard last becomes a favorite, or is none any more."""
-    with _place_lock:
-        set_id, cfg = _active()
-        _own_place(set_id)
-        heard, word = _heard, _heard_word(cfg)
-    if not heard:
-        return
-    if not word:
-        sse_broadcast("keypress", {"letter": "!", "word": "Nur Wörter werden Favorit", "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
-        return
-    letter, entry, idx = word
-    # Check if already favorited
-    for i, f in enumerate(favorites):
-        if f["letter"] == letter and f["entry_index"] == idx:
-            favorites.pop(i)
-            _save_favorites()          # a removal used to last only until the next restart
-            sse_broadcast("favorites", {"favorites": favorites})
-            print(f"[fav] Removed favorite: {letter}[{idx}]", flush=True)
+    with _settings_write_lock:                  # not in the middle of a page's write that may not be saved
+        with _place_lock:
+            set_id, cfg = _active()
+            _own_place(set_id)
+            heard, word = _heard, _heard_word(cfg)
+        if not heard:
             return
-    if len(favorites) >= 10:
-        sse_broadcast("keypress", {"letter": "!", "word": "Max 10 Favoriten", "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
-        return
-    favorites.append({"letter": letter, "entry_index": idx})
-    _save_favorites()
-    sse_broadcast("favorites", {"favorites": favorites})
-    print(f"[fav] Added favorite #{len(favorites)}: {letter} → {entry.get('word', '?')}", flush=True)
+        if not word or not word[1].get("id"):
+            _say("!", "Nur Wörter werden Favorit")
+            return
+        letter, entry, idx = word
+        fav = {"set": set_id, "letter": letter, "id": entry["id"], "entry_index": idx}
+        name = entry.get("word") or letter
+        _fav_line(set_id)
+        rest = [f for f in _favorites() if not _fav_is(f, fav)]
+        on = len(rest) == len(_favorites())
+        n = len(_favorites_there(set_id, cfg)) + 1
+        if on and n > FAVORITES_MAX:
+            _say("!", f"Max {FAVORITES_MAX} Favoriten")
+            return
+        _keep(favorites=_favorites_with(fav) if on else rest)
+        _fav_made.pop(_fav_key(fav), None)      # no page's change any more
+        _tell_favorites()
+        _say("★", f"{name}: Favorit {n}" if on else f"{name}: kein Favorit mehr")
+    print(f"[fav] {letter} → {name}: {f'favorite {n}' if on else 'no favorite any more'}", flush=True)
 
 
 def _play_favorite(fav_idx):
-    """Play a favorite by number (0-9). Its word is the place from then on."""
-    if fav_idx >= len(favorites):
-        return
-    fav = favorites[fav_idx]
-    letter, n = fav["letter"], fav["entry_index"]
-    with _place_lock:
+    """Play the active set's favorite by number (0-9). Its word is the place from then on."""
+    with _settings_write_lock, _place_lock:     # not in the middle of a page's write that may not be saved
         set_id, cfg = _active()
+        favs = _favorites_there(set_id, cfg)
+        if fav_idx >= len(favs):
+            return
+        letter = favs[fav_idx]["letter"]
         entries = _entries(letter, cfg)
-        words = [(i, e) for i, e, on in entries if on]
-        if n >= len(words):
+        found = next((w for w in entries if w[1].get("id") == favs[fav_idx]["id"]), None)
+        if not found or not found[2]:           # switched off: its key keeps its place and is silent
             return
         _own_place(set_id)
-        index, entry = words[n]
-        _go(letter, index, entry, entries)
-    _play_entry(letter, entry, n, _order(cfg))
+        entry_index = _go(letter, found[0], found[1], entries)
+        import copy as _copy
+        entry, order = _copy.deepcopy(found[1]), _order(cfg)     # as it stands now
+    _play_entry(letter, entry, entry_index, order)
 
 
-def _save_favorites():
-    """Persist favorites to settings."""
-    _keep(favorites=favorites)
+def _migrate_favorites():
+    """Favorites kept as letter and number (before FUNK-117) become the words they are now, in the active set.
+    Saved with the next save: until then a start finds the same words again."""
+    stored = settings.get("favorites")
+    if stored is None:
+        return
+    set_id, cfg = _active()
+    favs, moved = [], 0
+    for f in stored if isinstance(stored, list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("letter"), str):
+            continue
+        n = f.get("entry_index")
+        n = n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
+        if isinstance(f.get("set"), str) and isinstance(f.get("id"), str):
+            fav = {"set": f["set"], "letter": f["letter"], "id": f["id"], "entry_index": n or 0}
+        else:
+            on = [e for _, e, on in _entries(f["letter"], cfg) if on]
+            if n is None or n >= len(on) or not on[n].get("id"):
+                continue
+            fav = {"set": set_id, "letter": f["letter"], "id": on[n]["id"], "entry_index": n}
+            moved += 1
+        if not any(_fav_is(x, fav) for x in favs):
+            favs.append(fav)
+    settings["favorites"] = favs
+    lost = len(stored) - len(favs) if isinstance(stored, list) else 0
+    if moved or lost:
+        print(f"[migrate] favorites: {moved} became words" + (f", {lost} had no word and are gone" if lost else ""), flush=True)
 
 
-def _load_favorites():
-    """Load favorites from settings."""
-    global favorites
-    favorites = settings.get("favorites", [])
+async def api_get_favorites(request):
+    return web.json_response(_fav_snapshot())
+
+
+def _fav_op(value):
+    if value is None or (isinstance(value, str) and 0 < len(value) <= 64):
+        return value
+    raise ValueError
+
+
+async def api_put_favorite(request):
+    """{letter, id, on, op?, undo?}: a word of this set becomes its favorite, or is none any more. Answers the
+    favorites and whether this changed anything. op: the change's own id, a retry with it changes nothing more.
+    undo: the op this takes back. A removal is put back where it was, also as an eleventh; a favorite is only
+    taken away if it is still the one that op made."""
+    set_id = request.match_info["set_id"]
+    try:
+        data = await request.json()
+        if not isinstance(data, dict) or not isinstance(data.get("letter"), str) or not isinstance(data.get("id"), str) \
+                or not isinstance(data.get("on"), bool):
+            raise ValueError
+        op, undo = _fav_op(data.get("op")), _fav_op(data.get("undo"))
+    except ValueError:
+        return web.json_response({"error": "letter, id und on erwartet"}, status=400)
+    fav = {"set": set_id, "letter": keymap.norm_letter(data["letter"]), "id": data["id"], "entry_index": 0}
+    key, on = _fav_key(fav), data["on"]
+    with _settings_write_lock:
+        done = _fav_ops.get(op)
+        if done is None:
+            _fav_line(set_id)
+            was = next((f for f in _favorites() if _fav_is(f, fav)), None)
+            undone = _fav_ops.get(undo)
+            if undone and (undone["key"] != key or undone["on"] == on or not undone["changed"]):
+                undone = None
+            done = {"key": key, "on": on, "changed": on != (was is not None), "was": was}
+            if undo is not None and (not undone if on else _fav_made.get(key) != undo):
+                done["changed"] = False                 # an undo of what is not remembered, or marked anew since
+            if done["changed"] and on and undone:       # as it was: its word or set may be gone and come back, too
+                new = _favorites_with(undone["was"], back=True)
+            elif done["changed"] and on:
+                cfg = settings.get("sets", {}).get(set_id)
+                if not isinstance(cfg, dict):
+                    return web.json_response({"error": "Dieses Set gibt es nicht mehr"}, status=404)
+                word = _fav_word(cfg, fav)
+                if not word:
+                    return web.json_response({"error": "entry not found"}, status=404)
+                if len(_favorites_there(set_id, cfg)) >= FAVORITES_MAX:
+                    return web.json_response({"error": f"Es gibt schon {FAVORITES_MAX} Favoriten. Nimm zuerst einen weg."}, status=409)
+                fav["entry_index"] = sum(1 for i, _, e_on in _entries(fav["letter"], cfg) if e_on and i < word[0])
+                new = _favorites_with(fav)
+            elif done["changed"]:
+                new = [f for f in _favorites() if not _fav_is(f, fav)]
+            if done["changed"]:
+                with _saving("favorites", after=lambda: _fav_changed(op, done, undone)):
+                    settings["favorites"] = new
+            else:
+                _fav_remember(op, done)
+        return web.json_response({"ok": True, "changed": done["changed"], **_fav_snapshot()})
+
+
+def _fav_changed(op, done, undone):
+    """A page's change stands."""
+    if undone:
+        undone["changed"] = False               # taken back once
+    if done["on"] and op:
+        _fav_made[done["key"]] = op
+    else:
+        _fav_made.pop(done["key"], None)
+    _fav_remember(op, done)
+    _tell_favorites()
+
+
+def _fav_remember(op, done):
+    if op:
+        _fav_ops[op] = done
+        while len(_fav_ops) > FAV_OPS_KEPT:
+            _fav_ops.pop(next(iter(_fav_ops)))
 
 
 # ── SSE (Server-Sent Events) ──────────────────────────────────────────────────
@@ -2022,7 +2206,7 @@ async def api_create_set(request):
     if set_id is not None:
         if not isinstance(set_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", set_id):
             return web.json_response({"error": "id: lower-case letters, digits and -"}, status=400)
-        if set_id in sets:
+        if set_id in sets or set_id in _fav_sets():
             return web.json_response({"error": f"set {set_id} exists"}, status=409)
     else:
         set_id = _new_set_id(data.get("name") or "new-set", sets)
@@ -2328,10 +2512,12 @@ def _export_copy(set_data):
 
 
 def _new_set_id(name, sets):
-    """A free, URL-safe set id for a new or imported set."""
+    """A free, URL-safe set id for a new or imported set. Not that of a deleted set which a favorite (or its undo)
+    still names: a copy has the same words' ids (FUNK-117)."""
     base = re.sub(r"[^a-z0-9-]+", "-", _slugify(name)).strip("-") or "set"
     sid, n = base, 2
-    while sid in sets:
+    taken = set(sets) | _fav_sets()
+    while sid in taken:
         sid, n = f"{base}-{n}", n + 1
     return sid
 
@@ -2665,6 +2851,15 @@ def _save_or_restore(entries, snapshot):
         raise _SaveFailed() from e
 
 
+@contextlib.contextmanager
+def _entries_saving(entries, snapshot):
+    """The body's change of an entry list and its save are one step, or nothing happens (_SaveFailed): nobody
+    else saves a change that is taken back."""
+    with _settings_write_lock:
+        yield
+        _save_or_restore(entries, snapshot)
+
+
 def _drop_jobs_for_entry(set_id, letter, entry_id):
     """The entry is gone (removed or archived, FUNK-74): every job aiming at it, running or waiting for
     review, now only fills the library, and the pages drop its slot and its "Prüfen" offer."""
@@ -2713,9 +2908,9 @@ async def api_patch_entry(request):
         return web.json_response({"error": "entry not found"}, status=404)
     import copy as _copy
     snapshot = _copy.deepcopy(entries)
-    _apply_entry_patch(entry, patch)
     try:
-        _save_or_restore(entries, snapshot)
+        with _entries_saving(entries, snapshot):
+            _apply_entry_patch(entry, patch)
     except _SaveFailed:
         return web.json_response(_SAVE_FAILED, status=500)
     chosen = (["IMG"] if "image" in patch else []) + [k for k, t in patch.get("tracks", {}).items() if "file" in t]
@@ -2734,9 +2929,9 @@ async def api_delete_entry_by_id(request):
     if entry is None:
         return web.json_response({"error": "entry not found"}, status=404)
     snapshot = list(entries)
-    entries.pop(i)
     try:
-        _save_or_restore(entries, snapshot)
+        with _entries_saving(entries, snapshot):
+            entries.pop(i)
     except _SaveFailed:
         return web.json_response(_SAVE_FAILED, status=500)
     _drop_jobs_for_entry(set_id, letter, entry["id"])
@@ -2787,9 +2982,9 @@ async def api_archive_entry(request):
                 _unarchive(ft, n, dst)
             return web.json_response({"error": f"{name}: {e.msg}"}, status=e.status)
     snapshot = list(entries)
-    entries.pop(i)
     try:
-        _save_or_restore(entries, snapshot)
+        with _entries_saving(entries, snapshot):
+            entries.pop(i)
     except _SaveFailed:
         for ft, n, dst in reversed(moved):                # the entry stays: its files come back too
             _unarchive(ft, n, dst)
@@ -2843,14 +3038,14 @@ async def api_entry_media(request):
         return web.json_response({"ok": True, "applied": False, "current": current})
     import copy as _copy
     snapshot = _copy.deepcopy(entries)
-    if kind == "IMG":
-        entry["image"] = fname
-    else:
-        track = entry["tracks"].setdefault(kind, {"file": "", "enabled": True, "prompt": "", "volume": 100})
-        track["file"] = fname
-        track["enabled"] = True
     try:
-        _save_or_restore(entries, snapshot)
+        with _entries_saving(entries, snapshot):
+            if kind == "IMG":
+                entry["image"] = fname
+            else:
+                track = entry["tracks"].setdefault(kind, {"file": "", "enabled": True, "prompt": "", "volume": 100})
+                track["file"] = fname
+                track["enabled"] = True
     except _SaveFailed:
         return web.json_response(_SAVE_FAILED, status=500)
     if data.get("if_empty") is not True:
@@ -2895,10 +3090,10 @@ async def api_add_entry(request):
     _apply_entry_patch(entry, patch)
     i = len(entries) if index is None else max(0, min(index, len(entries)))
     snapshot = list(entries)
-    entries.insert(i, entry)
-    _ensure_entry_ids(entries)
     try:
-        _save_or_restore(entries, snapshot)
+        with _entries_saving(entries, snapshot):
+            entries.insert(i, entry)
+            _ensure_entry_ids(entries)
     except _SaveFailed:
         return web.json_response(_SAVE_FAILED, status=500)
     _letter_changed(request, set_id, letter, entry["id"])
@@ -6911,7 +7106,8 @@ def create_app():
     app.router.add_get("/api/ai-costs", api_ai_costs)                            # FUNK-52
     app.router.add_put("/api/ai-costs/config", api_put_ai_costs_config)
     app.router.add_get("/api/integrations/status", api_integrations_status)
-    app.router.add_get("/api/favorites", lambda r: web.json_response(favorites))
+    app.router.add_get("/api/favorites", api_get_favorites)
+    app.router.add_put("/api/sets/{set_id}/favorites", api_put_favorite)
     app.router.add_post("/api/archive", api_archive_file)
     app.router.add_get("/api/archive", api_list_archive)
     app.router.add_get("/api/files/usage", api_file_usage)
@@ -6947,11 +7143,10 @@ def main():
 
     settings = load_settings()
     threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
-    _load_favorites()
     _progress_start()                        # FUNK-40
     set_count = len(settings.get("sets", {}))
     active = settings.get("active_set", "?")
-    print(f"[funkeykid] Settings loaded: {set_count} set(s), active={active}, {len(favorites)} favorites", flush=True)
+    print(f"[funkeykid] Settings loaded: {set_count} set(s), active={active}, {len(_favorites())} favorites", flush=True)
 
     # Display (MQTT). Every (re)connect re-publishes keyboard-info, which also
     # clears a retained last-will "offline" message.

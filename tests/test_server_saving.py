@@ -62,7 +62,6 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_customs_cache", None)
     monkeypatch.setattr(server, "_settings_write_mode", None)
     monkeypatch.setattr(server, "current_volume", 50)
-    monkeypatch.setattr(server, "favorites", [])
     monkeypatch.setattr(server, "letter_place", {"A": (None, 1)})
     monkeypatch.setattr(server, "_heard", ("word", "A", None, 1))
     monkeypatch.setattr(server, "_place_set", None)
@@ -228,11 +227,12 @@ def test_keys_work_and_are_remembered_by_the_next_save(st, monkeypatch):
         assert st["active_set"] == "c" and ("active_set", {"active_set": "c", "name": "C"}) in server.events
         server._handle_builtin("A")
         server._toggle_favorite()
-        assert ("favorites", {"favorites": server.favorites}) in server.events and len(server.favorites) == 1
+        assert st["favorites"] == [{"set": "c", "letter": "A", "id": "e3", "entry_index": 0}]
+        assert ("favorites", server._fav_snapshot()) in server.events and len(server._fav_snapshot()["favorites"]) == 1
         assert on_disk()["volume"] == 50 and on_disk()["active_set"] == "b"
         # a page's failed write takes nothing of that back
         assert call(server.api_put_keymap, Req({"action": "none"}, key_id="VOLUMEUP"))[0] == 500
-        assert st["volume"] == 40 and st["active_set"] == "c" and st["favorites"] == server.favorites
+        assert st["volume"] == 40 and st["active_set"] == "c" and len(st["favorites"]) == 1
     assert call(server.api_put_keymap, Req({"action": "none"}, key_id="VOLUMEUP"))[0] == 200
     assert on_disk() == st and on_disk()["volume"] == 40 and on_disk()["active_set"] == "c"
 

@@ -77,6 +77,40 @@ def test_another_process_knows_the_newest_state(kept, clock):
     assert again.take(sets, "a", "start")
 
 
+def mode(path):
+    return os.stat(path).st_mode & 0o777
+
+
+def test_the_folder_is_private(kept, clock):
+    old = os.umask(0o022)
+    try:
+        kept.take({"a": a_set("A")}, "a", "start")
+    finally:
+        os.umask(old)
+    assert mode(kept.folder) == 0o700
+
+
+def test_a_folder_from_before_is_made_private(kept, clock, monkeypatch):
+    os.makedirs(kept.folder)
+    os.chmod(kept.folder, 0o755)
+    kept.take({"a": a_set("A")}, "a", "start")
+    assert mode(kept.folder) == 0o700
+
+    def no(*a):
+        raise PermissionError(1, "Operation not permitted")
+    os.chmod(kept.folder, 0o755)
+    monkeypatch.setattr(setbackup.os, "chmod", no)
+    clock.t += 1
+    assert kept.take({"a": a_set("B")}, "a", "start") and "cannot be made private" in kept.logs[-1]
+
+
+def test_the_log_says_nothing_of_a_damaged_set(kept, clock):
+    kept.take({"a": {"letters": {"A": {"entries": ["Geheim"]}}}}, "a", "start")
+    kept._normalize = lambda s: (_ for _ in ()).throw(ValueError("Geheim"))
+    kept.states()
+    assert len(kept.logs) == 1 and "damaged (ValueError)" in kept.logs[0] and "Geheim" not in kept.logs[0]
+
+
 def test_before_a_deletion_it_is_always_kept(kept, clock):
     sets = {"a": a_set("A", "Affe"), "b": a_set("B")}
     kept.take(sets, "a", "start")

@@ -252,7 +252,7 @@ A set travels as one ZIP. The logic is in `setbundle.py`, with tests in `tests/t
 
 ### Earlier states of the sets (FUNK-114)
 
-`setbackup.py` keeps states of all sets in `/data/set-backups/sets-<ms>-<why>.json` (`{at, why, active_set, sets}`; no other settings, no media). Tests: `tests/test_set_backups.py`.
+`setbackup.py` keeps states of all sets in `/data/set-backups/sets-<ms>-<why>.json` (`{at, why, active_set, sets}`; no other settings, no media). The folder is 0700 (FUNK-115). Tests: `tests/test_set_backups.py`.
 
 - **When:** at start, as read from `settings.json` and before any migration (`load_settings`); when the day changes (`_sets_day_tick` in the progress loop, retried after 10 minutes); before a set is deleted. A state equal to the newest one is not written again, except before a deletion. Keeping a state never stops the start or the loop; a deletion is refused (500) if its state cannot be kept.
 - **What stays:** the newest 10, the first of each of the last 30 days, every `delete` of the last 30 days, at most 100 files.

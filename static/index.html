@@ -1133,7 +1133,7 @@
         <ul>
           <template x-for="f in favRows()" :key="f.letter + f.id">
             <li :class="!f.e.enabled && 'off'">
-              <button type="button" class="w" @click="openEditor(f.letter, f.set, f.id)" :title="favTitle(f)" :aria-label="favTitle(f) + ', bearbeiten'">
+              <button type="button" class="w" @click="favOpen(f)" :title="favTitle(f)" :aria-label="favTitle(f) + ', bearbeiten'">
                 <kbd x-text="favKey(f.n)"></kbd>
                 <template x-if="f.e.image"><img :src="thumb(f.e.image, 160)" alt="" loading="lazy"></template>
                 <span class="ui-trunc" x-text="f.e.word || f.letter"></span>
@@ -4824,6 +4824,10 @@ function funkeykid() {
       if (f.n > 10) return `${w}: kein Platz mehr (10 Favoriten)`;
       return f.e.enabled ? `Umschalt + ${f.n % 10} spielt ${w}` : `Umschalt + ${f.n % 10}: ${w} ist aus`;
     },
+    favOpen(f) {                             // this word, or none: never another one
+      this.openEditor(f.letter, f.set, f.id);
+      if (this.ed) this.ed.want = { id: f.id, word: f.e.word };
+    },
     // the × that was pressed is gone with its row: on to the next one's, or to the filter above
     _favFocusNext() {
       const i = this._favFocus;
@@ -4924,6 +4928,7 @@ function funkeykid() {
           this.closeEditor();
           this.showToast(`„${want.word || 'Dieses Wort'}“ gibt es nicht mehr.`, 'error');
           this.loadFileUsage();
+          this._scheduleSetReload(0);
           return;
         }
       }

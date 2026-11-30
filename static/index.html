@@ -4981,11 +4981,12 @@ function funkeykid() {
       clearTimeout(this._edOrderTimer);
       this._edOrderTimer = setTimeout(async () => {
         if (!this.ed || this.ed.setId === this.activeSetId) return;
+        if (this._orderSaving) { this._edOrderSoon(); return; }      // an order this page is saving: read it when it is there
         const { setId, token } = this.ed, n = ++this._orderReads;
         try {
           const d = await this._getJson(`/api/sets/${encodeURIComponent(setId)}`, x => this._okSet(x));
           if (this.ed && this.ed.token === token) this._edOrderSet(d.track_order, n);
-        } catch { if (this.sets[setId]) this._edOrderSoon(Math.min(wait * 2, 30000)); }      // a deleted set has none
+        } catch { if (this.sets[setId]) this._edOrderSoon(Math.min(Math.max(wait, 400) * 2, 30000)); }      // a deleted set has none
       }, wait);
     },
     _edInstall(data, sel, orderN) {
@@ -6993,6 +6994,7 @@ function funkeykid() {
           this._setWriteRev++;
           if (!this._orderPending) this._orderSaving = false;
         }
+        if (this.ed && this.ed.setId === sid && sid !== this.activeSetId) this._edOrderSoon(0);      // switched meanwhile (FUNK-126)
         if (!failed) { this.statesFresh(); return; }
         this.showToast('Reihenfolge nicht gespeichert: ' + failed, 'error');
         if (!this._orderPending) this._scheduleSetReload();     // back to what the device has (a later order still counts)

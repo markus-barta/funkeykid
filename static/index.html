@@ -3385,7 +3385,7 @@ function funkeykid() {
     // Edit state
     _genTTS: false,
     _suggestPrompt: '',
-    _normAllBusy: false,
+    _normAllBusy: false, _normAllN: 0, _normAllTimer: null,
     _normAllStatus: '',
     _blacklist: [],
     genJobs: {},
@@ -6359,6 +6359,7 @@ function funkeykid() {
         this.loadFill();                     // FUNK-75: a fill run's steps may have been missed, or the server restarted
         this.loadVoiceLangs(); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
+        this._normAllRead();                 // FUNK-130: its end may have come while no event did
       };
       es.addEventListener('status', (e) => {
         const s = JSON.parse(e.data);
@@ -6485,12 +6486,13 @@ function funkeykid() {
       });
       es.addEventListener('normalize_progress', (e) => {
         const d = JSON.parse(e.data);
+        this._normAllN++;
         if (d.status === 'complete') {
           this._normAllBusy = false;
           this._normAllStatus = '';
           this.showToast(`Normalisiert: ${d.done} · übersprungen: ${d.skipped} · Fehler: ${d.failed}`, d.failed > 0 ? 'error' : 'success');
         } else if (d.total) {
-          this._normAllBusy = true;            // also when it was started elsewhere (one run at a time)
+          this._normAllBusy = true;            // also when it was started elsewhere: one run at a time
           this._normAllStatus = `${d.index + 1} / ${d.total} — ${d.file || ''}`;
         }
       });
@@ -7451,13 +7453,13 @@ function funkeykid() {
       if (!yes || this._normAllBusy) return;
       this._normAllBusy = true;
       this._normAllStatus = 'startet…';
+      this._normAllN++;                        // a read on the way is from before
       const r = await this._call('/api/sounds/normalize-all', { method: 'POST' }, { ok: d => d.ok === true });
       if (!r.ok) {
         this.showToast(this._callErr('Nicht gestartet', r), 'error');
-        this._normAllBusy = false;
-        this._normAllStatus = '';
+        this._normAllRead();                   // it may run all the same: not confirmed, or started elsewhere
       }
-      // SSE normalize_progress says how far it is, also when it was started elsewhere or not confirmed
+      // SSE normalize_progress says how far it is
     },
 
     _defaultSuggestPrompt() {
@@ -7479,6 +7481,16 @@ function funkeykid() {
     // is a gen_update about the wizard's sound or image job? Only by job id: an event that comes
     // before the id is known is read from genJobs once the response arrives (startGenWizard)
 
+    async _normAllRead() {                    // whether it runs now; what an event said meanwhile is newer
+      clearTimeout(this._normAllTimer);
+      const n = this._normAllN;
+      const r = await this._call('/api/sounds/normalize-all', {}, { ok: d => typeof d.running === 'boolean' });
+      if (n !== this._normAllN) return;
+      if (!r.answered) { this._normAllTimer = setTimeout(() => this._normAllRead(), 5000); return; }
+      this._normAllBusy = r.ok && r.d.running;
+      if (!this._normAllBusy) this._normAllStatus = '';
+      else if (!this._normAllStatus || this._normAllStatus === 'startet…') this._normAllStatus = 'läuft …';
+    },
     async uploadFile(ev, type) {
       const file = ev.target.files[0];
       if (!file) return;

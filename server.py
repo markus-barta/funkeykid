@@ -3528,6 +3528,10 @@ async def api_get_sounds(request):
 _normalize_all_lock = threading.Lock()         # one run at a time: two would write the same files
 
 
+async def api_normalize_all_state(request):
+    return web.json_response({"running": _normalize_all_lock.locked()})
+
+
 async def api_normalize_all_sounds(request):
     """Batch-normalize every mp3 in /data/sounds (FUNK-1).
 
@@ -3554,10 +3558,15 @@ async def api_normalize_all_sounds(request):
         return web.json_response({"error": "Das Angleichen läuft schon"}, status=409)
 
     def _run():
+        summary = {"total": 0, "done": 0, "skipped": 0, "failed": 1}
         try:
-            _normalize_all()
+            summary = _normalize_all()
+        except Exception as e:
+            print(f"[norm] batch broke off: {e}", flush=True)
         finally:
-            _normalize_all_lock.release()
+            _normalize_all_lock.release()      # before the end is told: who asks then hears the same
+        sse_broadcast("normalize_progress", {"status": "complete", **summary})
+        print(f"[norm] batch complete: {summary}", flush=True)
 
     def _normalize_all():
         import shutil as _sh
@@ -3598,9 +3607,7 @@ async def api_normalize_all_sounds(request):
                 except Exception: pass
                 failed += 1
                 sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error"})
-        summary = {"total": total, "done": done, "skipped": skipped, "failed": failed}
-        sse_broadcast("normalize_progress", {"status": "complete", **summary})
-        print(f"[norm] batch complete: {summary}", flush=True)
+        return {"total": total, "done": done, "skipped": skipped, "failed": failed}
 
     threading.Thread(target=_run, daemon=True).start()
     return web.json_response({"ok": True, "message": "Normalisierung läuft — siehe SSE normalize_progress."})
@@ -7212,6 +7219,7 @@ def create_app():
     app.router.add_get("/api/sounds", api_get_sounds)
     app.router.add_post("/api/sounds/upload", api_upload_sound)
     app.router.add_post("/api/sounds/normalize-all", api_normalize_all_sounds)
+    app.router.add_get("/api/sounds/normalize-all", api_normalize_all_state)
     app.router.add_get("/api/images", api_get_images)
     app.router.add_post("/api/images/upload", api_upload_image)
     # Test

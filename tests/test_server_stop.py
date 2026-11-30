@@ -70,7 +70,9 @@ def test_normalizing_everything_runs_once_at_a_time(server, monkeypatch, tmp_pat
     monkeypatch.setattr(server, "SOUNDS_DIR", str(tmp_path))
     monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(tmp_path / "ai"))
     monkeypatch.setattr(server, "_normalize_enabled", lambda: True)
-    monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
+    ends = []
+    monkeypatch.setattr(server, "sse_broadcast", lambda kind, d: d.get("status") == "complete" and
+                        ends.append((d["failed"], server._normalize_all_lock.locked())))
     monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: type("P", (), {"returncode": 0})())
     going, go_on, runs = threading.Event(), threading.Event(), []
 
@@ -84,19 +86,29 @@ def test_normalizing_everything_runs_once_at_a_time(server, monkeypatch, tmp_pat
     def press():
         res = asyncio.run(server.api_normalize_all_sounds(Req()))
         return res.status, json.loads(res.body)
-    assert press()[0] == 200 and going.wait(5)
-    assert press() == (409, {"error": "Das Angleichen läuft schon"})
+    def running():
+        return json.loads(asyncio.run(server.api_normalize_all_state(Req())).body)["running"]
+    assert not running() and press()[0] == 200 and going.wait(5)
+    assert press() == (409, {"error": "Das Angleichen läuft schon"}) and running()
     go_on.set()
     for _ in range(100):
         if not server._normalize_all_lock.locked():
             break
         time.sleep(0.02)
-    assert len(runs) == 1 and press()[0] == 200         # and again when it is done
+    assert not running() and len(runs) == 1 and press()[0] == 200         # and again when it is done
     for _ in range(100):
         if not server._normalize_all_lock.locked():
             break
         time.sleep(0.02)
     assert len(runs) == 2 and not server._normalize_all_lock.locked()
+    # a run that breaks off ends all the same
+    monkeypatch.setattr(server.os, "listdir", lambda p: 1 / 0)
+    assert press()[0] == 200
+    for _ in range(100):
+        if len(ends) == 3:
+            break
+        time.sleep(0.02)
+    assert ends == [(1, False)] * 3
 
 
 def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch):

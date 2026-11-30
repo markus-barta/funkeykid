@@ -4932,7 +4932,7 @@ function funkeykid() {
       this.plStop();
       if (!this.ed) this._edReturnFocus = document.activeElement;
       const token = ++this._edToken;
-      this.ed = { L, setId, token, entries: [], sel: null, loading: true, loadError: '', trackOrder: [], blacklist: [], backgrounds: [] };
+      this.ed = { L, setId, token, entries: [], sel: null, loading: true, loadError: '', trackOrder: [], orderN: 0, blacklist: [], backgrounds: [] };
       this.edSuggest = null; this.edNewWord = '';
       this._edEnqueue({ type: 'load', run: () => this._edLoadRun(L, setId, token, sel) });
       this.$nextTick(() => { const el = document.querySelector('.ui-ed [data-autofocus]'); if (el) el.focus(); });
@@ -4950,6 +4950,7 @@ function funkeykid() {
     async _edLoadRun(L, setId, token, sel) {
       if (!this.ed || this.ed.token !== token) return 'drop';     // closed or switched before its turn
       let data;
+      const orderN = ++this._orderReads;
       try {
         const res = await this._api(this._edUrl(setId, L));
         if (res.status === 404) { if (this.ed && this.ed.token === token) { this.ed.loading = false; this.ed.loadError = 'Dieses Set gibt es nicht mehr.'; } return 'drop'; }
@@ -4970,10 +4971,24 @@ function funkeykid() {
       }
       if (!this.ed || this.ed.token !== token) return true;
       this.ed.blacklist = Array.isArray(bl) ? bl.filter(w => typeof w === 'string') : [];
-      this._edInstall(data, sel);
+      this._edInstall(data, sel, orderN);
       return true;
     },
-    _edInstall(data, sel) {
+    // the order of the editor's set, for as long as that is not the active one (edOrder): of two reads the one that
+    // started later counts (FUNK-126)
+    _edOrderSet(order, n) { if (n > this.ed.orderN) { this.ed.orderN = n; this.ed.trackOrder = Array.isArray(order) ? order : []; } },
+    _edOrderSoon(wait = 400) {
+      clearTimeout(this._edOrderTimer);
+      this._edOrderTimer = setTimeout(async () => {
+        if (!this.ed || this.ed.setId === this.activeSetId) return;
+        const { setId, token } = this.ed, n = ++this._orderReads;
+        try {
+          const d = await this._getJson(`/api/sets/${encodeURIComponent(setId)}`, x => this._okSet(x));
+          if (this.ed && this.ed.token === token) this._edOrderSet(d.track_order, n);
+        } catch { if (this.sets[setId]) this._edOrderSoon(Math.min(wait * 2, 30000)); }      // a deleted set has none
+      }, wait);
+    },
+    _edInstall(data, sel, orderN) {
       const entries = this._edCopy(data.entries);
       const want = this.ed.want;                               // opened for one entry (a Dateien chip, FUNK-78)
       if (want) {
@@ -4988,7 +5003,7 @@ function funkeykid() {
       }
       const keep = sel || this.ed.sel;
       this.ed.entries = entries;
-      this.ed.trackOrder = Array.isArray(data.track_order) ? data.track_order : [];
+      this._edOrderSet(data.track_order, orderN);
       this.ed.backgrounds = Array.isArray(data.backgrounds)
         ? data.backgrounds.filter(b => b && typeof b.image === 'string' && b.image).map(b => ({ image: b.image, enabled: b.enabled !== false })) : [];
       this.ed.sel = entries.some(e => e.id === keep) ? keep : (entries[0] ? entries[0].id : null);
@@ -5014,10 +5029,11 @@ function funkeykid() {
           if (!this.ed || this.ed.token !== token) return 'drop';
           if (Object.keys(this._edDeb).length || this._edOps.length > 1) { this._edNeedRefresh = true; return 'drop'; }
           try {
+            const orderN = ++this._orderReads;
             const res = await this._api(this._edUrl(setId, L));
             if (!res.ok) return 'drop';
             const data = await res.json();
-            if (this.ed && this.ed.token === token && !Object.keys(this._edDeb).length && this._edOps.length <= 1) this._edInstall(data);
+            if (this.ed && this.ed.token === token && !Object.keys(this._edDeb).length && this._edOps.length <= 1) this._edInstall(data, null, orderN);
             else this._edNeedRefresh = true;
           } catch {}
           return 'drop';
@@ -6346,6 +6362,7 @@ function funkeykid() {
         clearTimeout(this._setsTimer);
         this._setsTimer = setTimeout(() => this.refresh(), 300);
         if (d.set_id === this.activeSetId) this._quizSoon();            // what a quiz can ask follows the order
+        else if (this.ed && d.set_id === this.ed.setId) this._edOrderSoon();
       });
       es.addEventListener('quiz_config', (e) => { if (JSON.parse(e.data).origin !== FK_CLIENT) this._quizSoon(); });   // FUNK-126
       // a letter changed on the server (a save, a finished job): the grid follows (FUNK-72)
@@ -6458,6 +6475,8 @@ function funkeykid() {
         this.sounds = snd;
         this.images = img;
         const moved = setId !== this.activeSetId;       // from the set shown now, not from that of when it was asked
+        // an open editor goes on with the order of its set as it was shown last (FUNK-126)
+        if (moved && this.ed && this.ed.setId === this.activeSetId && this.activeSet) this._edOrderSet(JSON.parse(JSON.stringify(this.activeSet.track_order)), ++this._orderReads);
         this.activeSetId = setId;
         if (!this._setsGoing) this.setPick = setId;
         if (setData && ((rev0 === this._setWriteRev && !this._orderSaving && read > this._setShown) || moved)) {
@@ -6983,7 +7002,7 @@ function funkeykid() {
 
 
     // ── Sets CRUD ── one write at a time; the answer counts, not the click (FUNK-111). Then the sets as the device has them.
-    _listReads: 0, _listShown: 0, _listTimer: null, _setsTimer: null,
+    _listReads: 0, _listShown: 0, _listTimer: null, _setsTimer: null, _orderReads: 0, _edOrderTimer: null,
     _setsQ: Promise.resolve(), _setsGoing: 0, _activating: [], _activeRev: 0, _libN: 0, _refreshTimer: null,
     _setsWrite(what, url, opts) {
       this._setsGoing++;

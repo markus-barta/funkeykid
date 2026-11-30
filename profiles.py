@@ -523,7 +523,7 @@ def codes(profile):
 
 def _num(value, rng, what):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not rng[0] <= value <= rng[1]:
-        raise ProfileError(f"{what} must be a number {rng[0]}..{rng[1]}")
+        raise ProfileError(f"{what}: eine Zahl von {rng[0]} bis {rng[1]}")
     return float(value)
 
 
@@ -531,11 +531,11 @@ def _text(value, limit, what):
     if value is None:
         return ""
     if not isinstance(value, str) or len(value) > limit or any(ord(c) < 32 for c in value):
-        raise ProfileError(f"{what} must be text of at most {limit} characters")
+        raise ProfileError(f"{what}: Text mit höchstens {limit} Zeichen")
     try:
         value.encode("utf-8")               # JSON allows lone surrogates; settings.json must stay UTF-8
     except UnicodeEncodeError:
-        raise ProfileError(f"{what} is not valid Unicode") from None
+        raise ProfileError(f"{what}: ungültige Zeichen") from None
     return value
 
 
@@ -546,7 +546,7 @@ def valid_code(code):
     try:
         keymap.parse_key_id(code)
     except keymap.KeymapError as e:
-        raise ProfileError(f"invalid key code {code!r}: {e}") from None
+        raise ProfileError(f"Code: {e}") from None
     return code
 
 
@@ -557,17 +557,17 @@ def _norm_key(key):
     if not isinstance(slot, str) or not _SLOT.fullmatch(slot):
         raise ProfileError(f"invalid key slot {slot!r}")
     out = {"slot": slot, "code": valid_code(key.get("code", "")),
-           "label": _text(key.get("label"), LEGEND_MAX["label"], "label"),
-           "name": _text(key.get("name"), NAME_MAX, "name")}
+           "label": _text(key.get("label"), LEGEND_MAX["label"], "Beschriftung"),
+           "name": _text(key.get("name"), NAME_MAX, "Name")}
     for f in ("shift", "altgr", "fn"):
         if key.get(f):
-            out[f] = _text(key[f], LEGEND_MAX[f], f)
+            out[f] = _text(key[f], LEGEND_MAX[f], {"shift": "Oben links", "altgr": "Unten links", "fn": "Rot"}.get(f, f))
     if key.get("icon"):
         if key["icon"] not in ICONS:
             raise ProfileError(f"icon must be one of {', '.join(ICONS)}")
         out["icon"] = key["icon"]
     if "w" in key:
-        out["w"] = _num(key["w"], W_RANGE, "width")
+        out["w"] = _num(key["w"], W_RANGE, "Breite")
     if "h" in key:
         out["h"] = _num(key["h"], H_RANGE, "height")
     if "dy" in key:
@@ -610,9 +610,9 @@ def validate(profile):
     pid = profile.get("id")
     if not isinstance(pid, str) or not _CUSTOM_ID.fullmatch(pid):
         raise ProfileError(f"invalid custom profile id {pid!r}")
-    name = _text(profile.get("name"), PROFILE_NAME_MAX, "name").strip()
+    name = _text(profile.get("name"), PROFILE_NAME_MAX, "Name").strip()
     if not name:
-        raise ProfileError("a profile needs a name")
+        raise ProfileError("Die Tastatur braucht einen Namen")
     rows = profile.get("rows")
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
         raise ProfileError(f"a profile needs 1..{MAX_ROWS} rows")
@@ -641,7 +641,7 @@ def validate(profile):
                 if not isinstance(stack, list) or not 2 <= len(stack) <= 3:
                     raise ProfileError("a stack holds 2 or 3 keys")
                 out["keys"].append({"stack": [key(k) for k in stack],
-                                    "w": _num(item.get("w", 1.0), W_RANGE, "width")})
+                                    "w": _num(item.get("w", 1.0), W_RANGE, "Breite")})
             else:
                 out["keys"].append(key(item))
         out_rows.append(out)
@@ -701,9 +701,9 @@ def copy_name(name, suffix=" (Kopie)"):
 
 def duplicate(source, pid, name):
     """A custom copy of a profile (built-in or custom) under a new id and name."""
-    name = _text(name, PROFILE_NAME_MAX, "name").strip()
+    name = _text(name, PROFILE_NAME_MAX, "Name").strip()
     if not name:
-        raise ProfileError("a profile needs a name")
+        raise ProfileError("Die Tastatur braucht einen Namen")
     copy_ = copy.deepcopy(source)
     copy_.update(id=pid, name=name, kind="custom", base=source.get("base") or source["id"], rev=0)
     return validate(copy_)
@@ -736,7 +736,7 @@ def edit_key(profile, slot, patch):
         if key["slot"] == slot:
             break
     else:
-        raise ProfileError(f"no key {slot!r} in this profile")
+        raise ProfileError("Die Taste gibt es auf dieser Tastatur nicht mehr")
     in_stack = any(slot in [k["slot"] for k in item["stack"]]
                    for row in out["rows"] for item in row["keys"] if "stack" in item)
     if "w" in patch and in_stack:
@@ -772,10 +772,10 @@ def import_bundle(bundle, pid, name=None):
     Whether sound and image files exist is the server's check.
     """
     if not isinstance(bundle, dict) or bundle.get("format") != EXPORT_FORMAT:
-        raise ProfileError(f"not a funkeykid keyboard file (format {EXPORT_FORMAT} expected)")
+        raise ProfileError("Das ist keine Tastatur-Datei von funkeykid")
     src = bundle.get("profile")
     if not isinstance(src, dict):
-        raise ProfileError("the file has no keyboard profile")
+        raise ProfileError("In der Datei ist keine Tastatur")
     prof = copy.deepcopy(src)
     base = src.get("base") or src.get("id") or ""
     prof.update(id=pid, kind="custom", rev=0, base=base if isinstance(base, str) else "")
@@ -791,5 +791,5 @@ def import_bundle(bundle, pid, name=None):
             keymap.parse_key_id(kid)
             out[kid] = keymap.validate(action)
         except keymap.KeymapError as e:
-            raise ProfileError(f"invalid key map entry {kid!r}: {e}") from None
+            raise ProfileError(f"Belegung von {kid}: {e}") from None
     return prof, out

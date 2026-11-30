@@ -124,16 +124,16 @@ def parse_key_id(kid, allow_reserved=False):
     ``allow_reserved`` accepts the Shift keys, only for deleting an old entry.
     """
     if not isinstance(kid, str) or not _KEY_ID.fullmatch(kid):
-        raise KeymapError(f"invalid key id: {kid!r}")
+        raise KeymapError(f"„{kid}“ ist kein Tastencode (z. B. CUT oder CTRL+X)")
     parts = kid.split("+")
     raw, mods = parts[-1], tuple(parts[:-1])
     if len(set(mods)) != len(mods) or canonical_mods(mods) != mods:
-        raise KeymapError(f"modifiers must be unique and in the order {'+'.join(MODIFIER_ORDER)}: {kid!r}")
+        raise KeymapError(f"Zusatztasten je einmal und in der Reihenfolge {'+'.join(MODIFIER_ORDER)}: „{kid}“")
     if raw.startswith("SHIFT_") or (raw in RESERVED and not allow_reserved):
-        raise KeymapError("Shift (Shift+digit is the favourite shortcut) cannot be mapped")
+        raise KeymapError("Umschalt lässt sich nicht belegen (Umschalt + Ziffer spielt Favoriten)")
     if key_id(raw, mods) != kid:
         # e.g. KEY_CUT (→ CUT) or CTRL+LEFTCTRL (→ LEFTCTRL): an id a press can never produce
-        raise KeymapError(f"not a canonical key id (a press yields {key_id(raw, mods)!r}): {kid!r}")
+        raise KeymapError(f"„{kid}“ sendet keine Taste, gemeint ist „{key_id(raw, mods)}“")
     return raw, mods
 
 

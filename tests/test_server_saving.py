@@ -106,6 +106,8 @@ WRITES = {
     "key": (server.api_put_keymap, lambda: Req({"action": "none"}, key_id="VOLUMEUP")),
     "key changed": (server.api_put_keymap, lambda: Req({"action": "none"}, key_id="MUTE")),
     "key reset": (server.api_delete_keymap, lambda: Req(key_id="MUTE")),
+    "suggestions": (server.api_apply_suggestions, lambda: Req(
+        {"suggestions": {x["id"]: x["action"] for x in server._keymap_payload()["suggestions"]}}, query={"profile": "custom-k"})),
     "keyboard activate": (server.api_activate_keyboard, lambda: Req(profile_id="pc-de")),
     "keyboard copy": (server.api_duplicate_keyboard, lambda: Req({"name": "Zwei", "activate_if_active": True}, profile_id="custom-k")),
     "keyboard rename": (server.api_put_keyboard, lambda: Req({"name": "Anders"}, profile_id="custom-k")),
@@ -194,6 +196,8 @@ TOLD = {
     "set new": ("sets", "neu"), "set copy": ("sets", "kopie"), "set rename": ("sets", "a"), "set order": ("sets", "c"),
     "set delete": ("sets", "a"), "active set delete": ("sets", "b"), "set brought back": ("sets", None),
     "deleted set brought back": ("sets", "gone"), "quiz": ("quiz_config", None),
+    **{w: ("keyboards", None) for w in ("key", "key changed", "key reset", "suggestions", "keyboard copy", "keyboard rename",
+                                        "keyboard key", "keyboard delete", "keyboard import")},      # FUNK-128
 }
 
 
@@ -204,7 +208,7 @@ def told(name, monkeypatch):
     req = make()
     req.headers = {"X-FK-Client": "seite1"}
     status, body = call(handler, req)
-    return status, body, [(ev, d) for ev, d in server.events if ev in ("sets", "quiz_config")]
+    return status, body, [(ev, d) for ev, d in server.events if ev in ("sets", "quiz_config", "keyboards")]
 
 
 @pytest.mark.parametrize("name", list(TOLD))
@@ -233,6 +237,27 @@ def test_what_stands_after_a_failed_undo_is_told(st, name, monkeypatch):
     monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
     status, _, events = told(name, monkeypatch)
     assert status == 500 and len(events) == 1
+
+
+def test_what_changes_no_keyboard_is_not_told(st):
+    assert call(server.api_delete_keymap, Req(key_id="VOLUMEUP"))[0] == 200                        # had no function of its own
+    assert call(server.api_apply_suggestions, Req({"suggestions": {"MUTE": {"action": "none"}}}, query={"profile": "custom-k"}))[0] == 200
+    assert call(server.api_put_keyboard, Req({"name": "X"}, profile_id="pc-de"))[0] == 400
+    assert call(server.api_put_keymap, Req({"action": "letter", "letter": "?"}, key_id="MUTE"))[0] == 400
+    assert call(server.api_duplicate_keyboard, Req({"name": "X"}, profile_id="nope"))[0] == 404
+    assert [ev for ev, _ in server.events if ev == "keyboards"] == []
+
+
+def test_the_active_keyboard_s_own_event_stays(st):
+    """Copied and followed, renamed, deleted: told first, with its name; a page of release 63 knows only this one."""
+    for name, active in (("keyboard copy", "custom-zwei"), ("keyboard rename", "custom-k"), ("keyboard delete", "acme-bk03")):
+        server.events.clear()
+        st["keyboard_profile"], handler = "custom-k", WRITES[name][0]
+        assert call(handler, WRITES[name][1]())[0] == 200
+        assert [ev for ev, _ in server.events] == ["keyboard_profile", "keyboards"] and server.events[0][1]["profile"] == active, name
+    server.events.clear()
+    assert call(server.api_put_keyboard, Req({"name": "Drei"}, profile_id="custom-zwei"))[0] == 200     # not the active one
+    assert [ev for ev, _ in server.events] == ["keyboards"]
 
 
 def test_two_pages_change_different_quiz_settings(st):

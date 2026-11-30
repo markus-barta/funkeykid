@@ -3456,11 +3456,34 @@ function funkeykid() {
     // Operations never overlap: a late response can never install over newer state, and
     // each one starts from what the previous one left (FUNK-63 review). Dialogs run before
     // an operation is queued; queued operations call the _private helpers, never the queue.
-    _kbQ: Promise.resolve(), _kmLoadQueued: false,
+    _kbQ: Promise.resolve(), _kmLoadQueued: false, _kbFollowT: null,
     kbQueue(fn) {
       const run = this._kbQ.then(fn).catch((err) => console.warn('[keyboard]', err));
       this._kbQ = run;
       return run;
+    },
+    // a write of the Tastatur page: if no usable answer came, say so and show what the server has (FUNK-128)
+    kbDo(fn) {
+      return this.kbQueue(async () => {
+        try { return await fn(); }
+        catch (err) {
+          console.warn('[keyboard]', err);
+          this.showToast('Nicht bestätigt: ' + this._netErr(err), 'error');
+          this._kbFollowSoon();
+        }
+      });
+    },
+    // the answer, or null after a refusal that was said (why: "Nicht umbenannt")
+    async _kbSend(method, url, json, why) {
+      const res = await this._api(url, { method, json, signal: AbortSignal.timeout(15000) });
+      const data = await res.json().catch(err => { if (err?.name === 'TimeoutError') throw err; return null; });
+      if (!res.ok) {
+        this.showToast(why + ': ' + (data?.error || 'Fehler ' + res.status), 'error');
+        this._kbFollowSoon();                // maybe it is gone or changed by now
+        return null;
+      }
+      if (!this._isObj(data)) throw new Error('Antwort unvollständig');
+      return data;
     },
     quizQueue(fn) {
       const run = this._quizQ.then(fn).catch((err) => console.warn('[quiz]', err));
@@ -3902,7 +3925,13 @@ function funkeykid() {
       const km = await this._getKeymap();
       // profile, language or "Standard" changed elsewhere: reload drawing, list and map together
       if (this.kbProfile && !this._kmMatches(km)) return this._reload();
+      this._kmTake(km);
+    },
+    // a key map for the drawing on screen: the selected key's panel follows, unless it was edited and not saved
+    _kmTake(km) {
+      const sel = this.kmSel, edited = !!sel && this._kmEdited(), was = sel && JSON.stringify((this.km.map || {})[sel]);
       this.km = km;
+      if (sel && !edited && JSON.stringify((km.map || {})[sel]) !== was) this.kmSelect(sel);
     },
     // a key-map answer belongs to the drawing and profile list on screen (FUNK-64 review)
     _kmMatches(km) {
@@ -3912,25 +3941,23 @@ function funkeykid() {
     // a key-map save or reset, bound to the profile the editor showed (409 = switched meanwhile)
     _keymapWrite(id, profile, opts) { return this._keymapPost('/api/keymap/' + encodeURIComponent(id), profile, opts); },
     async _keymapPost(url, profile, opts) {
-      const res = await fetch(url + '?profile=' + encodeURIComponent(profile), opts);
+      const res = await this._api(url + '?profile=' + encodeURIComponent(profile), Object.assign({ signal: AbortSignal.timeout(15000) }, opts));
       if (res.status === 409) {
         this.showToast('Die Tastatur wurde inzwischen umgeschaltet: nicht gespeichert, Ansicht neu geladen', 'error');
         await this._reload();
         return null;
       }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { this.showToast('Nicht gespeichert: ' + (data.error || res.status), 'error'); return null; }
-      if (this._kmMatches(data)) this.km = data;
+      const data = await res.json().catch(err => { if (err?.name === 'TimeoutError') throw err; return null; });
+      if (!res.ok) { this.showToast('Nicht gespeichert: ' + (data?.error || 'Fehler ' + res.status), 'error'); this._kbFollowSoon(); return null; }
+      if (!this._isObj(data?.map)) throw new Error('Antwort unvollständig');
+      if (this._kmMatches(data)) this._kmTake(data);
       else await this._reload();             // switched elsewhere meanwhile: load everything together
       return data;
     },
     async kmSelect(id, pressed = null) {
       this.kmSel = id;
       const prof = this.kmSelProfile = this.km.profile;
-      const a = (this.km.map || {})[id];
-      this.kmEdit = Object.assign(
-        { action: 'default', letter: 'A', func: 'volup', file: (this.sounds || [])[0] || '', image: (this.images || [])[0] || '', word: '', volume: 100 },
-        a ? JSON.parse(JSON.stringify(a)) : {});
+      this.kmEdit = this._kmForm(id);
       this.kmSelDefault = '';
       const n = this._probeN = (this._probeN || 0) + 1;    // only the newest probe shows its answer
       // what the key does without an assignment depends on what it really sends (FUNK-106)
@@ -3942,6 +3969,22 @@ function funkeykid() {
         if (this._probeN === n && this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.describe || r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
       } catch {}
     },
+    _kmForm(id) {
+      const a = (this.km.map || {})[id];
+      return Object.assign(
+        { action: 'default', letter: 'A', func: 'volup', file: (this.sounds || [])[0] || '', image: (this.images || [])[0] || '', word: '', volume: 100 },
+        a ? JSON.parse(JSON.stringify(a)) : {});
+    },
+    _kmBody(e) {                             // what an edit saves; null: no assignment of its own
+      if (e.action === 'default') return null;
+      const body = { action: e.action };
+      if (e.action === 'letter') body.letter = e.letter;
+      if (e.action === 'func') body.func = e.func;
+      if (e.action === 'sound' || e.action === 'imgsound') { body.file = e.file; body.volume = Number(e.volume) || 100; }
+      if (e.action === 'imgsound') { body.image = e.image; body.word = (e.word || '').trim(); }
+      return body;
+    },
+    _kmEdited() { return JSON.stringify(this._kmBody(this.kmEdit)) !== JSON.stringify(this._kmBody(this._kmForm(this.kmSel))); },
     kmSelInfo() {
       const d = (this.km.describe || {})[this.kmSel];
       return d ? 'Belegt: ' + d : 'Standard: ' + (this.kmSelDefault || '…');
@@ -3973,23 +4016,15 @@ function funkeykid() {
       const id = this.kmSel;
       if (!id || !this.kmSelValid()) return;
       const e = JSON.parse(JSON.stringify(this.kmEdit)), profile = this.km.profile;
-      let opts = { method: 'DELETE' };
-      if (e.action !== 'default') {
-        const body = { action: e.action };
-        if (e.action === 'letter') body.letter = e.letter;
-        if (e.action === 'func') body.func = e.func;
-        if (e.action === 'sound' || e.action === 'imgsound') { body.file = e.file; body.volume = Number(e.volume) || 100; }
-        if (e.action === 'imgsound') { body.image = e.image; body.word = e.word || ''; }
-        opts = { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-      }
-      return this.kbQueue(async () => {
+      const body = this._kmBody(e), opts = body ? { method: 'PUT', json: body } : { method: 'DELETE' };
+      return this.kbDo(async () => {
         const data = await this._keymapWrite(id, profile, opts);
         if (data) this.showToast('Taste ' + id + ': ' + (e.action === 'default' ? 'wieder Standard' : (data.describe || {})[id]));
       });
     },
     kmReset(id) {
       const profile = this.km.profile;
-      return this.kbQueue(async () => {
+      return this.kbDo(async () => {
         const data = await this._keymapWrite(id, profile, { method: 'DELETE' });
         if (data && this.kmSel === id && this.kmSelProfile === data.profile) this.kmSelect(id);
       });
@@ -4003,7 +4038,11 @@ function funkeykid() {
       return false;
     },
     async kmTry() {
-      if (this.kmSel && this.kmSelValid()) await fetch('/api/press/' + encodeURIComponent(this.kmSel), { method: 'POST' });
+      if (!this.kmSel || !this.kmSelValid()) return;
+      try {
+        const res = await this._api('/api/press/' + encodeURIComponent(this.kmSel), { method: 'POST', signal: AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error('Fehler ' + res.status);
+      } catch (err) { this.showToast('Nicht ausprobiert: ' + this._netErr(err), 'error'); }
     },
 
     // Keyboard profiles + drawn keyboard (FUNK-63)
@@ -4020,27 +4059,57 @@ function funkeykid() {
     kbEnsure() { return this.kbQueue(() => this.kbProfile ? true : this._reload()); },
     _getKeymap() { return this._getJson('/api/keymap', d => this._isObj(d) && typeof d.profile === 'string' && this._isObj(d.map)); },
     // Drawing, key map and profile list come from one reload and are installed together.
+    async _kbRead() {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const [km, kb] = await Promise.all([this._getKeymap(), this._getJson('/api/keyboards', d => this._isObj(d) && Array.isArray(d.profiles))]);
+        const p = await this._getJson('/api/keyboards/' + encodeURIComponent(km.profile), d => this._okDrawing(d));
+        // the three answers must describe the same moment: else something switched between them
+        if (p && p.keys && p.id === km.profile && kb.active === km.profile && kb.language === km.language
+            && kb.default === km.default && kb.selected === km.selected) return { km, kb, p };
+      }
+      throw new Error('keine zusammenpassenden Antworten');
+    },
     async _reload() {
       this.kbSelSlot = null; this.kmSel = null;
       this.kbLoading = true;                 // the old drawing takes no clicks while the new one loads
       try {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const [km, kb] = await Promise.all([this._getKeymap(), this._getJson('/api/keyboards', d => this._isObj(d) && Array.isArray(d.profiles))]);
-          const p = await this._getJson('/api/keyboards/' + encodeURIComponent(km.profile), d => this._okDrawing(d));
-          // the three answers must describe the same moment: else something switched between them
-          if (!p || !p.keys || p.id !== km.profile || kb.active !== km.profile || kb.language !== km.language
-              || kb.default !== km.default || kb.selected !== km.selected) continue;
-          this.km = km; this.kb = kb; this.kbProfile = p; this.kbErr = '';
-          this.kbSelSlot = null; this.kmSel = null;   // nothing selected on the old drawing survives
-          return true;
-        }
-        this.kbErr = 'keine zusammenpassenden Antworten';
+        this._kbInstall(await this._kbRead());
+        return true;
       } catch (err) {
         this.kbErr = this._netErr(err);
       } finally {
         this.kbLoading = false;
       }
       return false;                          // the caller knows it still shows the old state (FUNK-78)
+    },
+    _kbInstall({ km, kb, p }) {
+      this.km = km; this.kb = kb; this.kbProfile = p; this.kbErr = '';
+      this.kbSelSlot = null; this.kmSel = null;   // nothing selected on the old drawing survives
+    },
+    // FUNK-128: a key map or a keyboard changed on another page. What is selected, and what is edited here and not
+    // saved, stays; what was not touched takes the new value.
+    _kbFollowSoon(wait = 300) {
+      clearTimeout(this._kbFollowT);
+      this._kbFollowT = setTimeout(() => this.kbQueue(async () => {
+        if (!this.kbProfile) return;         // the first load brings it
+        try { this._kbFollow(await this._kbRead()); }
+        catch { this._kbFollowSoon(Math.min(Math.max(wait, 500) * 2, 30000)); }
+      }), wait);
+    },
+    _kbFollow(now) {
+      if (!this._kmMatches(now.km)) { this._kbInstall(now); return; }        // switched meanwhile: another drawing
+      const old = this.kbSelKey(), sel = this.kmSel, edited = !!sel && this._kmEdited();
+      this.km = now.km; this.kb = now.kb; this.kbProfile = now.p; this.kbErr = '';
+      const key = this.kbSelKey();
+      if (old && key) {                      // labels: each field that was not touched
+        const was = this._kbForm(old), is = this._kbForm(key);
+        for (const f of Object.keys(is)) if (String(this.kbKeyEdit[f]) === String(was[f])) this.kbKeyEdit[f] = is[f];
+      }
+      if (this.kbSelSlot && (!key || key.code !== old?.code)) {               // the key sends something else now
+        if (edited) this.showToast('Diese Taste wurde auf einer anderen Seite geändert: bitte die Belegung neu wählen', 'error');
+        if (!key) this.kbSelSlot = null;
+        if (key?.code && !this.kbIsShift(key.code)) this.kmSelect(key.code); else this.kmSel = null;
+      } else if (sel && !edited) this.kmSelect(sel);
     },
     // A list response only updates the profile list. Language, "Standard" and the
     // selection are installed by _reload() together with the key map they belong to.
@@ -4157,10 +4226,11 @@ function funkeykid() {
       const list = this.kmSilent(), top = list.slice(0, 3).map(u => (this.kbFindKey(u.id)?.name || u.id) + ' ' + u.n + '×');
       return top.join(', ') + (list.length > 3 ? ' und ' + (list.length - 3) + ' weitere' : '');
     },
-    kbKeyEditFrom(k) {
-      this.kbKeyEdit = { label: k.label || '', shift: k.shift || '', altgr: k.altgr || '', fn: k.fn || '',
-                         name: k.name || '', code: k.code || '', icon: k.icon || '', w: k.w };
+    _kbForm(k) {
+      return { label: k.label || '', shift: k.shift || '', altgr: k.altgr || '', fn: k.fn || '',
+               name: k.name || '', code: k.code || '', icon: k.icon || '', w: k.w };
     },
+    kbKeyEditFrom(k) { this.kbKeyEdit = this._kbForm(k); },
     kbPick(k) {
       if (this.kbLoading) return;
       this.kbSelSlot = k.slot;
@@ -4240,7 +4310,7 @@ function funkeykid() {
       try {
         await this.kbQueue(async () => {
           let data;
-          try { data = await this._keymapPost('/api/keymap-suggestions', profile, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ suggestions }), signal: AbortSignal.timeout(15000) }); }
+          try { data = await this._keymapPost('/api/keymap-suggestions', profile, { method: 'POST', json: { suggestions } }); }
           catch (err) {                             // it may have arrived: show what the server has, if it answers
             this.showToast('Nicht bestätigt: ' + this._netErr(err), 'error');
             await this._kbAfterUncertain();
@@ -4255,27 +4325,24 @@ function funkeykid() {
         });
       } finally { this.kbSugBusy = false; }
     },
-    kbActivate(id) { return this.kbQueue(() => this._activate(id)); },
+    kbActivate(id) { return this.kbDo(() => this._activate(id)); },
     async _activate(id) {
       if (!id || id === this.kb.selected) return;
-      const res = await fetch('/api/keyboards/' + encodeURIComponent(id) + '/activate', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
+      const data = await this._kbSend('POST', '/api/keyboards/' + encodeURIComponent(id) + '/activate', undefined, 'Tastatur nicht umgeschaltet');
       await this._reload();
-      if (!res.ok) { this.showToast('Tastatur nicht umgeschaltet: ' + (data.error || 'Fehler ' + res.status), 'error'); return; }
+      if (!data) return;
       this.showToast('»' + (this.kbProfile?.name || id) + '« ist aktiv: Die Tastatur nutzt jetzt diese Belegung.');
     },
     async kbDuplicate(p) {
       const name = await this.ask({ title: 'Tastatur kopieren', text: 'Name der neuen Tastatur:', input: true, max: 40,
         value: p.name.slice(0, 32).trimEnd() + ' (Kopie)', ok: 'Kopieren' });
       if (!name) return;
-      return this.kbQueue(async () => {
+      return this.kbDo(async () => {
         // Copy of the active profile: same keys, same key map, so switching to it changes nothing
         // for the kids and makes it editable. The server switches only if the source is still
         // active when it makes the copy: another browser's choice is never overridden.
-        const res = await fetch('/api/keyboards/' + encodeURIComponent(p.id) + '/duplicate', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, activate_if_active: true }) });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { this.showToast('Nicht dupliziert: ' + (data.error || res.status), 'error'); return; }
+        const data = await this._kbSend('POST', '/api/keyboards/' + encodeURIComponent(p.id) + '/duplicate', { name, activate_if_active: true }, 'Nicht kopiert');
+        if (!data) return;
         if (data.activated) {
           await this._reload();
           this.showToast('»' + name + '« angelegt und aktiv: Jetzt kannst du jede Taste beschriften.');
@@ -4288,11 +4355,9 @@ function funkeykid() {
     async kbRename(p) {
       const name = await this.ask({ title: 'Tastatur umbenennen', text: 'Neuer Name:', input: true, max: 40, value: p.name, ok: 'Umbenennen' });
       if (!name || name === p.name) return;
-      return this.kbQueue(async () => {
-        const res = await fetch('/api/keyboards/' + encodeURIComponent(p.id), {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { this.showToast('Nicht umbenannt: ' + (data.error || res.status), 'error'); return; }
+      return this.kbDo(async () => {
+        const data = await this._kbSend('PUT', '/api/keyboards/' + encodeURIComponent(p.id), { name }, 'Nicht umbenannt');
+        if (!data) return;
         this._applyList(data);
         if (p.id === this.km.profile) await this._reload();
       });
@@ -4300,11 +4365,10 @@ function funkeykid() {
     async kbDelete(p) {
       const yes = await this.ask({ title: 'Tastatur »' + p.name + '« löschen?', text: 'Die Tastatur und ihre ganze Belegung werden gelöscht.', ok: 'Löschen', danger: true });
       if (!yes) return;
-      return this.kbQueue(async () => {
+      return this.kbDo(async () => {
         const wasActive = p.id === this.km.profile;
-        const res = await fetch('/api/keyboards/' + encodeURIComponent(p.id), { method: 'DELETE' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { this.showToast('Nicht gelöscht: ' + (data.error || res.status), 'error'); return; }
+        const data = await this._kbSend('DELETE', '/api/keyboards/' + encodeURIComponent(p.id), undefined, 'Nicht gelöscht');
+        if (!data) return;
         this._applyList(data);
         if (wasActive) await this._reload();
         this.showToast('»' + p.name + '« gelöscht' + (wasActive ? ': wieder ' + (this.kbProfile?.name || 'Standard') + ' aktiv' : ''));
@@ -4323,12 +4387,10 @@ function funkeykid() {
       if (!k.stacked && Number(e.w) !== k.w) patch.w = Number(e.w);
       if (!Object.keys(patch).length) { this.showToast('Nichts geändert'); return; }
       const pid = this.kbProfile.id, slot = k.slot, name = k.name || k.slot;
-      return this.kbQueue(async () => {
+      return this.kbDo(async () => {
         if (this.kbProfile?.id !== pid) { this.showToast('Die Tastatur wurde umgeschaltet: Taste nicht gespeichert', 'error'); return; }
-        const res = await fetch('/api/keyboards/' + encodeURIComponent(pid) + '/keys/' + encodeURIComponent(slot), {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { this.showToast('Taste nicht gespeichert: ' + (data.error || res.status), 'error'); return; }
+        const data = await this._kbSend('PUT', '/api/keyboards/' + encodeURIComponent(pid) + '/keys/' + encodeURIComponent(slot), patch, 'Taste nicht gespeichert');
+        if (!data) return;
         this.showToast('Taste »' + name + '« gespeichert');
         // a strictly newer snapshot of the profile on screen (rev guards against any reordering)
         if (this.kbProfile?.id === pid && data.id === pid && (data.rev || 0) > (this.kbProfile.rev || 0)) this._installProfile(data, slot);
@@ -6167,12 +6229,10 @@ function funkeykid() {
       return (text || '').toLowerCase().replace(/[äöüß ]/g, c => ({ä:'ae',ö:'oe',ü:'ue',ß:'ss',' ':'-'}[c]));
     },
     kbSetLanguage(patch) {
-      return this.kbQueue(async () => {
-        const res = await fetch('/api/language', {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
-        const data = await res.json().catch(() => ({}));
+      return this.kbDo(async () => {
+        const data = await this._kbSend('PUT', '/api/language', patch, 'Nicht geändert');
         await this._reload();
-        if (!res.ok) { this.showToast('Nicht geändert: ' + (data.error || res.status), 'error'); return; }
+        if (!data) return;
         this.showToast('Sprache: ' + ((data.languages || {})[data.language] || data.language) + ' · Standard: ' + data.default_name);
       });
     },
@@ -6180,13 +6240,11 @@ function funkeykid() {
       const file = ev.target.files && ev.target.files[0];
       ev.target.value = '';
       if (!file) return;
-      return this.kbQueue(async () => {
+      return this.kbDo(async () => {
         let bundle;
         try { bundle = JSON.parse(await file.text()); } catch { this.showToast('Das ist keine JSON-Datei', 'error'); return; }
-        const res = await fetch('/api/keyboards/import', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bundle }) });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { this.showToast('Nicht importiert: ' + (data.error || res.status), 'error'); return; }
+        const data = await this._kbSend('POST', '/api/keyboards/import', { bundle }, 'Nicht importiert');
+        if (!data) return;
         this._applyList(data);
         const name = (data.profiles || []).find(p => p.id === data.id)?.name || data.id;
         const skipped = (data.skipped || []).length;
@@ -6252,6 +6310,7 @@ function funkeykid() {
         this.loadQuiz(); this.loadProgress(); if (this.tab === 'overview') this.loadDashboard();
         this.loadCosts();                    // FUNK-52: another page may have spent meanwhile
         this.loadFavs();                     // FUNK-117
+        this._kbFollowSoon();                // FUNK-128: a key or a keyboard may have changed meanwhile
         // FUNK-72: job ends and letter changes may have been missed while disconnected
         this.loadJobs().then(() => { for (const id of Object.keys(this.edJobs)) if (this.genJobs[id]) this._edJobEnded(this.genJobs[id]); });
         if (this.ed && !this.ed.loading) this._edRefreshSoon();
@@ -6340,6 +6399,7 @@ function funkeykid() {
           this.showToast('Tastatur »' + d.name + '« ist jetzt aktiv');
         });
       });
+      es.addEventListener('keyboards', (e) => { if (JSON.parse(e.data).origin !== FK_CLIENT) this._kbFollowSoon(); });   // FUNK-128
       es.addEventListener('gen_update', (e) => {
         const d = JSON.parse(e.data);
         this.genJobs = Object.assign({}, this.genJobs, { [d.id]: d });

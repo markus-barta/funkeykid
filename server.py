@@ -4061,7 +4061,7 @@ def _profile_mismatch(request):
     """409 if the request names a profile that is no longer the active one (it was switched meanwhile)."""
     wanted = request.query.get("profile")
     if wanted and wanted != _keymap_profile():
-        return web.json_response({"error": "the keyboard profile was switched: reload", "profile": _keymap_profile()},
+        return web.json_response({"error": "Die Tastatur wurde umgeschaltet: bitte neu laden", "profile": _keymap_profile()},
                                  status=409)
     return None
 
@@ -4087,10 +4087,10 @@ async def api_put_keymap(request):
     if mismatch:
         return mismatch
     if action["action"] in ("sound", "imgsound") and not os.path.isfile(os.path.join(SOUNDS_DIR, action["file"])):
-        return web.json_response({"error": f"sound not found: {action['file']}"}, status=400)
+        return web.json_response({"error": f"Den Ton gibt es nicht mehr: {action['file']}"}, status=400)
     if action["action"] == "imgsound" and not os.path.isfile(os.path.join(IMAGES_DIR, action["image"])):
-        return web.json_response({"error": f"image not found: {action['image']}"}, status=400)
-    with _saving("keymaps"):
+        return web.json_response({"error": f"Das Bild gibt es nicht mehr: {action['image']}"}, status=400)
+    with _saving("keymaps", after=_keyboards_changed(request)):
         _set_keymap(_keymap_profile(), {**_keymap_of(_keymap_profile()), kid: action})
     print(f"[keymap] {kid} = {keymap.describe(action)}", flush=True)
     return web.json_response(_keymap_payload())
@@ -4107,7 +4107,7 @@ async def api_delete_keymap(request):
         return mismatch
     km = _keymap_of(_keymap_profile())
     if kid in km:
-        with _saving("keymaps"):
+        with _saving("keymaps", after=_keyboards_changed(request)):
             _set_keymap(_keymap_profile(), {k: a for k, a in km.items() if k != kid})
         print(f"[keymap] {kid} back to built-in behaviour", flush=True)
     return web.json_response(_keymap_payload())
@@ -4133,7 +4133,7 @@ async def api_apply_suggestions(request):
     new = {key["code"]: json.loads(json.dumps(a))
            for key, a in _open_suggestions(profiles.get(pid, _custom_profiles()), _active_keymap(pid)) if shown.get(key["code"]) == a}
     if new:
-        with _saving("keymaps"):
+        with _saving("keymaps", after=_keyboards_changed(request)):
             _set_keymap(pid, {**_keymap_of(pid), **new})
         print(f"[keymap] suggestions assigned: {', '.join(sorted(new))}", flush=True)
     return web.json_response(dict(_keymap_payload(), applied=sorted(new)))
@@ -4200,11 +4200,21 @@ def _custom_or_error(pid):
     if prof:
         return prof, None
     if pid in profiles.BUILTIN:
-        return None, web.json_response({"error": "built-in profiles are read-only: duplicate it first"}, status=400)
-    return None, web.json_response({"error": "profile not found"}, status=404)
+        return None, web.json_response({"error": "Eingebaute Tastaturen lassen sich nicht ändern: bitte zuerst kopieren"}, status=400)
+    return None, web.json_response({"error": "Die Tastatur gibt es nicht mehr"}, status=404)
 
 
-def _store_custom(prof, after=None):
+def _keyboards_changed(request, switched=False):
+    """after() of a change to a keyboard or a key map: every page learns of it (FUNK-128). switched: also of
+    the active keyboard's change. Switching alone has its own event."""
+    def after():
+        if switched:
+            _profile_switched()
+        sse_broadcast("keyboards", {"origin": _origin(request)})
+    return after
+
+
+def _store_custom(prof, after):
     with _saving("keyboard_profiles", after=after):
         _set_customs(_customs_with(prof))
 
@@ -4223,14 +4233,14 @@ async def api_get_keyboard(request):
     pid = request.match_info["profile_id"]
     prof = profiles.get(_default_profile() if pid == profiles.DEFAULT_ALIAS else pid, _custom_profiles())
     if not prof:
-        return web.json_response({"error": "profile not found"}, status=404)
+        return web.json_response({"error": "Die Tastatur gibt es nicht mehr"}, status=404)
     return web.json_response(profiles.render(prof))
 
 
 async def api_activate_keyboard(request):
     pid = request.match_info["profile_id"]
     if pid != profiles.DEFAULT_ALIAS and not profiles.get(pid, _custom_profiles()):
-        return web.json_response({"error": "profile not found"}, status=404)
+        return web.json_response({"error": "Die Tastatur gibt es nicht mehr"}, status=404)
     with _saving("keyboard_profile", after=_profile_switched):
         settings["keyboard_profile"] = pid    # "default" follows language × PC/Mac × number pad
     print(f"[keyboard] profile → {pid}", flush=True)
@@ -4246,9 +4256,9 @@ async def api_duplicate_keyboard(request):
     custom = _custom_profiles()
     source = profiles.get(request.match_info["profile_id"], custom)
     if not source:
-        return web.json_response({"error": "profile not found"}, status=404)
+        return web.json_response({"error": "Die Tastatur gibt es nicht mehr"}, status=404)
     if len(settings.get("keyboard_profiles") or {}) >= profiles.MAX_CUSTOM:
-        return web.json_response({"error": f"at most {profiles.MAX_CUSTOM} custom keyboards: delete one first"}, status=400)
+        return web.json_response({"error": f"Höchstens {profiles.MAX_CUSTOM} eigene Tastaturen: bitte zuerst eine löschen"}, status=400)
     try:
         name = body.get("name") or profiles.copy_name(source["name"])
         if not isinstance(name, str):
@@ -4259,7 +4269,7 @@ async def api_duplicate_keyboard(request):
     # "activate_if_active": the copy becomes active only if its source still is, decided
     # here in the same step as the copy (another browser may have switched meanwhile)
     follow = body.get("activate_if_active") is True and _keymap_profile() == source["id"]
-    with _saving("keyboard_profiles", "keymaps", "keyboard_profile", after=_profile_switched if follow else None):
+    with _saving("keyboard_profiles", "keymaps", "keyboard_profile", after=_keyboards_changed(request, follow)):
         _set_customs(_customs_with(prof))
         # the copy starts with the source's key map
         _set_keymap(prof["id"], json.loads(json.dumps(_keymap_of(source["id"]))))
@@ -4281,7 +4291,7 @@ async def api_put_keyboard(request):
         prof = profiles.rename(prof, name=body.get("name"), note=body.get("note"))
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
-    _store_custom(prof, after=_profile_switched if prof["id"] == _keymap_profile() else None)
+    _store_custom(prof, after=_keyboards_changed(request, prof["id"] == _keymap_profile()))
     return web.json_response(_keyboards_payload())
 
 
@@ -4297,7 +4307,7 @@ async def api_put_keyboard_key(request):
         prof = profiles.edit_key(prof, request.match_info["slot"], patch)
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
-    _store_custom(prof)
+    _store_custom(prof, after=_keyboards_changed(request))
     print(f"[keyboard] {prof['id']}: key {request.match_info['slot']} edited", flush=True)
     return web.json_response(profiles.render(prof))
 
@@ -4308,7 +4318,7 @@ async def api_delete_keyboard(request):
     if err:
         return err
     was_active = pid == _keymap_profile()
-    with _saving("keyboard_profiles", "keymaps", "keyboard_profile", after=_profile_switched if was_active else None):
+    with _saving("keyboard_profiles", "keymaps", "keyboard_profile", after=_keyboards_changed(request, was_active)):
         _set_customs({k: p for k, p in (settings.get("keyboard_profiles") or {}).items() if k != pid})
         settings["keymaps"] = {k: m for k, m in (settings.get("keymaps") or {}).items() if k != pid}
         if was_active:
@@ -4357,7 +4367,7 @@ async def api_export_keyboard(request):
     pid = request.match_info["profile_id"]
     prof = profiles.get(_default_profile() if pid == profiles.DEFAULT_ALIAS else pid, _custom_profiles())
     if not prof:
-        return web.json_response({"error": "profile not found"}, status=404)
+        return web.json_response({"error": "Die Tastatur gibt es nicht mehr"}, status=404)
     bundle = profiles.export_bundle(prof, (settings.get("keymaps") or {}).get(prof["id"], {}))
     return web.json_response(bundle, headers={
         "Content-Disposition": f'attachment; filename="funkeykid-{prof["id"]}.json"'})
@@ -4375,7 +4385,7 @@ async def api_import_keyboard(request):
         return web.json_response({"error": str(e)}, status=400)
     # no await from here on: validate, allocate the id and write in one step
     if len(settings.get("keyboard_profiles") or {}) >= profiles.MAX_CUSTOM:
-        return web.json_response({"error": f"at most {profiles.MAX_CUSTOM} custom keyboards: delete one first"}, status=400)
+        return web.json_response({"error": f"Höchstens {profiles.MAX_CUSTOM} eigene Tastaturen: bitte zuerst eine löschen"}, status=400)
     custom = _custom_profiles()
     src = bundle.get("profile") if isinstance(bundle, dict) else None
     src_name = src.get("name") if isinstance(src, dict) else None
@@ -4397,7 +4407,7 @@ async def api_import_keyboard(request):
             skipped.append(kid)
         else:
             kept[kid] = action
-    with _saving("keyboard_profiles", "keymaps"):
+    with _saving("keyboard_profiles", "keymaps", after=_keyboards_changed(request)):
         _set_customs(_customs_with(prof))
         _set_keymap(prof["id"], kept)
     print(f"[keyboard] imported {prof['id']} ({len(kept)} key-map entries, {len(skipped)} skipped)", flush=True)

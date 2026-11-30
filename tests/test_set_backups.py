@@ -451,21 +451,22 @@ def test_the_progress_loop_asks_every_round(st, monkeypatch):
 def test_a_deleted_set_comes_back_as_it_was(st):
     before = copy.deepcopy(st["sets"]["a"])
     assert call(server.api_delete_set, Req(set_id="a"))[0] == 200
-    assert list(st["sets"]) == ["b", "c"] and server.events == [] and server.last_letter == "A"
+    told = ("sets", {"set_id": "a", "origin": ""})
+    assert list(st["sets"]) == ["b", "c"] and server.events == [told] and server.last_letter == "A"      # no switch is told
     row = rows()[0]
     assert (row["set"], row["name"], row["why"], row["words"], row["deleted"]) == ("a", "A", "delete", 2, True)
     status, d = call(server.api_set_backup_restore, Req({"set": "a"}, state_id=row["id"]))
     assert (status, d) == (200, {"ok": True, "id": "a", "name": "A", "missing": 0})
     back = server.settings["sets"]["a"]
     assert back["letters"] == before["letters"] and back["name"] == "A" and on_disk() == st
-    assert st["active_set"] == "b" and server.events == [] and rows() == []
+    assert st["active_set"] == "b" and server.events == [told, told] and rows() == []
 
 
 def test_the_active_set_deleted_tells_the_pages(st):
     """Before FUNK-114 no page learned which set is active now, and its words went on from the old set's place."""
     assert call(server.api_delete_set, Req(set_id="b"))[0] == 200
     assert st["active_set"] == "a" == on_disk()["active_set"]
-    assert server.events == [("active_set", {"active_set": "a", "name": "A"})]
+    assert server.events == [("active_set", {"active_set": "a", "name": "A"}), ("sets", {"set_id": "b", "origin": ""})]
     assert server.letter_place == {} and server.last_letter is None
 
 

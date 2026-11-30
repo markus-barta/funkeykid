@@ -456,7 +456,7 @@ The box plays a word (the entry's DE track) or a sound (FX), or either at random
 
 The game logic is `quiz.py`, a pure state machine tested in `tests/test_quiz.py`. Playback, display, SSE (`quiz` event with a growing `rev`), history and timers are injected by `server.py`. Every phase change bumps a token, and playback-end and timer callbacks only act on the token they were made for, so a late callback never touches a newer question. For that, `play_sound_sequence` takes `on_done`, called once however the sequence ended, and stops by generation: a sequence that was cut short never plays its next track. The jingles are synthesized WAVs (`quiz.jingle_wav`), written to the temp dir at start, so the quiz needs no sound files.
 
-API: `GET /api/quiz`, `PUT /api/quiz/config`, `POST /api/quiz/start` (optional `{"config": …}`, saved), `POST /api/quiz/stop`, `POST /api/quiz/repeat`. Pixoo reward animations are FUNK-41; it hooks into `_quiz_show`.
+API: `GET /api/quiz`, `PUT /api/quiz/config` (only the settings that are sent change), `POST /api/quiz/start` (optional `{"config": …}`, saved), `POST /api/quiz/stop`, `POST /api/quiz/repeat`. Pixoo reward animations are FUNK-41; it hooks into `_quiz_show`.
 
 ### Progress per letter (FUNK-40)
 
@@ -529,6 +529,8 @@ The UI uses Server-Sent Events (`/api/events`) for instant updates:
 | `volume` | `{volume}` | Volume change via +/- keys |
 | `status` | Full status object | Initial connection; exclusive/grab or battery changes |
 | `quiz` | Quiz snapshot (`boot`, `rev`, phase, question, …) | Every quiz state change (FUNK-39) |
+| `quiz_config` | `{origin}` | The quiz settings were saved; an open quiz page of another origin reads them (FUNK-126) |
+| `sets` | `{set_id, origin}` | A set was added, renamed, deleted, imported or brought back, or its order changed; pages of another origin read the sets again (FUNK-126) |
 | `progress` | Progress snapshot (see `/api/progress`) | Counts or play sessions changed, at most once a second (FUNK-40/42); the Übersicht tab then fetches `/api/dashboard` |
 | `gen_update` | A generation job (`id`, `kind`, `status`, `filename`, `started`, `finished`, `error`, `error_code`, `error_detail`) | Every job state change; the entry editor routes its own jobs by id (FUNK-72) |
 | `letter` | `{set_id, letter, entry_id?}` | A letter was saved, or a finished file was put on an entry; the Buchstaben grid reloads the active set (FUNK-72) |

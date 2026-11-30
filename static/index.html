@@ -3482,7 +3482,7 @@ function funkeykid() {
       return wasActive && !this.quiz.active;
     },
     async _quizRequest(method, url, body) {
-      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
+      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-FK-Client': FK_CLIENT }, signal: AbortSignal.timeout(15000),
                                      body: body === undefined ? undefined : JSON.stringify(body) });
       const data = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return {}; });
       const ok = this._okQuiz(data);         // answers carry the whole state, also a 409
@@ -3510,11 +3510,10 @@ function funkeykid() {
       Object.assign(this.quiz.config, patch);              // shown at once
       this._quizEdits++;
       if (patch.letters) this._quizPicks++;
+      const change = JSON.parse(JSON.stringify(patch));    // only what was chosen: the rest may be another page's by now (FUNK-126)
       return this.quizQueue(() => this._quizSay(async () => {
-        // the config as it is when this save runs: a later click is never lost
-        const config = JSON.parse(JSON.stringify(this.quiz.config));
         this._quizEdits--;
-        const ok = await this._quizRequest('PUT', '/api/quiz/config', config);
+        const ok = await this._quizRequest('PUT', '/api/quiz/config', change);
         if (!ok && this._quizEdits === 0) await this._quizRequest('GET', '/api/quiz');   // back to what is saved
       }));
     },
@@ -6236,7 +6235,7 @@ function funkeykid() {
         this.loadJobs().then(() => { for (const id of Object.keys(this.edJobs)) if (this.genJobs[id]) this._edJobEnded(this.genJobs[id]); });
         if (this.ed && !this.ed.loading) this._edRefreshSoon();
         if (this._favGen > 1) this._setMoved();        // reconnected: maybe another set, other settings by now (FUNK-117)
-        else { this._scheduleSetReload(); this._setReload(); }      // what came between the load and now was not told (FUNK-120)
+        else { this._scheduleSetReload(); this._setReload(); this._listSoon(); }      // what came between the load and now was not told (FUNK-120)
         this.loadFill();                     // FUNK-75: a fill run's steps may have been missed, or the server restarted
         this.loadVoiceLangs(); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
@@ -6336,9 +6335,20 @@ function funkeykid() {
           this.showToast(d.word + ': ' + d.error, 'error');
         }
       });
+      // FUNK-126: a set came, went or changed as a whole on another page (its name, its order)
+      es.addEventListener('sets', (e) => {
+        const d = JSON.parse(e.data);
+        if (d.origin === FK_CLIENT) return;
+        clearTimeout(this._setsTimer);
+        this._setsTimer = setTimeout(() => this.refresh(), 300);
+        if (d.set_id === this.activeSetId) this._quizSoon();            // what a quiz can ask follows the order
+        if (this.ed && d.set_id === this.ed.setId) this._edRefreshSoon();
+      });
+      es.addEventListener('quiz_config', (e) => { if (JSON.parse(e.data).origin !== FK_CLIENT) this._quizSoon(); });   // FUNK-126
       // a letter changed on the server (a save, a finished job): the grid follows (FUNK-72)
       es.addEventListener('letter', (e) => {
         const d = JSON.parse(e.data);
+        this._listSoon();                      // how many words each set has (FUNK-126)
         if (d.set_id === this.activeSetId) { this._scheduleSetReload(); this._quizSoon(); }
         if (this.tab === 'files') { clearTimeout(this._fileUsageTimer); this._fileUsageTimer = setTimeout(() => this.loadFileUsage(), 800); }   // FUNK-78
         // the open letter changed elsewhere (another page, a job): take it when nothing of ours is pending
@@ -6423,7 +6433,7 @@ function funkeykid() {
     // again: the wait before this try, after one that failed (FUNK-111: what is shown may be old until a read works)
     async refresh(again = 0) {
       clearTimeout(this._refreshTimer);
-      const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev;
+      const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev, listN = ++this._listReads;
       try {
         const [s, sets, snd, img] = await Promise.all([
           this._getSettings(),
@@ -6441,7 +6451,7 @@ function funkeykid() {
         // one set's content with another set's id (FUNK-62 review)
         if (setRev === this._setRevN && !this.setSaving) this._setInstall(s, setN);
         else this._setReload();              // settings are or were written meanwhile: these may be from before
-        this.sets = sets;
+        this._listInstall(sets, listN);
         this.sounds = snd;
         this.images = img;
         const moved = setId !== this.activeSetId;       // from the set shown now, not from that of when it was asked
@@ -6544,6 +6554,15 @@ function funkeykid() {
       } catch { this.kbFails++; }
     },
 
+    _listInstall(sets, n) { if (n > this._listShown) { this._listShown = n; this.sets = sets; } },
+    _listSoon(wait = 800) {
+      clearTimeout(this._listTimer);
+      this._listTimer = setTimeout(async () => {
+        const n = ++this._listReads;
+        try { this._listInstall(await this._getJson('/api/sets', d => this._okSets(d)), n); }
+        catch { this._listSoon(Math.min(wait * 2, 30000)); }
+      }, wait);
+    },
     async _setMoved() {
       await this.refresh();
       this.loadKeymap();                     // built-in labels follow the set's content
@@ -6939,7 +6958,7 @@ function funkeykid() {
         try {
           const res = await fetch(`/api/sets/${sid}`, {     // its own set and order, even after a set switch
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-FK-Client': FK_CLIENT },
             body: JSON.stringify({ track_order: order }),
             signal: AbortSignal.timeout(15000),
           });
@@ -6961,6 +6980,7 @@ function funkeykid() {
 
 
     // ── Sets CRUD ── one write at a time; the answer counts, not the click (FUNK-111). Then the sets as the device has them.
+    _listReads: 0, _listShown: 0, _listTimer: null, _setsTimer: null,
     _setsQ: Promise.resolve(), _setsGoing: 0, _activating: [], _activeRev: 0, _libN: 0, _refreshTimer: null,
     _setsWrite(what, url, opts) {
       this._setsGoing++;
@@ -6979,7 +6999,7 @@ function funkeykid() {
       this._setsQ = run.catch(() => {});
       return run;
     },
-    _setsJson(method, body) { return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }; },
+    _setsJson(method, body) { return { method, headers: { 'Content-Type': 'application/json', 'X-FK-Client': FK_CLIENT }, body: JSON.stringify(body) }; },
     async activateSet(sid) {
       if (!sid) return;
       this.setPick = sid;
@@ -7033,7 +7053,7 @@ function funkeykid() {
       let done = false;
       try {
         const res = await fetch('/api/sets/import/commit', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FK-Client': FK_CLIENT },
           body: JSON.stringify({ token: imp.token, name: imp.name, resolutions: imp.resolutions, activate: !!imp.activate }) });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -7082,7 +7102,7 @@ function funkeykid() {
       const yes = await this.ask({ title: `Set „${this.sets[sid]?.name || sid}“ löschen?`, ok: 'Löschen', danger: true, returnTo,
         text: 'Das Set und seine Zuordnungen werden gelöscht. Du kannst es danach unter „Frühere Stände“ zurückholen. Bilder und Töne bleiben in der Bibliothek.' });
       if (!yes) return;
-      if (await this._setsWrite('Nicht gelöscht', `/api/sets/${encodeURIComponent(sid)}`, { method: 'DELETE' })) this.showToast('Set gelöscht');
+      if (await this._setsWrite('Nicht gelöscht', `/api/sets/${encodeURIComponent(sid)}`, { method: 'DELETE', headers: { 'X-FK-Client': FK_CLIENT } })) this.showToast('Set gelöscht');
     },
 
     // ── Earlier states of the sets (FUNK-114) ──

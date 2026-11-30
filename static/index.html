@@ -3939,16 +3939,21 @@ function funkeykid() {
         && km.default === this.kb.default && km.selected === this.kb.selected;
     },
     // a key-map save or reset, bound to the profile the editor showed (409 = switched meanwhile)
-    _keymapWrite(id, profile, opts) { return this._keymapPost('/api/keymap/' + encodeURIComponent(id), profile, opts); },
-    async _keymapPost(url, profile, opts) {
-      const res = await this._api(url + '?profile=' + encodeURIComponent(profile), Object.assign({ signal: AbortSignal.timeout(15000) }, opts));
-      if (res.status === 409) {
+    // key: the drawn key it is for, with the code it had on this page
+    _keymapWrite(id, profile, opts, key = null) { return this._keymapPost('/api/keymap/' + encodeURIComponent(id), profile, opts, key); },
+    async _keymapPost(url, profile, opts, key = null) {
+      const res = await this._api(url + '?' + new URLSearchParams(Object.assign({ profile }, key ? { slot: key.slot, code: key.code || '' } : {})), Object.assign({ signal: AbortSignal.timeout(15000) }, opts));
+      const data = await res.json().catch(err => { if (err?.name === 'TimeoutError') throw err; return null; });
+      if (res.status === 409 && !data?.key) {
         this.showToast('Die Tastatur wurde inzwischen umgeschaltet: nicht gespeichert, Ansicht neu geladen', 'error');
         await this._reload();
         return null;
       }
-      const data = await res.json().catch(err => { if (err?.name === 'TimeoutError') throw err; return null; });
-      if (!res.ok) { this.showToast('Nicht gespeichert: ' + (data?.error || 'Fehler ' + res.status), 'error'); this._kbFollowSoon(); return null; }
+      if (!res.ok) {
+        this.showToast(data?.key ? data.error : 'Nicht gespeichert: ' + (data?.error || 'Fehler ' + res.status), 'error');
+        this._kbFollowSoon();
+        return null;
+      }
       if (!this._isObj(data?.map)) throw new Error('Antwort unvollständig');
       if (this._kmMatches(data)) this._kmTake(data);
       else await this._reload();             // switched elsewhere meanwhile: load everything together
@@ -4019,16 +4024,12 @@ function funkeykid() {
       if (!id || !this.kmSelValid()) return;
       const e = JSON.parse(JSON.stringify(this.kmEdit)), profile = this.km.profile;
       const body = this._kmBody(e), opts = body ? { method: 'PUT', json: body } : { method: 'DELETE' };
-      const sent = this._kmBase = JSON.stringify(body), key = this.kbSelKey(), slot = key?.slot, code = key?.code;
+      const sent = this._kmBase = JSON.stringify(body), key = this.kbSelKey();
       this._kmSaving[id] = (this._kmSaving[id] || 0) + 1;
       return this.kbDo(async () => {
         let data = null;
         try {
-          if (slot && this.kbProfile?.keys.find(k => k.slot === slot)?.code !== code) {      // relabelled since the click
-            this.showToast('Diese Taste wurde auf einer anderen Seite geändert: nicht gespeichert', 'error');
-            return;
-          }
-          data = await this._keymapWrite(id, profile, opts);
+          data = await this._keymapWrite(id, profile, opts, key);      // the server refuses it if the key was relabelled since the click
         } finally {
           this._kmSaving[id]--;
           if (!data && this.kmSel === id && this._kmBase === sent) this._kmBase = '';
@@ -4056,15 +4057,15 @@ function funkeykid() {
       if (!this.kmSel || !this.kmSelValid()) return;
       try {
         const res = await this._api('/api/press/' + encodeURIComponent(this.kmSel), { method: 'POST', signal: AbortSignal.timeout(15000) });
-        if (!res.ok) throw new Error('Fehler ' + res.status);
-      } catch (err) { this.showToast('Nicht ausprobiert: ' + this._netErr(err), 'error'); }
+        if (!res.ok) this.showToast('Nicht ausprobiert: Fehler ' + res.status, 'error');
+      } catch (err) { this.showToast('Nicht bestätigt: ' + this._netErr(err), 'error'); }
     },
 
     // Keyboard profiles + drawn keyboard (FUNK-63)
     kb: { active: '', selected: '', default: '', default_name: '', language: 'de', family: 'pc', numpad: false,
           languages: {}, families: {}, icons: [], profiles: [] },
     kbProfile: null, kbManage: false, kbSelSlot: null, kbFlashCodes: [], _kbFlashT: null, kbLoading: false, kbSugBusy: false,
-    kbKeyEdit: { label: '', shift: '', altgr: '', fn: '', name: '', code: '', icon: '', w: 1 },
+    kbKeyEdit: { label: '', shift: '', altgr: '', fn: '', name: '', code: '', icon: '', w: 1 }, _kbBase: {},
     kbIconNames: { cut: 'Schere', copy: 'Kopieren', paste: 'Einfügen', globe: 'Weltkugel', search: 'Lupe',
                    prev: 'Zurück', play: 'Abspielen', next: 'Vor', mute: 'Ton aus', vold: 'Leiser', volu: 'Lauter', screen: 'Bildschirm',
                    sundim: 'Helligkeit runter', sun: 'Helligkeit rauf', windows: 'Mission Control', mic: 'Mikrofon', moon: 'Mond',
@@ -4117,10 +4118,7 @@ function funkeykid() {
       const old = this.kbSelKey(), sel = this.kmSel, edited = !!sel && this._kmEdited();
       this.km = now.km; this.kb = now.kb; this.kbProfile = now.p; this.kbErr = '';
       const key = this.kbSelKey();
-      if (old && key) {                      // labels: each field that was not touched
-        const was = this._kbForm(old), is = this._kbForm(key);
-        for (const f of Object.keys(is)) if (String(this.kbKeyEdit[f]) === String(was[f])) this.kbKeyEdit[f] = is[f];
-      }
+      if (old && key) this._kbTakeForm(key);
       if (this.kbSelSlot && (!key || key.code !== old?.code)) {               // the key sends something else now
         if (edited) this.showToast('Diese Taste wurde auf einer anderen Seite geändert: bitte die Belegung neu wählen', 'error');
         if (!key) this.kbSelSlot = null;
@@ -4136,7 +4134,7 @@ function funkeykid() {
       this.kbProfile = p;
       const sel = this.kbSelKey();
       if (!sel) { if (this.kbSelSlot) { this.kbSelSlot = null; this.kmSel = null; } return; }
-      if (sel.slot === savedSlot) this.kbKeyEditFrom(sel);
+      if (sel.slot === savedSlot) this._kbTakeForm(sel);
       const want = sel.code && !this.kbIsShift(sel.code) ? sel.code : null;
       if (want !== this.kmSel) { if (want) this.kmSelect(want); else this.kmSel = null; }
     },
@@ -4246,7 +4244,12 @@ function funkeykid() {
       return { label: k.label || '', shift: k.shift || '', altgr: k.altgr || '', fn: k.fn || '',
                name: k.name || '', code: k.code || '', icon: k.icon || '', w: k.w };
     },
-    kbKeyEditFrom(k) { this.kbKeyEdit = this._kbForm(k); },
+    kbKeyEditFrom(k) { this.kbKeyEdit = this._kbForm(k); this._kbBase = this._kbForm(k); },
+    // _kbBase: what each field took from the drawing; a field that was edited since stays, also if the drawing once said the same
+    _kbTakeForm(k) {
+      const is = this._kbForm(k);
+      for (const f of Object.keys(is)) if (String(this.kbKeyEdit[f]) === String(this._kbBase[f])) this.kbKeyEdit[f] = this._kbBase[f] = is[f];
+    },
     kbPick(k) {
       if (this.kbLoading) return;
       this.kbSelSlot = k.slot;
@@ -4402,12 +4405,13 @@ function funkeykid() {
       if (code !== (k.code || '')) patch.code = code;
       if (!k.stacked && Number(e.w) !== k.w) patch.w = Number(e.w);
       if (!Object.keys(patch).length) { this.showToast('Nichts geändert'); return; }
-      const pid = this.kbProfile.id, slot = k.slot, name = k.name || k.slot;
+      const pid = this.kbProfile.id, slot = k.slot, name = k.name || k.slot, base = this._kbBase, typed = Object.assign({}, this.kbKeyEdit);
       return this.kbDo(async () => {
         if (this.kbProfile?.id !== pid) { this.showToast('Die Tastatur wurde umgeschaltet: Taste nicht gespeichert', 'error'); return; }
         const data = await this._kbSend('PUT', '/api/keyboards/' + encodeURIComponent(pid) + '/keys/' + encodeURIComponent(slot), patch, 'Taste nicht gespeichert');
         if (!data) return;
         this.showToast('Taste »' + name + '« gespeichert');
+        if (this._kbBase === base) this._kbBase = typed;      // typed since the click: stays
         // a strictly newer snapshot of the profile on screen (rev guards against any reordering)
         if (this.kbProfile?.id === pid && data.id === pid && (data.rev || 0) > (this.kbProfile.rev || 0)) this._installProfile(data, slot);
         await this._loadKeymap();      // built-in labels for a new code

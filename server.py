@@ -4066,6 +4066,18 @@ def _profile_mismatch(request):
     return None
 
 
+def _key_mismatch(request):
+    """409 if the drawn key the page means (slot) does not send the code it did there any more: relabelled on
+    another page meanwhile (FUNK-128). Without a slot the request means the id alone."""
+    slot = request.query.get("slot")
+    if not slot:
+        return None
+    for key in profiles.iter_keys(profiles.get(_keymap_profile(), _custom_profiles())):
+        if key["slot"] == slot and key.get("code", "") == request.query.get("code", ""):
+            return None
+    return web.json_response({"error": "Diese Taste wurde auf einer anderen Seite geändert: nicht gespeichert", "key": slot}, status=409)
+
+
 def _keymap_of(pid):
     return (settings.get("keymaps") or {}).get(pid, {})
 
@@ -4083,7 +4095,7 @@ async def api_put_keymap(request):
     except (keymap.KeymapError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
     # checked after the body is read: no await between here and the write
-    mismatch = _profile_mismatch(request)
+    mismatch = _profile_mismatch(request) or _key_mismatch(request)
     if mismatch:
         return mismatch
     if action["action"] in ("sound", "imgsound") and not os.path.isfile(os.path.join(SOUNDS_DIR, action["file"])):
@@ -4102,7 +4114,7 @@ async def api_delete_keymap(request):
         keymap.parse_key_id(kid, allow_reserved=True)   # an old Shift entry can still be removed
     except keymap.KeymapError as e:
         return web.json_response({"error": str(e)}, status=400)
-    mismatch = _profile_mismatch(request)
+    mismatch = _profile_mismatch(request) or _key_mismatch(request)
     if mismatch:
         return mismatch
     km = _keymap_of(_keymap_profile())

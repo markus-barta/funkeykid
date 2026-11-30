@@ -248,6 +248,22 @@ def test_what_changes_no_keyboard_is_not_told(st):
     assert [ev for ev, _ in server.events if ev == "keyboards"] == []
 
 
+@pytest.mark.parametrize("handler,body", [(server.api_put_keymap, {"action": "none"}), (server.api_delete_keymap, None)])
+def test_a_key_relabelled_since_the_click_is_not_assigned(st, handler, body):
+    def send(**query):
+        return call(handler, Req(body, query={"profile": "custom-k", **query}, key_id="MUTE"))
+    before = on_disk()["keymaps"]
+    for query in ({"slot": "mute", "code": "F13"}, {"slot": "mute"}, {"slot": "nope", "code": "MUTE"}):
+        status, d = send(**query)
+        assert status == 409 and d["key"] == query["slot"] and "anderen Seite" in d["error"]
+    assert call(server.api_put_keyboard_key, Req({"code": "F13"}, profile_id="custom-k", slot="mute"))[0] == 200
+    assert send(slot="mute", code="MUTE")[0] == 409 and on_disk()["keymaps"] == before
+    assert send(slot="mute", code="F13")[0] == 200                  # the key as it is now; the id may be another one it sends
+    assert send()[0] == 200                                          # the id alone (the list, an older page)
+    status, d = call(handler, Req(body, query={"profile": "pc-de", "slot": "mute", "code": "F13"}, key_id="MUTE"))
+    assert status == 409 and "key" not in d                          # switched: that comes first
+
+
 def test_the_active_keyboard_s_own_event_stays(st):
     """Copied and followed, renamed, deleted: told first, with its name; a page of release 63 knows only this one."""
     for name, active in (("keyboard copy", "custom-zwei"), ("keyboard rename", "custom-k"), ("keyboard delete", "acme-bk03")):

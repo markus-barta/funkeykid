@@ -2513,12 +2513,12 @@
           <div class="ui-field">
             <label for="cost-cap">Tageslimit OpenRouter <span>Warnung, in $</span></label>
             <input id="cost-cap" type="number" inputmode="decimal" min="0" step="0.5" class="ui-inp" placeholder="kein Limit"
-                   x-effect="costShow($el, 'daily_cap_usd')" @input="_costTyped++" @change="costSet('daily_cap_usd', $el)" @blur="costShow($el, 'daily_cap_usd')">
+                   x-effect="costShow($el, 'daily_cap_usd')" @input="_costTyped++" @change="costSet('daily_cap_usd', $el)" @blur="costLeave($el, 'daily_cap_usd')">
           </div>
           <div class="ui-field">
             <label for="cost-rate">ElevenLabs <span>$ je 1.000 Zeichen (Standardpreis, Flash zählt halb), optional</span></label>
             <input id="cost-rate" type="number" inputmode="decimal" min="0" step="0.01" class="ui-inp" placeholder="nur Zeichen zeigen"
-                   x-effect="costShow($el, 'elevenlabs_usd_per_1k_chars')" @input="_costTyped++" @change="costSet('elevenlabs_usd_per_1k_chars', $el)" @blur="costShow($el, 'elevenlabs_usd_per_1k_chars')">
+                   x-effect="costShow($el, 'elevenlabs_usd_per_1k_chars')" @input="_costTyped++" @change="costSet('elevenlabs_usd_per_1k_chars', $el)" @blur="costLeave($el, 'elevenlabs_usd_per_1k_chars')">
           </div>
         </div>
       </section>
@@ -6756,6 +6756,8 @@ function funkeykid() {
       if (!always && (document.activeElement === input || this._costSaving[key])) return;
       input.value = '0'; input.value = v;     // twice: text that is no number goes too
     },
+    // an incomplete number in a field that was empty: Firefox and Safari see no change (both are "")
+    costLeave(input, key) { if (input.validity.badInput) this.costSet(key, input); else this.costShow(input, key); },
     costSet(key, input) {
       const raw = input.value.trim(), v = raw === '' ? null : Number(raw);
       const no = input.validity.badInput || (v !== null && !Number.isFinite(v)) ? 'Bitte eine Zahl eingeben, oder das Feld leeren'
@@ -6774,17 +6776,18 @@ function funkeykid() {
       return this._costQ;
     },
     async _costWrite(key, v) {
-      const seq = ++this._costsSeq;                       // a load that started earlier never overwrites this answer
+      // the answer is from after the write: a read under way may be from before it
+      const take = (d) => { this._costsSeq++; this.costs = d; this.costsErr = ''; this._costsSoon(); };
       try {
         const r = await this._api('/api/ai-costs/config', { method: 'PUT', json: { [key]: v }, signal: AbortSignal.timeout(15000) });
         const d = await r.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
         if (!r.ok) {
-          if (d?.costs && seq === this._costsSeq) this.costs = d.costs;      // what the server really holds now
+          if (this._okCosts(d?.costs)) take(d.costs);     // what the server really holds now
           this.showToast('Nicht gespeichert: ' + (d?.error || 'Fehler ' + r.status), 'error');
           return false;
         }
         if (!this._okCosts(d)) throw new Error('Antwort unvollständig');
-        if (seq === this._costsSeq) this.costs = d;
+        take(d);
         this.showToast(v === null ? 'Entfernt' : 'Gespeichert ✓');
         return true;
       } catch (err) {

@@ -80,3 +80,24 @@ def test_no_hidden_element_has_a_style_text():
     both = [(t, m[1]) for t in tags if re.search(r'\sx-show=', t) for m in [re.search(r'\s(?:x-bind)?:style="([^"]*)"', t)] if m]
     assert len(both) >= 3           # the battery texts: the search finds them
     assert [t for t, style in both if not style.strip().startswith("{")] == []
+
+
+def test_a_row_is_keyed_by_its_place_only_where_places_do_not_move():
+    """With the place as key, a new first row hands every row's state (an opened <details>, what x-show hid) to another
+    entry (FUNK-125). These lists are drawn as a whole or never grow in front."""
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    by_place = set()
+    for tag in re.findall(r'<template(?:[^<>"]|"[^"]*")*>', html):
+        loop, key = (re.search(r'\s' + attr + r'="([^"]*)"', tag) for attr in ("x-for", "(?:x-bind)?:key"))
+        if not loop:
+            continue
+        names, items = (x.strip() for x in loop[1].split(" in ", 1))
+        names = [n.strip() for n in names.strip("()").split(",")]
+        place = names[1] if len(names) > 1 else names[0] if items.isdigit() else None      # "i in 4": a number
+        if key is None or key[1].strip() in (place, "$index"):
+            by_place.add(items)
+    objects = {"sets", "(diag.bluetooth||{})", "quiz.options.modes", "kb.languages", "kb.families"}      # the key is an id
+    lists = {"(diag.logs||[])", "dashRows", "p.shape", "fileUses(f).slice(0, 4)", "fileUses(f).slice(0, 2)", "4", "16",
+             "wave(e.tracks[k].file)", "wave(row.f)"}
+    assert by_place == objects | lists, by_place ^ (objects | lists)

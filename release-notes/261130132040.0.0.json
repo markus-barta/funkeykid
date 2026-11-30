@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130132040.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T13:20:40Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-125",
+      "pill_en": "AI request list stable",
+      "pill_de": "KI-Anfragen bleiben stehen",
+      "benefit_en": "An opened AI request stays open when new ones arrive, and the notes on a switched-off track are readable.",
+      "benefit_de": "Eine geöffnete KI-Anfrage bleibt offen, wenn neue dazukommen, und die Hinweise bei einer ausgeschalteten Spur sind lesbar.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

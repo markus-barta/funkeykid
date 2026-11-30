@@ -292,3 +292,21 @@ def test_a_real_start_settles():
         assert st["settling"] is False and st["searching"] is True and st["connected"] is False
     finally:
         kl.stop()
+
+
+def test_what_is_known_from_before_a_restart_is_taken_over_per_device():
+    """FUNK-123: at the start and on a change of the device; a device nothing is known about starts empty."""
+    kept = {"ACME BK03": (1_795_973_647, 9)}
+    kl = KeyboardListener("ACME BK03", known=lambda name: kept.get(name, (None, None)))
+    kl.start = lambda: None
+    st = kl.get_status()
+    assert (st["last_seen_at"], st["last_battery_level"]) == (1_795_973_647, 9)
+    assert st["connected"] is False and st["battery_level"] is None
+    kl.restart("Other Kid Board")
+    assert kl.last_seen_at is None and kl.last_battery_level is None
+    kl.restart("ACME BK03")
+    assert (kl.last_seen_at, kl.last_battery_level) == (1_795_973_647, 9)
+    kl.restart()                                     # "Neu verbinden" keeps what this run knows
+    kl.last_battery_level = 8
+    kl.restart()
+    assert kl.last_battery_level == 8

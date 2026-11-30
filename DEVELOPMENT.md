@@ -543,8 +543,10 @@ failed polls without any accepted snapshot the page shows "Kein Status". `settli
 from a (re)start until the first look for the device is done (at most 5 s); only a settled change shows a toast.
 `gen` is the listener run: `POST /api/reconnect` returns the snapshot after the restart, and a settled `connected`
 of that run or a later one is the result of the search.
-`last_seen_at` and `last_battery_level` outlive a disconnect (in memory only; gone with another device or a restart of funkeykid) and are not
-on MQTT. A sleeping keyboard is normal (FUNK-101): the page shows a gray dot with "Tastatur getrennt" and how to
+`last_seen_at` and `last_battery_level` outlive a disconnect and a restart of funkeykid, and are not on MQTT. The progress loop
+(`_keyboard_seen_tick`, never the thread that reads the keys) keeps them in `settings.keyboard_seen` (`device`, `at`, `battery`; one keyboard, the
+one seen last): after a disconnect, with a new level, and every 15 minutes while connected, at most once a minute (FUNK-123). Another device's
+or malformed values count as unknown. While the keyboard is away the page shows the last level, as a warning at or below the threshold. A sleeping keyboard is normal (FUNK-101): the page shows a gray dot with "Tastatur getrennt" and how to
 wake it, and a neutral toast. Amber and pulsing only while "Neu verbinden" looks for it (8 s, then it says whether
 it was found); red only when the listener itself does not run.
 

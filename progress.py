@@ -76,7 +76,7 @@ def _count(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
-def _second(v):
+def second(v):
     """A stored Unix time: an int in a plausible range (so it always formats), else None."""
     return v if isinstance(v, int) and not isinstance(v, bool) and _SECONDS_FROM <= v < _SECONDS_TO else None
 
@@ -160,7 +160,7 @@ class Progress:
             for raw_s in (raw.get("sessions") if isinstance(raw.get("sessions"), list) else []):
                 if not isinstance(raw_s, dict):
                     continue
-                start, end, day = _second(raw_s.get("start")), _second(raw_s.get("end")), _date(raw_s.get("day"))
+                start, end, day = second(raw_s.get("start")), second(raw_s.get("end")), _date(raw_s.get("day"))
                 if start is None or end is None or end < start or day is None:
                     continue
                 self.sessions.append({"id": self._new_id(), "day": day, "start": start, "end": end,
@@ -170,7 +170,7 @@ class Progress:
                     self.key_days[day] = n
             silent = raw.get("silent") if isinstance(raw.get("silent"), dict) else {}
             for kid, c in silent.items():
-                if isinstance(c, dict) and 0 < len(kid) <= SILENT_ID_MAX and _count(c.get("n")) and _second(c.get("at")):
+                if isinstance(c, dict) and 0 < len(kid) <= SILENT_ID_MAX and _count(c.get("n")) and second(c.get("at")):
                     self.silent[kid] = {"n": c["n"], "at": c["at"]}
             self.silent = dict(sorted(self.silent.items(), key=lambda kv: kv[1]["at"])[-SILENT_MAX:])     # the latest last
             self._prune(self._today())

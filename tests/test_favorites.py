@@ -25,6 +25,7 @@ class Req:
 def _ops(monkeypatch):
     monkeypatch.setattr(server, "_fav_ops", {}, raising=False)
     monkeypatch.setattr(server, "_fav_made", {}, raising=False)
+    monkeypatch.setattr(server, "_fav_order", {}, raising=False)
 
 
 def put(word, on=True, letter="A", set_id="eins", **more):
@@ -188,6 +189,28 @@ def test_an_undo_puts_it_back_where_it_was(st, word, letter, retried):
     assert put(word, letter=letter, op="again", undo="away")[1]["changed"] and words(st)[-1] == word       # undone once: last now
 
 
+@pytest.mark.parametrize("away", ["AB", "BA", "ABC", "CBA", "BCA", "CAB"])
+@pytest.mark.parametrize("back", [1, -1])
+def test_undos_of_two_pages_keep_the_order(st, away, back):
+    three(st)
+    which = {"A": ("Affe", "A"), "B": ("Ball", "B"), "C": ("Auto", "A")}
+    for x in away:
+        assert put(which[x][0], on=False, letter=which[x][1], op="away" + x)[1]["changed"]
+    for x in away[::back]:
+        assert put(which[x][0], letter=which[x][1], op="back" + x, undo="away" + x)[1]["changed"]
+    assert words(st) == ["ant", "Affe", "Ball", "Auto"]
+
+
+def test_the_order_remembered_is_bounded(st, monkeypatch):
+    monkeypatch.setattr(server, "FAVORITES_KEPT", 3)
+    st["sets"]["eins"]["letters"]["A"]["entries"] = [entry(f"A{n}") for n in range(20)]
+    for n in range(20):
+        put(f"A{n}")
+        put(f"A{n}", on=False)
+    put("A0")
+    assert len(server._fav_order["eins"]) <= 7 and words(st) == ["A0"]
+
+
 def test_an_undo_takes_away_what_it_marked(st):
     put("Affe", op="mark")
     put("Apfel", op="mark2")
@@ -306,6 +329,93 @@ def test_a_key_never_plays_from_a_list_that_is_not_saved(st, monkeypatch):
     assert put("Affe", on=False)[0] == 500
     keyboard.join(5)
     assert [d["word"] for name, d in server.events if name == "keypress"] == ["Affe"]
+
+
+PRESSED = {"TAB": (["A"], ["Affe: Favorit 2"]), "SHIFT_1": ([], ["Ball"])}
+
+
+@pytest.mark.parametrize("key", list(PRESSED))
+@pytest.mark.parametrize("write", ["activate", "delete word"])
+def test_a_key_in_a_write_that_fails(st, monkeypatch, key, write):
+    """What a page is just writing may be taken back: Tab and Shift + digit wait and see what stands."""
+    put("Ball", letter="B")
+    before, said = PRESSED[key]
+    press(*before)
+    st["sets"]["zwei"]["letters"]["A"]["entries"][0]["id"] = "id-Ball"
+    st["favorites"].append(favorite("Ball", 0, of_set="zwei"))
+    keyboard = threading.Thread(target=lambda: server._handle_builtin(key))
+    done = []
+
+    def no(*a, **k):
+        if not done:
+            done.append(1)
+            keyboard.start()
+            keyboard.join(0.3)
+            raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server.atomicwrite, "replace", lambda *a, **k: no() or ("rename", None))
+    server.events.clear()
+
+    if write == "activate":
+        handler, req = server.api_activate_set, Req(set_id="zwei")
+    else:
+        handler, req = server.api_delete_entry_by_id, Req()
+        req.match_info = {"set_id": "eins", "letter": "B", "entry_id": "id-Ball"}
+    assert asyncio.run(server._save_errors(req, handler)).status == 500
+    keyboard.join(5)
+    assert [d["word"] for name, d in server.events if name == "keypress"] == said
+
+
+@pytest.mark.parametrize("key, said", [("SHIFT_1", ["Affe"]), ("TAB", ["Affe: kein Favorit mehr"])])
+def test_a_key_between_a_deletion_and_its_failing_save(st, monkeypatch, key, said):
+    """The word was out of the list before the save took the lock: its key played the next favorite."""
+    put("Affe")
+    put("Ball", letter="B")
+    press("A")
+    keyboard = threading.Thread(target=lambda: server._handle_builtin(key))
+
+    def fails(entries, snapshot):
+        keyboard.start()
+        keyboard.join(0.3)
+        entries[:] = snapshot
+        raise server._SaveFailed()
+    monkeypatch.setattr(server, "_save_or_restore", fails)
+    server.events.clear()
+    req = Req()
+    req.match_info = {"set_id": "eins", "letter": "A", "entry_id": "id-Affe"}
+    assert asyncio.run(server._save_errors(req, server.api_delete_entry_by_id)).status == 500
+    keyboard.join(5)
+    assert [d["word"] for name, d in server.events if name == "keypress"] == said
+
+
+@pytest.mark.parametrize("key, said", [("SHIFT_1", ["Affe"]), ("TAB", ["Affe: kein Favorit mehr"])])
+def test_a_failing_switch_as_a_key_looks_for_the_set(st, monkeypatch, key, said):
+    put("Affe")
+    st["favorites"].append(favorite("ant", 0, of_set="zwei"))
+    press("A")
+    real, page, writing, go_on = server._active, [], threading.Event(), threading.Event()
+
+    def no(*a, **k):
+        writing.set()
+        go_on.wait(5)
+        raise OSError(28, "No space left on device")
+
+    def active():
+        if not page:                                    # the first look is the key's
+            page.append(threading.Thread(target=lambda: asyncio.run(server._save_errors(Req(set_id="zwei"), server.api_activate_set))))
+            page[0].start()
+            writing.wait(0.3)                           # the switch, as far as it gets
+        return real()
+    with monkeypatch.context() as m:
+        m.setattr(server.atomicwrite, "replace", no)
+        m.setattr(server, "_active", active)
+        server.events.clear()
+        keyboard = threading.Thread(target=lambda: server._handle_builtin(key))
+        keyboard.start()
+        keyboard.join(1)
+        go_on.set()
+        keyboard.join(5)
+        page[0].join(5)
+    assert [d["word"] for name, d in server.events if name == "keypress"] == said and st["active_set"] == "eins"
 
 
 def test_a_key_and_the_page_at_once(st):

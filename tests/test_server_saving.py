@@ -63,7 +63,9 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_settings_write_mode", None)
     monkeypatch.setattr(server, "current_volume", 50)
     monkeypatch.setattr(server, "favorites", [])
-    monkeypatch.setattr(server, "cycle_index", {"A": 1})
+    monkeypatch.setattr(server, "letter_place", {"A": (None, 1)})
+    monkeypatch.setattr(server, "_heard", ("A", None, 1))
+    monkeypatch.setattr(server, "_place_set", None)
     monkeypatch.setattr(server, "last_letter", "A")
     monkeypatch.setattr(server, "keyboard", Keyboard())
     monkeypatch.setattr(server, "display", None)
@@ -149,7 +151,7 @@ def test_a_write_that_cannot_be_saved_changes_nothing(st, write, monkeypatch):
     assert json.dumps(on_disk()) == before
     assert json.dumps(server._custom_profiles()) == customs
     assert server.events == [] and server.keyboard.layout == "before" and server.current_volume == 50      # nothing is told
-    assert server.cycle_index == {"A": 1} and server.last_letter == "A"
+    assert server.letter_place == {"A": (None, 1)} and server.last_letter == "A"
     assert os.listdir(os.path.dirname(server.SETTINGS_PATH)) == ["settings.json"]
 
 
@@ -180,7 +182,7 @@ def test_what_stands_is_told_even_if_the_save_reported_an_error(st, monkeypatch)
     monkeypatch.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)
     monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
     assert call(server.api_activate_set, Req(set_id="a"))[0] == 500
-    assert server.events == [("active_set", {"active_set": "a", "name": "A"})] and server.cycle_index == {}
+    assert server.events == [("active_set", {"active_set": "a", "name": "A"})] and server.letter_place == {}
     assert call(server.api_put_language, Req({"language": "us"}))[0] == 500
     assert server.keyboard.layout != "before"
 
@@ -216,13 +218,15 @@ def test_an_error_in_the_change_itself_is_no_half_change(st):
 # ── keys ─────────────────────────────────────────────────────────────────────
 
 def test_keys_work_and_are_remembered_by_the_next_save(st, monkeypatch):
+    st["sets"]["c"]["letters"] = {"A": {"entries": [entry("e3", "Ameise")]}}
+    monkeypatch.setattr(server, "_play_entry", lambda *a: None)
     with monkeypatch.context() as m:
         full_disk(m)
         server.change_volume(-10)
         assert server.current_volume == 40 and ("volume", {"volume": 40}) in server.events
         server._activate_next_set()
         assert st["active_set"] == "c" and ("active_set", {"active_set": "c", "name": "C"}) in server.events
-        server.last_letter = "A"
+        server._handle_builtin("A")
         server._toggle_favorite()
         assert ("favorites", {"favorites": server.favorites}) in server.events and len(server.favorites) == 1
         assert on_disk()["volume"] == 50 and on_disk()["active_set"] == "b"

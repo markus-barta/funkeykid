@@ -826,8 +826,8 @@ To update images, put them only into `~/docker/mounts/funkeykid/images/`; pixdco
 
 ## Favorites (v2.2+)
 
-- **Tab key**: Toggles favorite on the currently active letter+entry
-- **Number keys 1-0**: Play favorite #1-#10 directly
+- **Tab key**: The word heard last becomes a favorite, or is none any more. After something that is no word (number, key sound, random sound) it changes nothing and says so (FUNK-116)
+- **Shift + 1…0**: Plays favorite 1…10; its word is the place from then on
 - Up to 10 favorites, persisted in `settings.json`
 - Favorites display in web UI (SSE `favorites` event)
 
@@ -841,7 +841,15 @@ Switching letters does NOT reset the cycle position. Example:
 - Press A → Affe
 - Press W → Wind (idx 2, continues from where you left off)
 
-Implemented via `cycle_index = {}` dict — never reset on letter change.
+Implemented via the `letter_place` dict (letter → the word played last) — never reset on letter change; a set switch drops it (`_new_place`).
+
+The place is a word, not a number (FUNK-116): its entry id, and the index it had. So a word that is added, removed or switched off meanwhile moves no place; if the word itself is gone, the next press plays its neighbour. All of it (with the numbers' pictures and what was heard last) belongs to one set and changes under `_place_lock`, which is never held while something is saved.
+
+---
+
+## "Nochmal" (Enter, function `replay`)
+
+Plays again what was heard last and moves no place (FUNK-116): a word (also one played with the arrows or as a favorite), a number with the same picture, a key's own sound with its picture, or a random sound. `_heard` is a word (letter, id, index) or a function that plays it once more. A word that is gone or switched off since is not played, and after a set switch there is nothing to repeat. What a quiz plays does not count; while a quiz runs, the key repeats the question.
 
 ---
 
@@ -851,12 +859,12 @@ Four arrow keys provide sequential navigation through all sounds:
 
 | Key | Action | Wraps? |
 |-----|--------|--------|
-| RIGHT | Next sound in flat playlist (A1→A2→...→A4→B1→B2→...) | Yes, Z last → A first |
-| LEFT | Previous sound in flat playlist | Yes, A first → Z last |
+| RIGHT | Next word of the set (A1→A2→...→A4→B1→B2→...) | Yes, Z last → A first |
+| LEFT | Previous word of the set | Yes, A first → Z last |
 | DOWN | Jump to next letter's first entry (A→B→C→...→Z→A) | Yes |
 | UP | Jump to previous letter's first entry (Z→Y→...→A→Z) | Yes |
 
-- Pressing a letter key syncs the flat playlist position
+- They go on from the word played last, however it was played; after a start or a set switch RIGHT and DOWN begin at the first word, LEFT at the last word and UP at the last letter (FUNK-116)
 - Arrow keys bypass debounce for responsive rapid navigation
 - All four directions wrap around — a child can hold RIGHT forever
 

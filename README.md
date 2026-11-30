@@ -77,12 +77,12 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 |-----|--------|
 | `A–Z` | Play letter entry; repeat-press cycles through the letter's enabled entries |
 | `0–9` | Play digit entry; repeat-press cycles through its backgrounds |
-| `←` / `→` | Step through the flat playlist (all enabled entries, A→Z) |
+| `←` / `→` | Step through all enabled words of the set, A→Z |
 | `↑` / `↓` | Jump to the previous / next letter's first entry |
-| `ENTER` | Replay the last played sound |
+| `ENTER` | Repeat what was heard last: word, number, key sound or random sound |
 | `SPACE` | Stop all sounds |
 | `+` / `−` | Volume up / down (10 % steps) — publishes VU-meter overlay to the Pixoo |
-| `TAB` | Toggle favorite for the last-played entry |
+| `TAB` | Toggle favorite for the word heard last |
 | `SHIFT + 0–9` | Play favorite slot (1→slot 0, …, 0→slot 9) |
 
 ## Data layout

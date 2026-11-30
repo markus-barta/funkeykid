@@ -1,6 +1,7 @@
 """funkeykid v2 — aiohttp web server + keyboard handler with sets."""
 import asyncio
 import atexit
+import bisect
 import contextlib
 import errno
 import json
@@ -100,16 +101,19 @@ def _keyboard_status():
 def _publish_keyboard_status():
     if display:
         display.publish_keyboard_status(_keyboard_status())
-# Per-letter cycling state: {letter: index} — persists across letter switches
-cycle_index = {}
+# The place in the words: the word played last of each letter, {letter: (its id or None, its index then)}.
+# A word, no number: what is added, removed or switched off meanwhile does not move it (FUNK-116).
+letter_place = {}
 last_letter = None
-# Both belong to one set. A key press reads its words and moves the place under the lock, so a press
-# during a switch never carries the old set's place into the new one (FUNK-114 review).
-_place_lock = threading.Lock()
-_place_set = None            # that set (None: not known yet)
 # Per-digit background cycling state: {digit: bg_index}
 number_cycle_index = {}
 last_number = None
+# What was heard last, for "Nochmal" (FUNK-116): a word (letter, id, index), a function that plays it again, or None
+_heard = None
+# All of it belongs to one set. A key press reads its words and moves the place under the lock, so a press
+# during a switch never carries the old set's place into the new one (FUNK-114 review).
+_place_lock = threading.Lock()      # never held while something is saved: a save holds _settings_write_lock and comes here
+_place_set = None            # that set (None: not known yet)
 NUMBER_KEYS = ("0","1","2","3","4","5","6","7","8","9")
 # Default number content — seeded into any set missing a `numbers` key on load
 DEFAULT_NUMBERS = {
@@ -392,8 +396,6 @@ def _collect_playable_files(entry):
                 vol = 100
             files.append((path, max(0, min(200, vol))))
     return files
-# Flat playlist position for arrow-key navigation (index into _build_flat_playlist())
-flat_pos = -1
 # Favorites: list of {letter, entry_index} — up to 10
 favorites = []
 # AI generation jobs tracking
@@ -784,92 +786,114 @@ def get_enabled_entries(letter, set_id=None):
 
 def _new_place():
     """The active set was switched: its words start from the beginning."""
-    global cycle_index, last_letter, _place_set
     with _place_lock:
-        cycle_index, last_letter, _place_set = {}, None, settings.get("active_set", "")
+        _drop_place(settings.get("active_set", ""))
 
 
 def _own_place(set_id):
     """With _place_lock held: the place belongs to this set from now on. One of another set is dropped
     (the switch is on its way to _new_place)."""
-    global cycle_index, last_letter, _place_set
+    global _place_set
     if _place_set not in (None, set_id):
-        cycle_index, last_letter = {}, None
+        _drop_place(set_id)
     _place_set = set_id
 
 
-def _build_flat_playlist(set_id=None):
-    """Build flat list of (letter, entry_index, entry) from A-Z, enabled entries only."""
-    letters = get_active_set(set_id)
-    playlist = []
-    for letter in sorted(letters.keys()):
-        for i, entry in enumerate(get_enabled_entries(letter, set_id)):
-            playlist.append((letter, i, entry))
-    return playlist
+def _drop_place(set_id):
+    global letter_place, last_letter, number_cycle_index, last_number, _heard, _place_set
+    letter_place, last_letter, number_cycle_index, last_number, _heard = {}, None, {}, None, None
+    _place_set = set_id
 
 
-def _flat_pos_for(letter, entry_index=0, set_id=None):
-    """Find flat playlist position for a given letter + entry index."""
-    playlist = _build_flat_playlist(set_id)
-    for i, (l, ei, _) in enumerate(playlist):
-        if l == letter and ei == entry_index:
-            return i
-    # Letter not found — find first entry of this letter
-    for i, (l, _, _) in enumerate(playlist):
-        if l == letter:
-            return i
-    return 0
+def _words(letter, set_id):
+    """A letter's enabled words: [(index among all its words, entry)]."""
+    entries = get_active_set(set_id).get(letter, {}).get("entries", [])
+    return [(i, e) for i, e in enumerate(entries) if e.get("enabled", True)]
+
+
+def _spot(letter, set_id):
+    """Where the word played last of this letter is now: its index, or half a step before the word that
+    has its index now if it is gone. None if none was played."""
+    if letter not in letter_place:
+        return None
+    word_id, index = letter_place[letter]
+    if word_id is None:
+        return index
+    entries = get_active_set(set_id).get(letter, {}).get("entries", [])
+    return next((i for i, e in enumerate(entries) if e.get("id") == word_id), index - 0.5)
+
+
+def _go(letter, index, entry, set_id):
+    """With _place_lock held: this word is the place, and what is heard. Returns its index among the enabled ones."""
+    global last_letter, _heard
+    word_id = entry.get("id")
+    letter_place[letter] = (word_id, index)
+    last_letter = letter
+    _heard = (letter, word_id, index)
+    return sum(1 for i, _ in _words(letter, set_id) if i < index)
+
+
+def _hear(again):
+    """Something that is no word is heard: ``again`` plays it once more."""
+    global _heard
+    with _place_lock:
+        _own_place(settings.get("active_set", ""))
+        _heard = again
+
+
+def _heard_word():
+    """With _place_lock held: (letter, index among the enabled words, entry) of the word heard last, or None
+    if it was no word or is none any more."""
+    if not isinstance(_heard, tuple):
+        return None
+    letter, word_id, index = _heard
+    for n, (i, e) in enumerate(_words(letter, settings.get("active_set", ""))):
+        if e.get("id") == word_id if word_id is not None else i == index:
+            return letter, n, e
+    return None
+
+
+def _all_words(set_id):
+    """The set's enabled words in the arrow keys' order, A to Z: [((letter, index), entry)]."""
+    return [((letter, i), e) for letter in sorted(get_active_set(set_id)) for i, e in _words(letter, set_id)]
+
+
+def _step(spots, here, delta):
+    """Which of these spots (sorted) comes after ``here`` (delta > 0) or before it. Wraps around.
+    With no place yet (None): the first one or the last one."""
+    if here is None:
+        return 0 if delta > 0 else len(spots) - 1
+    n = bisect.bisect_right(spots, here) if delta > 0 else bisect.bisect_left(spots, here) - 1
+    return n % len(spots)
 
 
 def _navigate_flat(delta):
-    """Move through the flat playlist by delta (+1 = right, -1 = left). Wraps around."""
-    global flat_pos, last_letter
+    """The next (+1) or previous (-1) word of the set. Wraps around."""
     with _place_lock:
         set_id = settings.get("active_set", "")
-        playlist = _build_flat_playlist(set_id)
-        if not playlist:
+        words = _all_words(set_id)
+        if not words:
             return
         _own_place(set_id)
-
-        # If no position yet, start at beginning (right) or end (left)
-        if flat_pos < 0:
-            flat_pos = 0 if delta > 0 else len(playlist) - 1
-
-        new_pos = (flat_pos + delta) % len(playlist)
-        flat_pos = new_pos
-        letter, entry_index, entry = playlist[flat_pos]
-        last_letter = letter
-        cycle_index[letter] = entry_index
+        here = None if last_letter is None else (last_letter, _spot(last_letter, set_id))
+        (letter, index), entry = words[_step([spot for spot, _ in words], here, delta)]
+        entry_index = _go(letter, index, entry, set_id)
     _play_entry(letter, entry, entry_index)
 
 
 def _navigate_letter(delta):
-    """Jump to next (+1) or previous (-1) letter's first entry. Wraps A↔Z."""
-    global flat_pos, last_letter
+    """The first word of the next (+1) or previous (-1) letter. Wraps A↔Z."""
     with _place_lock:
         set_id = settings.get("active_set", "")
-        playlist = _build_flat_playlist(set_id)
-        if not playlist:
+        words = _all_words(set_id)
+        if not words:
             return
         _own_place(set_id)
-
-        # Build ordered list of unique letters in the playlist
-        letter_order = list(dict.fromkeys(l for l, _, _ in playlist))
-
-        # Find current letter's position in the letter list
-        if last_letter in letter_order:
-            cur = letter_order.index(last_letter)
-        else:
-            cur = 0 if delta > 0 else len(letter_order) - 1
-
-        target_letter = letter_order[(cur + delta) % len(letter_order)]
-
-        # Jump to first entry of that letter
-        i, (l, ei, entry) = next((i, p) for i, p in enumerate(playlist) if p[0] == target_letter)
-        flat_pos = i
-        last_letter = l
-        cycle_index[l] = ei
-    _play_entry(l, entry, ei)
+        letters = list(dict.fromkeys(letter for (letter, _), _ in words))
+        letter = letters[_step(letters, last_letter, delta)]
+        index, entry = next((i, e) for (l, i), e in words if l == letter)
+        entry_index = _go(letter, index, entry, set_id)
+    _play_entry(letter, entry, entry_index)
 
 
 # Every stop and every new sequence bumps the generation: a sequence plays only while its
@@ -1054,49 +1078,63 @@ def _play_entry(key_name, entry, entry_index=0):
 
 
 def _replay_last():
-    """Replay the last played sound without advancing the cycle."""
-    if not last_letter:
-        return
-    entries = get_enabled_entries(last_letter)
-    if not entries:
-        return
-    idx = cycle_index.get(last_letter, 0) % len(entries)
-    _play_entry(last_letter, entries[idx], idx)
+    """Play again what was heard last. Moves no place."""
+    with _place_lock:
+        _own_place(settings.get("active_set", ""))
+        again, word = _heard, _heard_word()
+    if word:
+        letter, entry_index, entry = word
+        _play_entry(letter, entry, entry_index)
+    elif callable(again):
+        again()
 
 
-def get_active_numbers():
-    """Return the active set's numbers dict."""
-    set_id = settings.get("active_set", "")
+def get_active_numbers(set_id=None):
+    """Return the active set's numbers dict (or that of set_id, read as the active one a moment ago)."""
+    if set_id is None:
+        set_id = settings.get("active_set", "")
     return settings.get("sets", {}).get(set_id, {}).get("numbers", {})
 
 
-def get_enabled_backgrounds(digit):
-    """Return enabled backgrounds for a digit (cycled on repeated presses)."""
-    cfg = get_active_numbers().get(digit, {})
+def _enabled_backgrounds(cfg):
+    """A number's enabled backgrounds (cycled on repeated presses)."""
     return [b for b in cfg.get("backgrounds", []) if b.get("enabled", True)]
 
 
 def _play_number(digit):
     """Play a number entry — tracks in set order, cycling background on repeat."""
-    global number_cycle_index, last_number
+    global last_number, _heard
+    with _place_lock:
+        set_id = settings.get("active_set", "")
+        cfg = get_active_numbers(set_id).get(digit)
+        if not cfg:
+            print(f"[num] {digit}: no config", flush=True)
+            return
+        _own_place(set_id)
+        bgs = _enabled_backgrounds(cfg)
+        idx, image = 0, ""
+        if bgs:
+            idx = (number_cycle_index.get(digit, 0) + (digit == last_number)) % len(bgs)
+            number_cycle_index[digit] = idx
+            image = bgs[idx].get("image", "")
+        last_number = digit
+        _heard = lambda: _number_again(digit, image)
+    _show_number(digit, cfg, idx, image)
+
+
+def _number_again(digit, image):
+    """The number heard last, with the same picture while it is one of its pictures."""
     cfg = get_active_numbers().get(digit)
     if not cfg:
-        print(f"[num] {digit}: no config", flush=True)
         return
+    images = [b.get("image", "") for b in _enabled_backgrounds(cfg)]
+    idx = images.index(image) if image in images else 0
+    _show_number(digit, cfg, idx, images[idx] if images else "")
+
+
+def _show_number(digit, cfg, idx, image):
     _normalize_number_entry(cfg)
     word = cfg.get("word", digit)
-    bgs = get_enabled_backgrounds(digit)
-    if bgs:
-        if digit == last_number:
-            idx = (number_cycle_index.get(digit, 0) + 1) % len(bgs)
-        else:
-            idx = number_cycle_index.get(digit, 0) % len(bgs)
-        number_cycle_index[digit] = idx
-        image = bgs[idx].get("image", "")
-    else:
-        idx = 0
-        image = ""
-    last_number = digit
     files = _collect_playable_files(cfg)
     first_sound = os.path.basename(files[0][0]) if files else ""
     print(f"[num] {digit} → {word} ({len(files)} tracks, image={image})", flush=True)
@@ -1248,8 +1286,6 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
 
 def _handle_builtin(key_name):
     """Today's built-in key behaviour (unchanged by FUNK-62)."""
-    global last_letter, favorites, flat_pos
-
     # Space = stop
     if key_name == "SPACE":
         stop_all_sounds()
@@ -1264,12 +1300,12 @@ def _handle_builtin(key_name):
         change_volume(-10)
         return
 
-    # Enter = replay last sound
+    # Enter = what was heard last, again
     if key_name == "ENTER":
         _replay_last()
         return
 
-    # Tab = toggle favorite for last played letter
+    # Tab = toggle favorite for the word heard last
     if key_name == "TAB":
         _toggle_favorite()
         return
@@ -1301,27 +1337,22 @@ def _handle_builtin(key_name):
         return
 
     with _place_lock:
-        # Get enabled entries for this letter
         set_id = settings.get("active_set", "")
-        entries = get_enabled_entries(key_name, set_id)
-        if entries:
+        words = _words(key_name, set_id)
+        if words:
             _own_place(set_id)
-            # Position memory: advance index if same letter, keep position if returning
-            if key_name == last_letter:
-                idx = (cycle_index.get(key_name, 0) + 1) % len(entries)
-            else:
-                # Keep last position for this letter (don't reset!)
-                idx = cycle_index.get(key_name, 0) % len(entries)
-            cycle_index[key_name] = idx
-            last_letter = key_name
-            flat_pos = _flat_pos_for(key_name, idx, set_id)
+            # Position memory: the next word if it is the same letter again, the same word if returning to it
+            spot = _spot(key_name, set_id)
+            again = key_name == last_letter
+            index, entry = next((w for w in words if spot is None or w[0] > spot or (w[0] == spot and not again)), words[0])
+            entry_index = _go(key_name, index, entry, set_id)
 
-    if not entries:
+    if not words:
         if settings.get("random_sounds_enabled"):
             _play_random_sound()
         return
 
-    _play_entry(key_name, entries[idx], idx)
+    _play_entry(key_name, entry, entry_index)
 
 
 def _play_random_sound():
@@ -1338,7 +1369,9 @@ def _play_random_sound():
                     if os.path.exists(p):
                         all_sounds.append(p)
     if all_sounds:
-        play_sound_sequence([random.choice(all_sounds)])
+        path = random.choice(all_sounds)
+        _hear(lambda: play_sound_sequence([path]))
+        play_sound_sequence([path])
 
 
 # ── Key map actions (FUNK-62) ────────────────────────────────────────────────
@@ -1417,17 +1450,25 @@ def _run_keymap_action(kid, action):
             fn()
         return
     if kind in ("sound", "imgsound"):
-        path = os.path.join(SOUNDS_DIR, action.get("file", ""))
-        image = action.get("image", "") if kind == "imgsound" else ""
-        word = action.get("word", "") if kind == "imgsound" else ""
-        if os.path.exists(path):
-            play_sound_sequence([(path, action.get("volume", 100))])
-        else:
-            print(f"[keymap] {kid}: sound file missing: {action.get('file')}", flush=True)
-        sse_broadcast("keypress", {"letter": "", "word": word or kid, "sound": action.get("file", ""),
-                                   "image": image, "entry_index": 0, "timestamp": time.time()})
-        if display and kind == "imgsound":
-            display.publish_letter("", word, image)
+        action = dict(action)
+        _hear(lambda: _play_key_sound(kid, action))
+        _play_key_sound(kid, action)
+
+
+def _play_key_sound(kid, action):
+    """A key's own sound, with its picture if it has one."""
+    shown = action.get("action") == "imgsound"
+    path = os.path.join(SOUNDS_DIR, action.get("file", ""))
+    image = action.get("image", "") if shown else ""
+    word = action.get("word", "") if shown else ""
+    if os.path.exists(path):
+        play_sound_sequence([(path, action.get("volume", 100))])
+    else:
+        print(f"[keymap] {kid}: sound file missing: {action.get('file')}", flush=True)
+    sse_broadcast("keypress", {"letter": "", "word": word or kid, "sound": action.get("file", ""),
+                               "image": image, "entry_index": 0, "timestamp": time.time()})
+    if display and shown:
+        display.publish_letter("", word, image)
 
 
 # ── Progress per letter (FUNK-40) ────────────────────────────────────────────
@@ -1684,40 +1725,48 @@ def _quiz_key(key_name, action, virtual=False):
 
 
 def _toggle_favorite():
-    """Toggle favorite for the last played letter+entry."""
-    global favorites
-    if not last_letter:
+    """The word heard last becomes a favorite, or is none any more."""
+    with _place_lock:
+        _own_place(settings.get("active_set", ""))
+        heard, word = _heard, _heard_word()
+    if not heard:
         return
-    idx = cycle_index.get(last_letter, 0)
-    fav = {"letter": last_letter, "entry_index": idx}
+    if not word:
+        sse_broadcast("keypress", {"letter": "!", "word": "Nur Wörter werden Favorit", "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
+        return
+    letter, idx, entry = word
     # Check if already favorited
     for i, f in enumerate(favorites):
-        if f["letter"] == last_letter and f["entry_index"] == idx:
+        if f["letter"] == letter and f["entry_index"] == idx:
             favorites.pop(i)
             _save_favorites()          # a removal used to last only until the next restart
             sse_broadcast("favorites", {"favorites": favorites})
-            print(f"[fav] Removed favorite: {last_letter}[{idx}]", flush=True)
+            print(f"[fav] Removed favorite: {letter}[{idx}]", flush=True)
             return
     if len(favorites) >= 10:
         sse_broadcast("keypress", {"letter": "!", "word": "Max 10 Favoriten", "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
         return
-    favorites.append(fav)
+    favorites.append({"letter": letter, "entry_index": idx})
     _save_favorites()
     sse_broadcast("favorites", {"favorites": favorites})
-    entries = get_enabled_entries(last_letter)
-    word = entries[idx]["word"] if idx < len(entries) else "?"
-    print(f"[fav] Added favorite #{len(favorites)}: {last_letter} → {word}", flush=True)
+    print(f"[fav] Added favorite #{len(favorites)}: {letter} → {entry.get('word', '?')}", flush=True)
 
 
 def _play_favorite(fav_idx):
-    """Play a favorite by number (0-9)."""
+    """Play a favorite by number (0-9). Its word is the place from then on."""
     if fav_idx >= len(favorites):
         return
     fav = favorites[fav_idx]
-    entries = get_enabled_entries(fav["letter"])
-    idx = fav["entry_index"]
-    if idx < len(entries):
-        _play_entry(fav["letter"], entries[idx], idx)
+    letter, n = fav["letter"], fav["entry_index"]
+    with _place_lock:
+        set_id = settings.get("active_set", "")
+        words = _words(letter, set_id)
+        if n >= len(words):
+            return
+        _own_place(set_id)
+        index, entry = words[n]
+        _go(letter, index, entry, set_id)
+    _play_entry(letter, entry, n)
 
 
 def _save_favorites():

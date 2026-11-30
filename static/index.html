@@ -3391,7 +3391,7 @@ function funkeykid() {
     genJobs: {},
     // ── FUNK-72: shell, entry editor, generation slots, activity ──
     ui: FK_UI,
-    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {}, _seqN: 0,
+    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {}, _seqN: 0, _voiceUnsure: {},
     _edOps: [], _edRunning: false, _edPaused: false, _edFails: 0, _edDeb: {}, _edToken: 0, _edUndo: [],
     _slotRev: {}, _edRefreshTimer: null, _edReturnFocus: null, _edNeedRefresh: false, _libReturn: null,
     _edResumeTimer: null, _jobsBoot: '', _edPendingPlay: null, _undoUntil: 0, _toastNext: null,
@@ -5992,6 +5992,7 @@ function funkeykid() {
     },
     async _voicePatch(code, body) {
       const r = await this._call('/api/voice-languages/' + encodeURIComponent(code), { method: 'PATCH', json: body, headers: this._seq() }, { ok: d => this._okVoices(d) });
+      this._voiceUnsure[code] = !r.answered;
       if (r.ok) { this.vlangs = r.d; return true; }
       this._voiceFails++;
       this.showToast(this._callErr('Nicht gespeichert', r), 'error');
@@ -6004,7 +6005,7 @@ function funkeykid() {
       return this._voiceSerial(async () => {
         const want = this._vWant[code];
         const l = (this.vlangs.languages || []).find(x => x.code === code);
-        if (!l || l.model === want) return;
+        if (!l || (l.model === want && !this._voiceUnsure[code])) return;      // FUNK-130: an earlier choice may still arrive: this one has to be there first
         if (await this._voicePatch(code, { model: want }) && this._vWant[code] === want) {
           this.loadOutdated();
           this.showToast(`${l.label}: ${this.vlangs.models.find(m => m.id === want)?.label || want}`);

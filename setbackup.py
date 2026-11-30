@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import threading
 import time
 
@@ -136,7 +137,7 @@ class SetBackups:
         """The folder is there, for this user only (FUNK-115)."""
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
         try:
-            if os.stat(self.folder).st_mode & 0o077:
+            if stat.S_IMODE(os.stat(self.folder).st_mode) != 0o700:
                 os.chmod(self.folder, 0o700)
         except OSError as e:
             self._log(f"[sets] {self.folder} cannot be made private: {e}", flush=True)

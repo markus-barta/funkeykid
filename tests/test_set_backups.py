@@ -90,9 +90,10 @@ def test_the_folder_is_private(kept, clock):
     assert mode(kept.folder) == 0o700
 
 
-def test_a_folder_from_before_is_made_private(kept, clock, monkeypatch):
+@pytest.mark.parametrize("before", [0o755, 0o750, 0o500])
+def test_a_folder_from_before_is_made_private(kept, clock, monkeypatch, before):
     os.makedirs(kept.folder)
-    os.chmod(kept.folder, 0o755)
+    os.chmod(kept.folder, before)
     kept.take({"a": a_set("A")}, "a", "start")
     assert mode(kept.folder) == 0o700
 

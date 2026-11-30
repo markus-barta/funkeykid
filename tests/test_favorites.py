@@ -387,6 +387,31 @@ def test_a_key_between_a_deletion_and_its_failing_save(st, monkeypatch, key, sai
     assert [d["word"] for name, d in server.events if name == "keypress"] == said
 
 
+def test_a_favorite_plays_the_word_as_it_stood(st, monkeypatch):
+    """Right after it was chosen a page renames the word and cannot save it."""
+    put("Affe")
+    real, renamed = server._play_entry, []
+
+    def no(*a, **k):
+        renamed.append(words_of(st, "A")[0]["word"])
+        real(*play)
+        raise OSError(28, "No space left on device")
+
+    def chosen(*a):
+        nonlocal play
+        play = a
+        req = Req({"word": "Äpfel"})
+        req.match_info = {"set_id": "eins", "letter": "A", "entry_id": "id-Affe"}
+        assert asyncio.run(server._save_errors(req, server.api_patch_entry)).status == 500
+    play = None
+    monkeypatch.setattr(server.atomicwrite, "replace", no)
+    monkeypatch.setattr(server, "_play_entry", chosen)
+    server.events.clear()
+    server._handle_builtin("SHIFT_1")
+    assert renamed == ["Äpfel"] and words_of(st, "A")[0]["word"] == "Affe"
+    assert [d["word"] for name, d in server.events if name == "keypress"] == ["Affe"]
+
+
 @pytest.mark.parametrize("key, said", [("SHIFT_1", ["Affe"]), ("TAB", ["Affe: kein Favorit mehr"])])
 def test_a_failing_switch_as_a_key_looks_for_the_set(st, monkeypatch, key, said):
     put("Affe")

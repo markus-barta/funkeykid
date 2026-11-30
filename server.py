@@ -1862,7 +1862,9 @@ def _play_favorite(fav_idx):
             return
         _own_place(set_id)
         entry_index = _go(letter, found[0], found[1], entries)
-    _play_entry(letter, found[1], entry_index, _order(cfg))
+        import copy as _copy
+        entry, order = _copy.deepcopy(found[1]), _order(cfg)     # as it stands now
+    _play_entry(letter, entry, entry_index, order)
 
 
 def _migrate_favorites():

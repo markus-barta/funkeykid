@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130112502.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T11:25:02Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-124",
+      "pill_en": "Four small fixes",
+      "pill_de": "Vier kleine Fehler",
+      "benefit_en": "The volume slider stands where it should, an unsaved quiz setting is said, and rejected words are not lost with two open pages.",
+      "benefit_de": "Der Lautstärke-Regler steht richtig, eine nicht gespeicherte Quiz-Einstellung wird gemeldet, und abgelehnte Wörter gehen mit zwei offenen Seiten nicht verloren.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

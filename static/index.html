@@ -960,7 +960,7 @@
       <div class="ui-kbhint" x-show="kbState() === 'away'" x-cloak>
         <p>Taste drücken zum Aufwecken</p>
         <p class="ui-faint" x-show="kbSeen()" x-text="kbSeen(true)"></p>
-        <p :class="!kbBattLow() && 'ui-faint'" :style="kbBattLow() && 'color:var(--ui-warn)'" x-show="kbBattHint()" x-text="kbBattHint(true)"></p>
+        <p class="ui-faint" :style="{ color: kbBattLow() ? 'var(--ui-warn)' : '' }" x-show="kbBattHint()" x-text="kbBattHint(true)"></p>
       </div>
       <div class="ui-kbhint" x-show="kbState() === 'unknown'" x-cloak><p>Der Server antwortet nicht</p></div>
       <div class="ui-warnline" x-show="hw.connected && !hw.exclusive" title="Exklusiver Zugriff fehlgeschlagen: Tastendrücke können den Host erreichen">Nicht exklusiv: Tasten erreichen auch den Rechner</div>
@@ -987,7 +987,7 @@
       <button type="button" class="ui-mdev" @click="showDiag = !showDiag" :aria-expanded="showDiag ? 'true' : 'false'">
         <span class="ui-dot" :class="kbDot()"></span>
         <span x-text="kbLabel(true)"></span>
-        <span x-show="hw.battery_level != null" :style="hw.battery_low ? 'color:var(--ui-err);font-weight:700' : ''" x-text="'· ' + hw.battery_level + ' %'"></span>
+        <span x-show="hw.battery_level != null" :style="{ color: hw.battery_low ? 'var(--ui-err)' : '', fontWeight: hw.battery_low ? '700' : '' }" x-text="'· ' + hw.battery_level + ' %'"></span>
       </button>
       <button type="button" class="ui-ibtn sm" @click="stopAll()" aria-label="Alles stoppen" title="Alles stoppen"><span x-html="ui.ic.stop"></span></button>
     </div>
@@ -1023,7 +1023,7 @@
         <li>Dann auf „Neu verbinden“ tippen.</li>
       </ol>
       <p class="ui-faint" x-show="kbSeen()" x-text="kbSeen()"></p>
-      <p :class="!kbBattLow() && 'ui-faint'" :style="kbBattLow() && 'color:var(--ui-warn)'" x-show="kbBattHint()" x-text="kbBattHint()"></p>
+      <p class="ui-faint" :style="{ color: kbBattLow() ? 'var(--ui-warn)' : '' }" x-show="kbBattHint()" x-text="kbBattHint()"></p>
     </div>
     <div class="grid md:grid-cols-3 gap-3 text-xs">
       <div class="bg-base-100 rounded p-2">
@@ -2016,7 +2016,7 @@
           <h3 id="st-snd"><span x-html="ui.ic.speaker" aria-hidden="true"></span>Ton</h3>
           <div class="ui-field">
             <label for="st-vol">Lautstärke <span class="num" x-text="settings.volume + ' %'"></span></label>
-            <input id="st-vol" type="range" class="ui-range" min="0" max="100" step="10" x-model.number="settings.volume" @change="autoSave()">
+            <input id="st-vol" type="range" class="ui-range" min="0" max="100" step="5" x-model.number="settings.volume" @change="autoSave()">
           </div>
           <div class="ui-field">
             <label for="st-volmax">Lauter-Taste höchstens <span class="num" x-text="settings.volume_key_max < 100 ? settings.volume_key_max + ' %' : 'keine Grenze'"></span></label>
@@ -3508,13 +3508,21 @@ function funkeykid() {
       Object.assign(this.quiz.config, patch);              // shown at once
       this._quizEdits++;
       if (patch.letters) this._quizPicks++;
-      return this.quizQueue(async () => {
+      return this.quizQueue(() => this._quizSay(async () => {
         // the config as it is when this save runs: a later click is never lost
         const config = JSON.parse(JSON.stringify(this.quiz.config));
         this._quizEdits--;
         const ok = await this._quizRequest('PUT', '/api/quiz/config', config);
         if (!ok && this._quizEdits === 0) await this._quizRequest('GET', '/api/quiz');   // back to what is saved
-      });
+      }));
+    },
+    // FUNK-124: no answer to something the parent did: say so, and read what counts as soon as the server answers
+    async _quizSay(step) {
+      try { return await step(); }
+      catch (err) {
+        this.showToast('Quiz, nicht bestätigt: ' + this._netErr(err), 'error');
+        this._quizSoon();
+      }
     },
     quizToggleLetter(l) {
       const sel = new Set(this.quiz.config.letters);
@@ -3523,17 +3531,17 @@ function funkeykid() {
     },
     _quizRun(url, body) {
       this.quizBusy = true;
-      return this.quizQueue(async () => {
+      return this.quizQueue(() => this._quizSay(async () => {
         try { await this._quizRequest('POST', url, body); } finally { this.quizBusy = false; }
-      });
+      }));
     },
     quizStart() {
       this.quizBusy = true;
-      return this.quizQueue(async () => {
+      return this.quizQueue(() => this._quizSay(async () => {
         // the settings on screen when the start runs (saved with it)
         try { await this._quizRequest('POST', '/api/quiz/start', { config: JSON.parse(JSON.stringify(this.quiz.config)) }); }
         finally { this.quizBusy = false; }
-      });
+      }));
     },
     quizStop() { return this._quizRun('/api/quiz/stop'); },
     quizRepeat() { return this._quizRun('/api/quiz/repeat'); },
@@ -5123,7 +5131,8 @@ function funkeykid() {
         if (cur) { if (this.ed.sel === cur.id) this.ed.sel = r.id; cur.id = r.id; }
       }) });
     },
-    _edDelete(setId, L, id) {
+    // after: a step before this one ({ refused }); if it was refused, nothing is deleted
+    _edDelete(setId, L, id, after = null) {
       let i = -1;
       if (this._edOpen(setId, L)) {
         i = this.ed.entries.findIndex(x => x.id === id);
@@ -5133,10 +5142,10 @@ function funkeykid() {
           if (this.ed.sel === id) this.ed.sel = next ? next.id : null;
         }
       }
-      this._edEnqueue({ type: 'del', run: this._edWrite('DELETE', this._edUrl(setId, L, '/entries/id/' + encodeURIComponent(id)), undefined, () => {}) });
+      const del = this._edWrite('DELETE', this._edUrl(setId, L, '/entries/id/' + encodeURIComponent(id)), undefined, () => {});
+      this._edEnqueue({ type: 'del', run: op => after?.refused ? 'drop' : del(op) });
       return i;
     },
-    _edRemoveLocal(id, setId, L) { return this._edDelete(setId, L, id); },
     edRemove(e) {
       const { setId, L } = this.ed;
       const snapshot = JSON.parse(JSON.stringify(e));
@@ -5152,25 +5161,40 @@ function funkeykid() {
       });
       this.showToast(`„${e.word}“ entfernt`, 'success', true);
     },
-    async _edBlacklistPut(L, words) {
-      const res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: { words } });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+    // only this word changes on the server, so another page's words stay (FUNK-124); repeating it changes nothing more
+    _edBlacklistOp(L, change) {
+      const { token } = this.ed, step = { refused: false };
+      this._edEnqueue({ type: 'blacklist', run: async () => {
+        let res;
+        try { res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: change }); } catch { return false; }
+        if (res.ok) return true;
+        if (res.status < 400 || res.status >= 500) return false;
+        // refused: trying again changes nothing, and it must not hold up what is saved after it
+        step.refused = true;
+        const d = await res.json().catch(() => ({}));
+        this.showToast(d.error || 'Abgelehnte Wörter: Fehler ' + res.status, 'error');
+        if (this.ed && this.ed.token === token) {
+          const w = change.add ?? change.remove, rest = this.ed.blacklist.filter(x => x !== w);
+          this.ed.blacklist = change.add != null ? rest : rest.concat([w]);
+          this._edNeedRefresh = true;                       // a word that was to go with it is shown again
+        }
+        return 'drop';
+      } });
+      return step;
     },
     edReject(e) {
       if (!this.ed || this.ed.loading) return;
       const { setId, L } = this.ed, w = e.word.trim();
-      const words = w && !this.ed.blacklist.includes(w) ? this.ed.blacklist.concat([w]) : this.ed.blacklist;
-      this.ed.blacklist = words;
-      // the blacklist first, then the entry: if the first fails, the queue stops before the second
-      this._edEnqueue({ type: 'blacklist', run: async () => { try { await this._edBlacklistPut(L, words); return true; } catch { return false; } } });
-      this._edRemoveLocal(e.id, setId, L);
+      // the blacklist first, then the entry: if the first fails, the queue stops before the second; if it is refused, the entry stays
+      if (w && !this.ed.blacklist.includes(w)) this.ed.blacklist = this.ed.blacklist.concat([w]);
+      this._edDelete(setId, L, e.id, w ? this._edBlacklistOp(L, { add: w }) : null);
       this.showToast(`„${w}“ abgelehnt: wird nicht mehr vorgeschlagen`);
     },
     edUnblacklist(w) {
       if (!this.ed || this.ed.loading) return;
-      const L = this.ed.L, words = this.ed.blacklist.filter(x => x !== w);
-      this.ed.blacklist = words;
-      this._edEnqueue({ type: 'blacklist', run: async () => { try { await this._edBlacklistPut(L, words); return true; } catch { return false; } } });
+      const L = this.ed.L;
+      this.ed.blacklist = this.ed.blacklist.filter(x => x !== w);
+      this._edBlacklistOp(L, { remove: w });
     },
     async edArchive(e0) {
       if (!this.ed || this.ed.loading || !e0) return;
@@ -5295,9 +5319,8 @@ function funkeykid() {
       if (!this.ed || !this.edSuggest || !this.edSuggest.data) return;
       const w = this.edSuggest.data.word, L = this.ed.L;
       if (w && !this.ed.blacklist.includes(w)) {
-        const words = this.ed.blacklist.concat([w]);
-        this.ed.blacklist = words;
-        this._edEnqueue({ type: 'blacklist', run: async () => { try { await this._edBlacklistPut(L, words); return true; } catch { return false; } } });
+        this.ed.blacklist = this.ed.blacklist.concat([w]);
+        this._edBlacklistOp(L, { add: w });
       }
       this.edRunSuggest(false);
     },

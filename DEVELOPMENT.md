@@ -885,6 +885,7 @@ Four arrow keys provide sequential navigation through all sounds:
 
 Rejected AI word suggestions are blacklisted per letter:
 - Persisted in `settings.json` under `blacklist: {U: ["Uhu", "Unke"]}`
+- The page sends one word (`{"add": word}` or `{"remove": word}`), so two open pages do not lose each other's; the whole list (`{"words": [...]}`) is still accepted (FUNK-124)
 - Excluded words sent in AI prompt as system message with explicit "NICHT X" lines
 - **Server-side validation**: Even if the AI returns a blacklisted word, the server rejects it and auto-retries (up to 3 attempts, increasing temperature)
 - Editable in the letter edit modal (collapsed at bottom)
@@ -996,7 +997,7 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | POST | `/api/archive` | Archive a file |
 | GET | `/api/archive` | List archived files |
 | GET | `/api/files/usage` | What uses each sound and picture: letter entries, digits, key maps (FUNK-78) |
-| GET/PUT | `/api/blacklist/{letter}` | Get/set blacklisted words |
+| GET/PUT | `/api/blacklist/{letter}` | Get blacklisted words / reject (`add`) or allow (`remove`) one |
 | GET | `/api/jobs` | List generation jobs |
 | GET | `/api/ai-log` | AI request/response log (last 50) |
 | GET | `/api/favorites` | `{boot, rev, favorites: [{set, letter, id}]}` |

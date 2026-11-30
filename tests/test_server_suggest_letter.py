@@ -86,3 +86,99 @@ def test_stored_exclusions_are_compared_normalized(monkeypatch, stored, answer):
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Resp(json.dumps({"choices": [{"message": {"content": json.dumps({"word": queue.pop(0)})}}]}).encode()))
     d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": "Ö"}))).body)
     assert d["word"] == "Öl" and queue == []
+
+
+# ── FUNK-124: one word at a time, so two pages do not lose each other's ──────
+
+class Put:
+    def __init__(self, body, letter="A"):
+        self.body, self.match_info = body, {"letter": letter}
+
+    async def json(self):
+        if isinstance(self.body, bytes):
+            return json.loads(self.body)
+        return json.loads(json.dumps(self.body))
+
+
+@pytest.fixture
+def black(monkeypatch):
+    st, saves = {"blacklist": {"A": ["Aal"], "B": ["Bau"]}}, []
+    monkeypatch.setattr(server, "settings", st)
+    monkeypatch.setattr(server, "save_settings", lambda: saves.append(json.loads(json.dumps(st["blacklist"]))))
+    return st, saves
+
+
+def put(body, letter="A"):
+    res = asyncio.run(server.api_put_blacklist(Put(body, letter)))
+    return res.status, json.loads(res.text)
+
+
+def test_a_rejected_word_does_not_lose_the_words_of_another_page(black):
+    st, saves = black
+    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Aal", "Ass"]})
+    assert put({"add": "Affe"})[1]["words"] == ["Aal", "Ass", "Affe"]      # a page that has not seen "Ass"
+    assert put({"remove": "Aal"})[1]["words"] == ["Ass", "Affe"]
+    assert st["blacklist"] == {"A": ["Ass", "Affe"], "B": ["Bau"]} and len(saves) == 3
+
+
+def test_a_repeated_request_changes_and_saves_nothing_more(black):
+    st, saves = black
+    put({"add": "Ass"})
+    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Aal", "Ass"]})
+    put({"remove": "Ass"})
+    assert put({"remove": "Ass"}) == (200, {"ok": True, "words": ["Aal"]})
+    assert len(saves) == 2
+
+
+def test_the_whole_list_of_an_older_page_is_still_accepted(black):
+    st, saves = black
+    assert put({"words": ["Ahorn", "Aal"]}) == (200, {"ok": True, "words": ["Ahorn", "Aal"]})
+    assert put({"words": []}, "B")[0] == 200 and st["blacklist"] == {"A": ["Ahorn", "Aal"], "B": []}
+
+
+@pytest.mark.parametrize("body", [
+    None, [], "x", 3, b"{", {}, {"add": ""}, {"add": "  "}, {"add": 3}, {"add": None}, {"add": ["Ass"]}, {"add": "x" * 501},
+    {"remove": 3}, {"remove": None}, {"words": "Ass"}, {"words": None}, {"words": ["Ass", 3]}, {"words": {"a": 1}},
+    {"add": "Ass", "remove": "Aal"}, {"add": "Ass", "words": []}, {"words": ["w%d" % i for i in range(1001)]},
+])
+def test_a_malformed_request_is_refused_and_changes_nothing(black, body):
+    st, saves = black
+    status, data = put(body)
+    assert status == 400 and data["error"]
+    assert st["blacklist"] == {"A": ["Aal"], "B": ["Bau"]} and saves == []
+
+
+@pytest.mark.parametrize("letter", ["AB", "1", "", "SPACE", "?"])
+def test_only_a_letter_has_rejected_words(black, letter):
+    st, saves = black
+    assert put({"add": "Ass"}, letter)[0] == 404
+    assert saves == [] and set(st["blacklist"]) == {"A", "B"}
+
+
+def test_a_full_list_says_so_and_can_be_emptied(black):
+    st, _ = black
+    st["blacklist"]["A"] = [f"w{i}" for i in range(1000)]
+    assert put({"add": "Ass"})[0] == 400
+    assert put({"remove": "w3"})[0] == 200 and put({"add": "Ass"})[0] == 200
+
+
+@pytest.mark.parametrize("stored, words", [(None, []), ("x", []), ({"a": 1}, []), ([1, "Aal", None], ["Aal"])])
+def test_what_is_stored_wrongly_is_no_error(black, stored, words):
+    st, _ = black
+    st["blacklist"]["A"] = stored
+    res = asyncio.run(server.api_get_blacklist(Put(None)))
+    assert json.loads(res.text) == words
+    assert put({"add": "Ass"})[1]["words"] == words + ["Ass"]
+
+
+def test_without_any_rejected_word_yet(black):
+    st, _ = black
+    st.pop("blacklist")
+    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Ass"]})
+    assert st["blacklist"] == {"A": ["Ass"]}
+
+
+def test_both_spellings_of_a_letter_are_one(black):
+    st, _ = black
+    put({"add": "Ass"}, "a")
+    assert st["blacklist"]["A"] == ["Aal", "Ass"]

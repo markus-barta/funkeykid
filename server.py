@@ -6556,7 +6556,7 @@ async def api_suggest_word(request):
         for entry in s.get("letters", {}).get(letter, {}).get("entries", []):
             used_words.add(entry.get("word", ""))
     # Also include blacklisted words
-    blacklist = list(settings.get("blacklist", {}).get(letter, []))
+    blacklist = _blacklist_words(letter)
     all_excluded = sorted(set(list(used_words) + blacklist))
 
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
@@ -6776,20 +6776,52 @@ def _openrouter_view(data):
     return view
 
 
+BLACKLIST_MAX = 1000         # words of a letter
+
+
+def _blacklist_words(letter):
+    words = (settings.get("blacklist") or {}).get(letter)
+    return [w for w in words if isinstance(w, str)] if isinstance(words, list) else []
+
+
 async def api_get_blacklist(request):
     """Get blacklisted words for a letter."""
-    letter = keymap.norm_letter(request.match_info["letter"])
-    words = settings.get("blacklist", {}).get(letter, [])
-    return web.json_response(words)
+    return web.json_response(_blacklist_words(keymap.norm_letter(request.match_info["letter"])))
 
 
 async def api_put_blacklist(request):
-    """Set blacklisted words for a letter."""
+    """Reject a word of a letter ({"add": word}) or allow it again ({"remove": word}); only this word changes, so two
+    open pages do not lose each other's (FUNK-124). {"words": [...]}: the whole list (a page from before that)."""
     letter = keymap.norm_letter(request.match_info["letter"])
-    data = await request.json()
-    with _saving("blacklist"):
-        settings["blacklist"] = {**(settings.get("blacklist") or {}), letter: data.get("words", [])}
-    return web.json_response({"ok": True})
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    if letter not in keymap.LETTERS:
+        return web.json_response({"error": "Unbekannter Buchstabe"}, status=404)
+    if not isinstance(data, dict) or len(data.keys() & {"add", "remove", "words"}) != 1:
+        return web.json_response({"error": "Abgelehnte Wörter: add, remove oder words erwartet"}, status=400)
+    if "words" in data:
+        ok = isinstance(data["words"], list) and all(isinstance(w, str) for w in data["words"])
+    else:
+        ok = isinstance(data.get("add", ""), str) and isinstance(data.get("remove", ""), str)
+        ok = ok and ("remove" in data or 0 < len(data["add"].strip()) and len(data["add"]) <= setbundle.WORD_MAX)
+    if not ok:
+        return web.json_response({"error": "Abgelehnte Wörter: kein gültiges Wort"}, status=400)
+    with _settings_write_lock:
+        have = _blacklist_words(letter)
+        if "words" in data:
+            words = data["words"]
+        elif "add" in data:
+            words = have if data["add"] in have else have + [data["add"]]
+        else:
+            words = [w for w in have if w != data["remove"]]
+        if len(words) > max(BLACKLIST_MAX, len(have)):
+            return web.json_response({"error": f"Abgelehnte Wörter: höchstens {BLACKLIST_MAX} pro Buchstabe"}, status=400)
+        if words != have:
+            with _saving("blacklist"):
+                settings["blacklist"] = {**(settings.get("blacklist") or {}), letter: words}
+    return web.json_response({"ok": True, "words": words})
 
 
 class _ArchiveError(Exception):

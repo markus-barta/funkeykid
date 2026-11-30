@@ -2060,7 +2060,7 @@ async def api_reconnect_keyboard(request):
 
 
 async def api_get_settings(request):
-    return web.json_response(settings)
+    return web.json_response({**settings, "volume_key_max": _volume_key_max()})     # the limit that counts (FUNK-118)
 
 
 PROMPT_FIELDS = ("suggest_model", "suggest", "sound", "image", "image_model")

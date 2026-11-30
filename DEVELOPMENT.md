@@ -198,7 +198,7 @@ LAYOUTS = {
 
 ### Volume limit for the keys (FUNK-118)
 
-`settings.volume_key_max` (10–100, default 100 = none; Einstellungen → Ton, "Lauter-Taste höchstens"): `_set_volume`, the one way a key changes the volume (plus, the function "Lauter", mute coming back), never goes above it. A volume above it, set on the page, stays until a key lowers it. `PUT /api/settings` with a limit below the present volume lowers the volume to it in the same save and sends the SSE event `volume`. A key that changes nothing writes nothing. A damaged stored value counts as no limit.
+`settings.volume_key_max` (10–100, default 100 = none; Einstellungen → Ton, "Lauter-Taste höchstens"): `_set_volume`, the one way a key changes the volume (plus, the function "Lauter", mute coming back), never goes above it. A volume above it, set on the page, stays until a key lowers it. `PUT /api/settings` with a limit below the present volume, and without a volume of its own, lowers the volume to it in the same save and sends the SSE event `volume`. A key that changes nothing writes nothing. A damaged stored value counts as no limit; `GET /api/settings` always gives the limit that counts.
 
 ### Startup Grace Period
 

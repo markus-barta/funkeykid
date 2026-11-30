@@ -347,6 +347,14 @@ def test_without_a_limit_a_key_goes_up_to_100(st):
 def test_a_damaged_limit_is_none(st, stored):
     st["volume_key_max"] = stored
     assert plus(7) == 100
+    d = call(server.api_get_settings, Req())[1]         # and the page shows none
+    assert d["volume_key_max"] == 100 and d["volume"] == 100 and st["volume_key_max"] == stored
+
+
+def test_the_page_is_given_the_limit_that_counts(st):
+    assert call(server.api_get_settings, Req())[1]["volume_key_max"] == 100 and "volume_key_max" not in st
+    st["volume_key_max"] = 70
+    assert call(server.api_get_settings, Req())[1] == {**st, "volume_key_max": 70}
 
 
 def test_a_volume_above_the_limit_stays_until_a_key_lowers_it(st):

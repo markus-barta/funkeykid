@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-30T06:47:05Z",
+  "generated_at": "2026-11-30T07:49:10Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261130064703.0.0.json",
+        "source": "release-notes/261130074908.0.0.json",
+        "snapshot_sha256": "0af69a838e476907805acad60a70a295d4bab2f287a3f1a2282d70030b1db3a6",
+        "captured_at": "2026-11-30T07:49:08Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-121",
+            "pill_en": "Readable version",
+            "pill_de": "Lesbare Version",
+            "benefit_en": "The version in the footer can be read without effort.",
+            "benefit_de": "Die Version in der Fußzeile lässt sich ohne Mühe lesen.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Readable version",
+        "intro": ""
+      },
+      "version": "261130074908.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 57,
+      "state": "reserved",
+      "reserved_at": "2026-11-30T07:49:08Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Readable version",
+      "tickets": [
+        "FUNK-121"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261130064703.0.0:release-notes/261130064703.0.0.json",
         "snapshot_sha256": "5a9c9093f9a396e1c91a13a1e4345e0db0380a109a3c7e7c82cf7a111c1a5845",
         "captured_at": "2026-11-30T06:47:03Z",
         "release_revision": 0,
@@ -31,30 +83,61 @@
         "intro": ""
       },
       "version": "261130064703.0.0",
-      "tag": "",
+      "tag": "v261130064703.0.0",
       "release_channel": "stable",
       "release_sequence": 56,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-30T06:47:03Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-30T06:48:08Z",
       "published_at": null,
       "headline": "Pages stay in step",
       "tickets": [
         "FUNK-120"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "c2e0f92d1cfaf65475c1870649494b25aff60305",
+          "subject": "fix: open pages follow a change of the settings (FUNK-120) (#64)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-120"
+          ],
+          "at": "2026-11-30T07:48:02+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-120",
+              "pill_en": "Pages stay in step",
+              "pill_de": "Seiten im Gleichschritt",
+              "benefit_en": "Phone and desktop show the same settings: a change on one appears on the other by itself.",
+              "benefit_de": "Handy und Computer zeigen dieselben Einstellungen: Was auf dem einen geändert wird, erscheint von selbst auf dem anderen.",
+              "group": "fixes"
+            }
+          ]
+        },
+        {
+          "commit": "ea815cefb26a0bbc08f400c314ea23e8a1dc97f4",
+          "subject": "fix: a failed GitHub call is not an incomplete release (FUNK-119) (#63)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-119"
+          ],
+          "at": "2026-11-30T07:32:40+01:00",
+          "group": "fixes"
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "c2e0f92d1cfaf65475c1870649494b25aff60305",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/c2e0f92d1cfaf65475c1870649494b25aff60305",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -4122,7 +4205,7 @@
     }
   ],
   "pending": {
-    "base_version": "261130064703.0.0",
+    "base_version": "261130074908.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

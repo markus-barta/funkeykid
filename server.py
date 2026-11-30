@@ -101,14 +101,16 @@ def _keyboard_seen_tick(state, now, clock):
     the listener's callbacks: the thread that reads the keys never waits for the disk. ``clock``: the time of day."""
     if keyboard is None or now < state.get("kb_retry", 0):
         return
-    s = keyboard.get_status()
-    at = progress.second(int(clock if s["connected"] else s["last_seen_at"] or 0))
-    if at is None:                  # never seen, or the clock is not set
+    seen = keyboard.observed()
+    if seen is None:                # what was only taken over from the settings never replaces what is there
         return
-    new = {"device": s["device_name"], "at": at, "battery": _battery_percent(s["last_battery_level"])}
-    old_at, old_battery = _keyboard_known(new["device"])
-    if old_at is not None and old_battery == new["battery"] \
-            and abs(at - old_at) < (KB_SEEN_EVERY if s["connected"] else 1):
+    name, connected, last_seen, level = seen
+    at = progress.second(int(clock if connected else last_seen or 0))
+    if at is None:                  # the clock is not set
+        return
+    new = {"device": name, "at": at, "battery": _battery_percent(level)}
+    old_at, old_battery = _keyboard_known(name)
+    if old_at is not None and old_battery == new["battery"] and abs(at - old_at) < (KB_SEEN_EVERY if connected else 1):
         return
     state["kb_retry"] = now + KB_SEEN_PAUSE
     with _saving("keyboard_seen"):

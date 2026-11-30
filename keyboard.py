@@ -202,6 +202,7 @@ class KeyboardListener:
         # last connected, and its last known battery level. A sleeping keyboard is normal; these help to tell it
         # from an empty one.
         self.last_seen_at, self.last_battery_level = self._known(device_name)
+        self._observed = False   # whether this device was connected here: what is only taken over is not news
         # (re)started, the first look for the device has not finished yet
         self._settling = False
         self._settle_by = 0.0
@@ -267,6 +268,7 @@ class KeyboardListener:
             if restart_to and restart_to != self.device_name:     # another device: only what is kept about that one
                 self.device_name = restart_to
                 self.last_seen_at, self.last_battery_level = self._known(restart_to)
+                self._observed = False
             elif was_connected:
                 self.last_seen_at = time.time()
         if was_connected and self._connection_callback:
@@ -335,6 +337,12 @@ class KeyboardListener:
                 "settling": self._settling,
                 "gen": self._gen,        # the listener run; a restart raises it
             }
+
+    def observed(self):
+        """What is worth keeping over a restart (FUNK-123): (device name, connected, when it was last connected, its
+        last battery level), or None while the device has not been connected here."""
+        with self._lock:
+            return (self.device_name, self.connected, self.last_seen_at, self.last_battery_level) if self._observed else None
 
     def get_diagnostics(self):
         """Return detailed diagnostics for troubleshooting (no MAC addresses)."""
@@ -443,6 +451,7 @@ class KeyboardListener:
             prev = (self.connected, self.exclusive,
                     tuple((n["path"], n["open"], n["grabbed"]) for n in self.nodes))
             self.connected = bool(open_devs)
+            self._observed = self._observed or self.connected
             self.exclusive = (self.connected and bool(wanted)
                               and all(p in open_devs and p in grabbed for p in wanted))
             self.nodes = [{"path": p, "name": (wanted[p] or {}).get("name", ""),

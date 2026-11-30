@@ -310,3 +310,23 @@ def test_what_is_known_from_before_a_restart_is_taken_over_per_device():
     kl.last_battery_level = 8
     kl.restart()
     assert kl.last_battery_level == 8
+
+
+def test_only_a_device_that_was_connected_here_is_observed():
+    """FUNK-123: what was taken over from before a restart is no news; after a connection it is, also while asleep."""
+    kl = KeyboardListener("ACME BK03", known=lambda name: (1_795_973_647, 9))
+    kl.start = lambda: None
+    assert kl.observed() is None
+    kl.restart()
+    assert kl.observed() is None
+    wanted = {"/dev/input/event12": node("/dev/input/event12", "ACME BK03", ADAPTER, BT_UNIQ)}
+    kl._set_status(kl._gen, {"/dev/input/event12": object()}, {"/dev/input/event12"}, wanted)
+    assert kl.observed() == ("ACME BK03", True, 1_795_973_647, 9)
+    kl._set_battery(kl._gen, 8)
+    kl._set_status(kl._gen, {}, set(), {})
+    name, connected, at, level = kl.observed()
+    assert (name, connected, level) == ("ACME BK03", False, 8) and at > 1_795_973_647
+    kl.restart()                                     # "Neu verbinden"
+    assert kl.observed()[3] == 8
+    kl.restart("Other Kid Board")
+    assert kl.observed() is None

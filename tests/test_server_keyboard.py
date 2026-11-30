@@ -88,9 +88,9 @@ class FakeKeyboard:
     def __init__(self, connected=False, seen=None, battery=None, name="ACME BK03"):
         self.connected, self.seen, self.battery, self.name = connected, seen, battery, name
 
-    def get_status(self):
-        return {"device_name": self.name, "connected": self.connected, "last_seen_at": self.seen,
-                "last_battery_level": self.battery}
+    def observed(self):
+        known = self.connected or self.seen is not None
+        return (self.name, self.connected, self.seen, self.battery) if known else None
 
 
 @pytest.fixture
@@ -137,6 +137,33 @@ def test_after_a_restart_the_listener_knows_it_and_nothing_is_written(seen, monk
     assert (s["last_seen_at"], s["last_battery_level"], s["battery_level"]) == (NOW, 9, None)
     server._keyboard_seen_tick({}, 100, NOW + 50_000)
     assert saves == []
+
+
+def test_a_switch_back_during_a_save_does_not_bring_the_old_keyboard_back(seen, monkeypatch):
+    """FUNK-123 review: A is kept, B is connected, the device goes back to A (asleep) while B is being kept."""
+    _, conf, saves = seen
+    conf["keyboard_seen"] = {"device": "Keyboard A", "at": NOW - 900, "battery": 12}
+    kl = KeyboardListener("Keyboard B", known=server._keyboard_known)
+    kl.start = lambda: None
+    kl._set_status(kl._gen, {"/dev/input/event1": object()}, {"/dev/input/event1"},
+                   {"/dev/input/event1": {"path": "/dev/input/event1", "name": "Keyboard B", "phys": "", "uniq": ""}})
+    real = kl.observed
+
+    def switched_after():
+        got = real()
+        kl.restart("Keyboard A")
+        return got
+
+    monkeypatch.setattr(kl, "observed", switched_after)
+    monkeypatch.setattr(server, "keyboard", kl)
+    state = {}
+    server._keyboard_seen_tick(state, 0, NOW)
+    assert saves[-1] == {"device": "Keyboard B", "at": NOW, "battery": None}
+    monkeypatch.setattr(kl, "observed", real)
+    assert kl.last_seen_at == NOW - 900                          # the page still says it about A
+    for i in range(60, 600, 60):
+        server._keyboard_seen_tick(state, i, NOW + i)
+    assert len(saves) == 1                                       # B stays the keyboard seen last
 
 
 @pytest.mark.parametrize("kept", [

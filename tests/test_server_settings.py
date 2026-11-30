@@ -107,14 +107,20 @@ def test_empty_texts_and_objects_are_allowed(env):
     assert env.st["keyboard_device"] == "" and env.st["mqtt"] == {"host": "neu"} and env.st["audio_normalize_lufs"] == -16.5
 
 
-def _page_inputs():
-    """[(tag name, attributes, the setting it edits)] of the page's inputs that are bound to a setting."""
+def _page():
     with open(os.path.join(os.path.dirname(__file__), "..", "static", "index.html"), encoding="utf-8") as f:
-        html = f.read()
-    out = []
+        return f.read()
+
+
+FEEDS = {"_suggestPrompt": "ai_prompts.suggest"}        # the editor's own copy, put into the settings when it is saved
+
+
+def _page_inputs():
+    """[(tag name, attributes, the setting it edits, its options)] of the page's inputs that edit a setting."""
+    html, out = _page(), []
     for m in re.finditer(r'<(input|textarea|select)\b((?:[^<>"]|"[^"]*")*)>', html):
         attrs = dict(re.findall(r'([\w:.@-]+)="([^"]*)"', m[2]))
-        bound = [v[9:] for k, v in attrs.items() if k.startswith("x-model") and v.startswith("settings.")]
+        bound = [FEEDS.get(v, v[9:]) for k, v in attrs.items() if k.startswith("x-model") and (v in FEEDS or v.startswith("settings."))]
         if bound:
             options = re.findall(r'<option value="([^"]*)"', html[m.end():html.index("</select>", m.end())]) if m[1] == "select" else []
             out.append((m[1], attrs, bound[0], options))
@@ -127,6 +133,9 @@ def test_no_input_of_the_page_gives_a_value_that_is_refused(env):
     paths = {path for _, _, path, _ in inputs}
     assert {"volume", "debounce_seconds", "battery_low_threshold", "audio_normalize_lufs", "keyboard_device", "pixoo_ip", "display_mode",
             "ai_prompts.sound", "ai_prompts.image", "ai_prompts.suggest", "ai_prompts.suggest_model"} <= paths
+    # nothing else on the page writes a setting: whatever does needs its own limit here
+    assert re.findall(r"\bsettings\.([\w.]+) = ", _page()) == list(FEEDS.values())
+    assert sum(path == "ai_prompts.suggest" for _, _, path, _ in inputs) == 2
     for tag, attrs, path, options in inputs:
         kind = attrs.get("type", tag)
         if kind == "range":             # always a number from min to max

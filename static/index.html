@@ -2513,12 +2513,12 @@
           <div class="ui-field">
             <label for="cost-cap">Tageslimit OpenRouter <span>Warnung, in $</span></label>
             <input id="cost-cap" type="number" inputmode="decimal" min="0" step="0.5" class="ui-inp" placeholder="kein Limit"
-                   x-effect="costShow($el, 'daily_cap_usd')" @change="costSet('daily_cap_usd', $el)" @blur="costShow($el, 'daily_cap_usd')">
+                   x-effect="costShow($el, 'daily_cap_usd')" @input="_costTyped++" @change="costSet('daily_cap_usd', $el)" @blur="costShow($el, 'daily_cap_usd')">
           </div>
           <div class="ui-field">
             <label for="cost-rate">ElevenLabs <span>$ je 1.000 Zeichen (Standardpreis, Flash zählt halb), optional</span></label>
             <input id="cost-rate" type="number" inputmode="decimal" min="0" step="0.01" class="ui-inp" placeholder="nur Zeichen zeigen"
-                   x-effect="costShow($el, 'elevenlabs_usd_per_1k_chars')" @change="costSet('elevenlabs_usd_per_1k_chars', $el)" @blur="costShow($el, 'elevenlabs_usd_per_1k_chars')">
+                   x-effect="costShow($el, 'elevenlabs_usd_per_1k_chars')" @input="_costTyped++" @change="costSet('elevenlabs_usd_per_1k_chars', $el)" @blur="costShow($el, 'elevenlabs_usd_per_1k_chars')">
           </div>
         </div>
       </section>
@@ -2747,7 +2747,7 @@
                   <summary><span x-html="ui.ic.pencil"></span>Anweisung für Vorschläge</summary>
                   <div class="inner">
                     <span class="ui-faint" style="font-size:12px">Platzhalter: <code>{letter}</code>, <code>{excluded}</code></span>
-                    <textarea class="ui-inp" rows="7" style="font-family:ui-monospace,Menlo,monospace;font-size:12px" x-model="_suggestPrompt" @focus="_suggestPrompt || (_suggestPrompt = settings.ai_prompts?.suggest || _defaultSuggestPrompt())" aria-label="Anweisung für Vorschläge"></textarea>
+                    <textarea class="ui-inp" rows="7" maxlength="8000" style="font-family:ui-monospace,Menlo,monospace;font-size:12px" x-model="_suggestPrompt" @focus="_suggestPrompt || (_suggestPrompt = settings.ai_prompts?.suggest || _defaultSuggestPrompt())" aria-label="Anweisung für Vorschläge"></textarea>
                     <div style="display:flex;gap:6px;flex-wrap:wrap">
                       <button type="button" class="ui-btn xs ui-btn-soft" @click="edRunSuggest(true)" :disabled="!(_suggestPrompt || '').trim()">Speichern &amp; vorschlagen</button>
                       <button type="button" class="ui-btn xs ui-btn-ghost" @click="_suggestPrompt = _defaultSuggestPrompt()">Standard</button>
@@ -3398,7 +3398,7 @@ function funkeykid() {
     waves: {}, durs: {}, _flat: Array.from({ length: 48 }, () => 0.08),
     toastUndo: false, _toastTimer: null,
     aiLogEntries: [],
-    costs: null, _costsSeq: 0, _costsT: null, _costQ: Promise.resolve(), _costSaving: {},      // FUNK-52
+    costs: null, _costsSeq: 0, _costsT: null, _costQ: Promise.resolve(), _costSaving: {}, _costTyped: 0,      // FUNK-52
     fill: null, _fillSeq: 0, fillAsk: false, fillBusy: false, fillHidden: '',   // FUNK-75; fillAsk: false | 'missing' | 'redo' (FUNK-87)
     outdated: null, _outdatedSeq: 0, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
     rel: { loading: false, error: '', data: null, sel: '', lang: 'de', fresh: [], copied: '', seq: 0 },  // FUNK-88
@@ -6765,10 +6765,11 @@ function funkeykid() {
         this.showToast('Nicht gespeichert: ' + no, 'error');
         return;
       }
+      const typed = this._costTyped;
       this._costSaving[key] = (this._costSaving[key] || 0) + 1;
       this._costQ = this._costQ.then(() => this._costWrite(key, v)).then(ok => {       // one at a time, in the order typed
         this._costSaving[key]--;
-        if (ok || input.value.trim() === raw) this.costShow(input, key, !ok);
+        this.costShow(input, key, !ok && typed === this._costTyped);
       });
       return this._costQ;
     },
@@ -6782,7 +6783,8 @@ function funkeykid() {
           this.showToast('Nicht gespeichert: ' + (d?.error || 'Fehler ' + r.status), 'error');
           return false;
         }
-        if (seq === this._costsSeq && this._okCosts(d)) this.costs = d;
+        if (!this._okCosts(d)) throw new Error('Antwort unvollständig');
+        if (seq === this._costsSeq) this.costs = d;
         this.showToast(v === null ? 'Entfernt' : 'Gespeichert ✓');
         return true;
       } catch (err) {

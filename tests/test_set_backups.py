@@ -319,6 +319,7 @@ def st(monkeypatch, tmp_path):
                         "cycle_index": {"A": 1}, "last_letter": "A", "keyboard": None, "display": None,
                         "SOUNDS_DIR": str(tmp_path / "sounds"), "IMAGES_DIR": str(tmp_path / "images")}.items():
         monkeypatch.setattr(server, name, value)
+    monkeypatch.setattr(server, "_issued_media_names", set())
     monkeypatch.setattr(server, "events", [], raising=False)
     monkeypatch.setattr(server, "sse_broadcast", lambda name, data: server.events.append((name, data)))
     return st

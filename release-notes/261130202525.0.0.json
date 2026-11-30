@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130202525.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T20:25:25Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-128",
+      "pill_en": "Keyboard pages follow",
+      "pill_de": "Tastatur-Seiten folgen",
+      "benefit_en": "Phone and computer show the same keyboard and key assignments, and a save that fails says so.",
+      "benefit_de": "Handy und Computer zeigen dieselbe Tastatur und Belegung, und ein fehlgeschlagenes Speichern wird gemeldet.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

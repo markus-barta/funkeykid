@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-30T05:47:41Z",
+  "generated_at": "2026-11-30T06:47:05Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261130054739.0.0.json",
+        "source": "release-notes/261130064703.0.0.json",
+        "snapshot_sha256": "5a9c9093f9a396e1c91a13a1e4345e0db0380a109a3c7e7c82cf7a111c1a5845",
+        "captured_at": "2026-11-30T06:47:03Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-120",
+            "pill_en": "Pages stay in step",
+            "pill_de": "Seiten im Gleichschritt",
+            "benefit_en": "Phone and desktop show the same settings: a change on one appears on the other by itself.",
+            "benefit_de": "Handy und Computer zeigen dieselben Einstellungen: Was auf dem einen geändert wird, erscheint von selbst auf dem anderen.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Pages stay in step",
+        "intro": ""
+      },
+      "version": "261130064703.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 56,
+      "state": "reserved",
+      "reserved_at": "2026-11-30T06:47:03Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Pages stay in step",
+      "tickets": [
+        "FUNK-120"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261130054739.0.0:release-notes/261130054739.0.0.json",
         "snapshot_sha256": "d5aaad56b6caba74197045630c4d9f6c2b9b34d8b58ba821de059676568969ac",
         "captured_at": "2026-11-30T05:47:39Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261130054739.0.0",
-      "tag": "",
+      "tag": "v261130054739.0.0",
       "release_channel": "stable",
       "release_sequence": 55,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-30T05:47:39Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-30T05:48:53Z",
       "published_at": null,
       "headline": "Volume limit",
       "tickets": [
         "FUNK-118"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "f91b59213cbb1c6f11fee76314f2d6dccfd8671a",
+          "subject": "feat: a limit for how loud the keys can make it (FUNK-118) (#62)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-118"
+          ],
+          "at": "2026-11-30T06:48:44+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-118",
+              "pill_en": "Volume limit",
+              "pill_de": "Grenze für Lauter",
+              "benefit_en": "Parents set how loud the keyboard's keys can make the toy, so hammering on plus no longer ends at full volume.",
+              "benefit_de": "Eltern legen fest, wie laut es die Tasten machen können: Wildes Drücken auf Plus endet nicht mehr bei voller Lautstärke.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "f91b59213cbb1c6f11fee76314f2d6dccfd8671a",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/f91b59213cbb1c6f11fee76314f2d6dccfd8671a",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -4050,7 +4122,7 @@
     }
   ],
   "pending": {
-    "base_version": "261130054739.0.0",
+    "base_version": "261130064703.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

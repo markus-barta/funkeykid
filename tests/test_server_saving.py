@@ -401,11 +401,25 @@ def test_a_limit_below_the_volume_lowers_it(st):
     st["volume"] = 80
     assert call(server.api_put_settings, Req({"volume_key_max": 60})) == (200, {"ok": True, "settings": {"volume_key_max": 60, "volume": 60}})
     assert on_disk()["volume"] == 60 and on_disk()["volume_key_max"] == 60
-    assert server.events == [("reload", None), ("volume", {"volume": 60})]
+    assert server.events == [("reload", None), ("settings", {"origin": ""}), ("volume", {"volume": 60})]
     server.events.clear()
     assert call(server.api_put_settings, Req({"volume_key_max": 70}))[1]["settings"] == {"volume_key_max": 70}
-    assert st["volume"] == 60 and server.events == [("reload", None)]
+    assert st["volume"] == 60 and server.events == [("reload", None), ("settings", {"origin": ""})]
     assert call(server.api_put_settings, Req({"volume_key_max": 40, "volume": 90}))[1]["settings"] == {"volume_key_max": 40, "volume": 90}
+
+
+@pytest.mark.parametrize("body", [{"volume": 30}, {"volume_key_max": 100}, {"debounce_seconds": 1}, {"random_sounds_enabled": True},
+                                  {"ai_prompts": {"sound": "Neu"}}, {"pixoo_ip": "10.0.0.1", "battery_low_threshold": 5}])
+def test_the_other_pages_are_told(st, monkeypatch, body):
+    """Only the page itself saw its change (FUNK-120)."""
+    req = Req(body)
+    req.headers = {"X-FK-Client": "page-1"}
+    assert call(server.api_put_settings, req)[0] == 200
+    assert [e for e in server.events if e[0] == "settings"] == [("settings", {"origin": "page-1"})]
+    server.events.clear()
+    assert call(server.api_put_settings, Req({"volume": "x"}))[0] == 400 and server.events == []
+    full_disk(monkeypatch)
+    assert call(server.api_put_settings, Req(body))[0] == 500 and server.events == []
 
 
 def test_a_limit_that_cannot_be_saved_lowers_nothing(st, monkeypatch):

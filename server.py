@@ -2154,6 +2154,7 @@ async def api_put_settings(request):
 
     def applied():
         _reload_runtime()
+        sse_broadcast("settings", {"origin": _origin(request)})      # the other pages read them again (FUNK-120)
         if lowered:
             with _settings_write_lock:          # the level of now: a key may have come meanwhile
                 sse_broadcast("volume", {"volume": settings.get("volume", 100)})
@@ -2904,10 +2905,14 @@ def _detach_jobs_for(set_id, letter, entry_id, kinds):
             j["target"] = None
 
 
+def _origin(request):
+    """The page that asked, as it names itself."""
+    return (request.headers.get("X-FK-Client", "") if request is not None and hasattr(request, "headers") else "")[:40]
+
+
 def _letter_changed(request, set_id, letter, entry_id=None):
     """Tell every page a letter changed; origin = the page that changed it (it ignores its own echo)."""
-    origin = (request.headers.get("X-FK-Client", "") if request is not None and hasattr(request, "headers") else "")[:40]
-    data = {"set_id": set_id, "letter": letter, "origin": origin}
+    data = {"set_id": set_id, "letter": letter, "origin": _origin(request)}
     if entry_id:
         data["entry_id"] = entry_id
     sse_broadcast("letter", data)

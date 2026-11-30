@@ -6177,7 +6177,8 @@ function funkeykid() {
         // FUNK-72: job ends and letter changes may have been missed while disconnected
         this.loadJobs().then(() => { for (const id of Object.keys(this.edJobs)) if (this.genJobs[id]) this._edJobEnded(this.genJobs[id]); });
         if (this.ed && !this.ed.loading) this._edRefreshSoon();
-        if (this._favGen > 1) this._setMoved(); else this._scheduleSetReload();      // reconnected: maybe another set by now (FUNK-117)
+        if (this._favGen > 1) this._setMoved();        // reconnected: maybe another set, other settings by now (FUNK-117)
+        else { this._scheduleSetReload(); this._setReload(); }      // what came between the load and now was not told (FUNK-120)
         this.loadFill();                     // FUNK-75: a fill run's steps may have been missed, or the server restarted
         this.loadVoiceLangs(); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
@@ -6232,6 +6233,11 @@ function funkeykid() {
         this._setRevN++; this._volN++;         // settings that are being loaded may be from before
         if (this.setOk) { this._setMark(); if (!this._setMine('volume')) this._setPut('volume', d.volume); }   // one edited here stays
         if (this.setOk) this._setReload();     // FUNK-111: the event can arrive after the answer to a newer write: ask what it is now
+      });
+      es.addEventListener('settings', (e) => {       // FUNK-120: another page changed some; what is edited here stays
+        if (JSON.parse(e.data).origin === FK_CLIENT) return;
+        this._setRevN++;                       // settings that are being loaded may be from before
+        if (this.setOk) this._setReload();
       });
       es.addEventListener('active_set', async (e) => {
         // set switched by the keyboard ("Nächstes Set") or another browser (FUNK-62)
@@ -7086,8 +7092,7 @@ function funkeykid() {
       this.setSaving = true;
       const volN = this._volN;
       try {
-        const res = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                                                   body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+        const res = await this._api('/api/settings', { method: 'PUT', json: body, signal: AbortSignal.timeout(15000) });
         const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
         if (!res.ok || !d?.ok) throw new Error(d?.error || 'Fehler ' + res.status);
         this._setMark();

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130064703.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T06:47:03Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-120",
+      "pill_en": "Pages stay in step",
+      "pill_de": "Seiten im Gleichschritt",
+      "benefit_en": "Phone and desktop show the same settings: a change on one appears on the other by itself.",
+      "benefit_de": "Handy und Computer zeigen dieselben Einstellungen: Was auf dem einen geändert wird, erscheint von selbst auf dem anderen.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

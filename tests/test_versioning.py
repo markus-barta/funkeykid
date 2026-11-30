@@ -302,6 +302,58 @@ def test_reserve_requires_completed_predecessors(tmp_path):
     assert res.returncode != 0 and "not a completed release" in (res.stderr + res.stdout)
 
 
+def _ledger(monkeypatch, tmp_path, script):
+    """release_ledger with a gh that is this shell script; returns (module, the calls of gh, the waits)."""
+    bindir = tmp_path / "gh-bin"
+    bindir.mkdir()
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    (bindir / "gh").write_text(f'#!/bin/sh\necho "$1 $2" >> "{calls}"\nN=$(grep -c . "{calls}")\n' + script)
+    (bindir / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.syspath_prepend(os.path.join(REPO, "scripts"))
+    import release_ledger
+    waits = []
+    monkeypatch.setattr(release_ledger, "time", type("T", (), {"sleep": staticmethod(waits.append)}), raising=False)
+    return release_ledger, lambda: calls.read_text().split("\n")[:-1], waits
+
+
+GOOD = FAKE_GH.split("\n", 2)[2]
+VIEW = """printf '{"isDraft": false, "assets": [{"name": "release-manifest.json"}]}\\n'"""
+
+
+@pytest.mark.parametrize("failing", [1, 2])
+def test_a_failed_gh_call_is_tried_again(monkeypatch, tmp_path, failing):
+    """One call of the 110 failed, and a good release was called incomplete (FUNK-119)."""
+    ledger, calls, waits = _ledger(monkeypatch, tmp_path, f'[ "$N" = "{failing}" ] && echo "HTTP 502" >&2 && exit 1\n' + GOOD)
+    assert ledger.release_completed("v261124195854.0.0", "261124195854.0.0") is True
+    assert len(calls()) == 3 and waits == [2]
+
+
+@pytest.mark.parametrize("what", ["release view", "release download"])
+def test_a_release_that_cannot_be_checked_is_not_called_incomplete(monkeypatch, tmp_path, what):
+    ledger, calls, waits = _ledger(monkeypatch, tmp_path, f'[ "$1 $2" = "{what}" ] && echo "error connecting to api.github.com" >&2 && exit 1\n' + GOOD)
+    with pytest.raises(ledger.LedgerError) as e:
+        ledger.require_completed([{"version": "261124195854.0.0"}])
+    assert str(e.value) == ("v261124195854.0.0 could not be checked (gh: error connecting to api.github.com). "
+                            "This says nothing about that release: try again")
+    assert calls().count(what) == 2 and waits == [2]
+
+
+@pytest.mark.parametrize("script", [
+    'echo "release not found" >&2; exit 1\n',
+    'printf \'{"isDraft": true, "assets": [{"name": "release-manifest.json"}]}\\n\'\n',
+    'printf \'{"isDraft": false, "assets": []}\\n\'\n',
+    f'[ "$2" = view ] && {VIEW} && exit 0\nwhile [ $# -gt 0 ]; do [ "$1" = "-D" ] && dir="$2"; shift; done; echo broken > "$dir/release-manifest.json"\n',
+    f'[ "$2" = view ] && {VIEW} && exit 0\nwhile [ $# -gt 0 ]; do [ "$1" = "-D" ] && dir="$2"; shift; done; echo \'{{"version": "other", "artifacts": [1]}}\' > "$dir/release-manifest.json"\n',
+    f'[ "$2" = view ] && {VIEW} && exit 0\nwhile [ $# -gt 0 ]; do [ "$1" = "-D" ] && dir="$2"; shift; done; echo \'{{"version": "261124195854.0.0", "artifacts": []}}\' > "$dir/release-manifest.json"\n'])
+def test_an_incomplete_release_is_called_so(monkeypatch, tmp_path, script):
+    ledger, calls, waits = _ledger(monkeypatch, tmp_path, script)
+    with pytest.raises(ledger.LedgerError, match="not a completed release"):
+        ledger.require_completed([{"version": "261124195854.0.0"}])
+    assert waits == []
+
+
 def test_history_check_requires_the_ledger_reservation(tmp_path):
     origin = _sandbox(tmp_path, _record())                    # no reservation tag
     repo = _clone(origin, tmp_path / "a")

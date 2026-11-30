@@ -319,6 +319,114 @@ def test_mute_goes_to_zero_and_back(st, monkeypatch):
     assert server.current_volume == 50                 # nothing muted: a volume that can be heard
 
 
+# ── the limit for the keys (FUNK-118) ────────────────────────────────────────
+
+def plus(n=1):
+    for _ in range(n):
+        server.change_volume(10)
+    return server.current_volume
+
+
+def test_no_key_makes_it_louder_than_the_limit(st, monkeypatch):
+    st["volume_key_max"] = 70
+    assert [plus() for _ in range(4)] == [60, 70, 70, 70]
+    assert server.current_volume == st["volume"] == on_disk()["volume"] == 70
+    server.change_volume(-30)
+    assert server.current_volume == 40
+    server._KEYMAP_FUNCS["volup"]()
+    assert server.current_volume == 50
+    st["volume_key_max"] = 55
+    assert plus() == 55 and plus() == 55
+
+
+def test_without_a_limit_a_key_goes_up_to_100(st):
+    assert plus(7) == 100 == on_disk()["volume"]
+
+
+@pytest.mark.parametrize("stored", [None, "70", 70.0, True, 0, -5, 9, 101, [], {}])
+def test_a_damaged_limit_is_none(st, stored):
+    st["volume_key_max"] = stored
+    assert plus(7) == 100
+    d = call(server.api_get_settings, Req())[1]         # and the page shows none
+    assert d["volume_key_max"] == 100 and d["volume"] == 100 and st["volume_key_max"] == stored
+
+
+def test_the_page_is_given_the_limit_that_counts(st):
+    assert call(server.api_get_settings, Req())[1]["volume_key_max"] == 100 and "volume_key_max" not in st
+    st["volume_key_max"] = 70
+    assert call(server.api_get_settings, Req())[1] == {**st, "volume_key_max": 70}
+
+
+def test_a_volume_above_the_limit_stays_until_a_key_lowers_it(st):
+    st["volume_key_max"] = 60
+    assert call(server.api_put_settings, Req({"volume": 90}))[0] == 200
+    server.current_volume = 90                          # (_reload_runtime is stubbed here)
+    assert plus(3) == 90
+    server.change_volume(-10)
+    assert server.current_volume == 80 and plus() == 80
+    server.change_volume(-30)
+    assert server.current_volume == 50 and plus(3) == 60
+
+
+def test_mute_comes_back_no_louder_than_the_limit(st, monkeypatch):
+    monkeypatch.setattr(server, "_muted_from", None)
+    monkeypatch.setattr(server, "stop_all_sounds", lambda: None)
+    st["volume"] = server.current_volume = 80
+    server._toggle_mute()
+    st["volume_key_max"] = 60                           # set while it is muted
+    server._toggle_mute()
+    assert server.current_volume == 60 == on_disk()["volume"]
+    st["volume_key_max"] = 30
+    server.change_volume(-100)
+    server._toggle_mute()                               # nothing muted: else 50
+    assert server.current_volume == 30
+
+
+def test_plus_at_the_limit_writes_nothing_and_is_shown(st, monkeypatch):
+    shown, saved = [], []
+
+    class Display:
+        def publish_volume(self, v):
+            shown.append(v)
+    monkeypatch.setattr(server, "display", Display())
+    st["volume_key_max"] = 50
+    monkeypatch.setattr(server, "save_settings", lambda: saved.append(1))
+    server.events.clear()
+    assert plus(3) == 50 and saved == [] and shown == [50] * 3 and server.events == [("volume", {"volume": 50})] * 3
+    server.change_volume(-10)
+    assert saved == [1]
+
+
+def test_a_limit_below_the_volume_lowers_it(st):
+    st["volume"] = 80
+    assert call(server.api_put_settings, Req({"volume_key_max": 60})) == (200, {"ok": True, "settings": {"volume_key_max": 60, "volume": 60}})
+    assert on_disk()["volume"] == 60 and on_disk()["volume_key_max"] == 60
+    assert server.events == [("reload", None), ("volume", {"volume": 60})]
+    server.events.clear()
+    assert call(server.api_put_settings, Req({"volume_key_max": 70}))[1]["settings"] == {"volume_key_max": 70}
+    assert st["volume"] == 60 and server.events == [("reload", None)]
+    assert call(server.api_put_settings, Req({"volume_key_max": 40, "volume": 90}))[1]["settings"] == {"volume_key_max": 40, "volume": 90}
+
+
+def test_a_limit_that_cannot_be_saved_lowers_nothing(st, monkeypatch):
+    before = json.dumps(st)
+    full_disk(monkeypatch)
+    assert call(server.api_put_settings, Req({"volume_key_max": 20}))[0] == 500
+    assert json.dumps(st) == before and server.events == []
+
+
+@pytest.mark.parametrize("volume", ["80", None, {}])
+def test_a_limit_with_a_damaged_volume(st, volume):
+    st["volume"] = volume
+    assert call(server.api_put_settings, Req({"volume_key_max": 60}))[0] == 200 and st["volume_key_max"] == 60
+
+
+@pytest.mark.parametrize("limit", [0, 9, 101, -1, "60", True, None, [], {}])
+def test_a_limit_that_is_none_is_refused(st, limit):
+    status, d = call(server.api_put_settings, Req({"volume_key_max": limit}))
+    assert status == 400 and "Lauter-Taste" in d["error"] and "volume_key_max" not in st
+
+
 # ── reading ──────────────────────────────────────────────────────────────────
 
 def test_a_set_and_a_letter_open_while_nothing_can_be_saved(st, monkeypatch):

@@ -196,6 +196,10 @@ LAYOUTS = {
 5. Battery: the kernel HID battery (`/sys/class/power_supply/hid-<addr>-battery`) first, then BlueZ `Battery Percentage` from `bluetoothctl info`. It is refreshed on connect and every 60 s. `null` when the keyboard reports nothing.
 6. Low-battery warning: `settings.battery_low_threshold` (percent, default 20, 0 = off), set in the Settings tab. Rechargeable NiMH cells (1.2 V) report low levels early, so lower the threshold for them. Drives the UI badge and `battery_low` on MQTT.
 
+### Volume limit for the keys (FUNK-118)
+
+`settings.volume_key_max` (10–100, default 100 = none; Einstellungen → Ton, "Lauter-Taste höchstens"): `_set_volume`, the one way a key changes the volume (plus, the function "Lauter", mute coming back), never goes above it. A volume above it, set on the page, stays until a key lowers it. `PUT /api/settings` with a limit below the present volume, and without a volume of its own, lowers the volume to it in the same save and sends the SSE event `volume`. A key that changes nothing writes nothing. A damaged stored value counts as no limit; `GET /api/settings` always gives the limit that counts.
+
 ### Startup Grace Period
 
 3 seconds after container start, all keypresses are ignored. Prevents stale BT events from triggering sounds during container restart/weekly update.

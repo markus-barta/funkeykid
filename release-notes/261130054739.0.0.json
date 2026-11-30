@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130054739.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T05:47:39Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-118",
+      "pill_en": "Volume limit",
+      "pill_de": "Grenze für Lauter",
+      "benefit_en": "Parents set how loud the keyboard's keys can make the toy, so hammering on plus no longer ends at full volume.",
+      "benefit_de": "Eltern legen fest, wie laut es die Tasten machen können: Wildes Drücken auf Plus endet nicht mehr bei voller Lautstärke.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

@@ -81,7 +81,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 | `↑` / `↓` | Jump to the previous / next letter's first entry |
 | `ENTER` | Repeat what was heard last: word, number, key sound or random sound |
 | `SPACE` | Stop all sounds |
-| `+` / `−` | Volume up / down (10 % steps) — publishes VU-meter overlay to the Pixoo |
+| `+` / `−` | Volume up / down (10 % steps, up to the parents' limit) — publishes VU-meter overlay to the Pixoo |
 | `TAB` | Toggle favorite for the word heard last |
 | `SHIFT + 0–9` | Play the active set's 1st … 10th favorite (shown on the Letters page) |
 

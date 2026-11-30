@@ -231,6 +231,7 @@
       --rounded-box: 1rem; --rounded-btn: 0.7rem; --rounded-badge: 1.9rem; --tab-radius: 0.6rem;
     }
     html, body { background: var(--ui-bg); }
+    body.bg-base-200 { background: #171b21; }   /* the theme's own value: without oklch() and on a light system DaisyUI falls back to a light one (FUNK-121) */
     body { font-family: var(--ui-font); color: var(--ui-tx); -webkit-font-smoothing: antialiased; }
     .ui-muted { color: var(--ui-tx2); } .ui-faint { color: var(--ui-tx3); } .num { font-variant-numeric: tabular-nums; }
     .ui-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

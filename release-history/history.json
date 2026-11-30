@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-30T00:59:11Z",
+  "generated_at": "2026-11-30T01:10:28Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261130005909.0.0.json",
+        "source": "release-notes/261130011025.0.0.json",
+        "snapshot_sha256": "465a791e1be07a0496a3b06e4ff6969180f10d02e1c82153b99a86fba44d5f72",
+        "captured_at": "2026-11-30T01:10:25Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-115",
+            "pill_en": "Private set states",
+            "pill_de": "Stände nur für Funkeykid",
+            "benefit_en": "The earlier states of the sets can be read on the server only by funkeykid itself.",
+            "benefit_de": "Die früheren Stände der Sets kann auf dem Server nur Funkeykid selbst lesen.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Private set states",
+        "intro": ""
+      },
+      "version": "261130011025.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 52,
+      "state": "reserved",
+      "reserved_at": "2026-11-30T01:10:25Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Private set states",
+      "tickets": [
+        "FUNK-115"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261130005909.0.0:release-notes/261130005909.0.0.json",
         "snapshot_sha256": "d8478ea6ad91b44439318cdfef635a67b2f2499a19f49a3338fdbe6c56e6e944",
         "captured_at": "2026-11-30T00:59:09Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261130005909.0.0",
-      "tag": "",
+      "tag": "v261130005909.0.0",
       "release_channel": "stable",
       "release_sequence": 51,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-30T00:59:09Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-30T01:00:43Z",
       "published_at": null,
       "headline": "Bring sets back",
       "tickets": [
         "FUNK-114"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "343169b968cdbeed6f6c80bd81961ee0b9540cef",
+          "subject": "feat: earlier states of the sets are kept, and a set can be brought back (FUNK-114) (#58)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-114"
+          ],
+          "at": "2026-11-30T02:00:33+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-114",
+              "pill_en": "Bring sets back",
+              "pill_de": "Sets zurückholen",
+              "benefit_en": "A deleted set or a wrong edit noticed the next day can be taken back: funkeykid keeps earlier states of the sets, and the Sets page brings one back next to the current one.",
+              "benefit_de": "Ein gelöschtes Set oder eine falsche Änderung von gestern lässt sich zurückholen: Funkeykid hebt frühere Stände der Sets auf, und die Seite Sets legt einen davon neben das heutige Set.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "343169b968cdbeed6f6c80bd81961ee0b9540cef",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/343169b968cdbeed6f6c80bd81961ee0b9540cef",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -3762,7 +3834,7 @@
     }
   ],
   "pending": {
-    "base_version": "261130005909.0.0",
+    "base_version": "261130011025.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

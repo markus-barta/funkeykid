@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import threading
 import time
 
@@ -125,11 +126,21 @@ class SetBackups:
                 return None
             ms = max(int(self._now() * 1000), files[0][0] + 1 if files else 0)     # the newest, whatever the clock did
             name = f"sets-{ms:013d}-{why}.json"
+            self._private()
             payload = json.dumps({"at": ms / 1000, "why": why, "active_set": active, "sets": sets}, ensure_ascii=True)
             atomicwrite.replace(os.path.join(self.folder, name), payload.encode("ascii"))
             self._newest = (name, digest)
             self._prune()
             return str(ms)
+
+    def _private(self):
+        """The folder is there, for this user only (FUNK-115)."""
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        try:
+            if stat.S_IMODE(os.stat(self.folder).st_mode) != 0o700:
+                os.chmod(self.folder, 0o700)
+        except OSError as e:
+            self._log(f"[sets] {self.folder} cannot be made private: {e}", flush=True)
 
     def _newest_digest(self, files):
         name = files[0][2]
@@ -208,7 +219,7 @@ class SetBackups:
                     try:
                         sums[sid] = summary(self._normalize(s))
                     except Exception as e:      # a set the page could not show either
-                        self._log(f"[sets] kept state {name}: set {sid} is damaged: {e}", flush=True)
+                        self._log(f"[sets] kept state {name}: set {sid} is damaged ({type(e).__name__})", flush=True)
                         damaged = True
                 st = {"id": str(ms), "at": ms / 1000, "why": why, "sets": sums, "damaged": damaged}
                 with self._lock:

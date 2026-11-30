@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130011025.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T01:10:25Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-115",
+      "pill_en": "Private set states",
+      "pill_de": "Stände nur für Funkeykid",
+      "benefit_en": "The earlier states of the sets can be read on the server only by funkeykid itself.",
+      "benefit_de": "Die früheren Stände der Sets kann auf dem Server nur Funkeykid selbst lesen.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

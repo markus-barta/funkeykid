@@ -6776,11 +6776,11 @@ function funkeykid() {
       } catch {}
     },
     // A request keeps its row (FUNK-125): its key is its time and what it says, not its place in the list. Requests
-    // of the same moment are numbered in their order, the same by event and by a read.
+    // that are the same in all of it are only numbered: which is which makes no difference.
     _aiLogAdd(list, e) {
-      const base = [e.timestamp, e.action, e.status].join('|');
+      const base = JSON.stringify([e.timestamp, e.action, e.status, e.model, e.prompt, e.response]);
       let k = base;
-      for (let n = 2; list.some(x => x.k === k); n++) k = base + '|' + n;
+      for (let n = 2; list.some(x => x.k === k); n++) k = base + n;
       list.unshift({ ...e, k });
     },
     async loadIntegrations() {

@@ -88,6 +88,16 @@ def test_a_row_is_keyed_by_its_place_only_where_places_do_not_move():
     with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
         html = f.read()
     by_place = set()
-    for loop in re.findall(r'x-for="([^"]*)" :key="(?:i|wi|idx|index)"', html):
-        by_place.add(loop.split(" in ", 1)[1].strip())
-    assert by_place <= {"(diag.logs||[])", "p.shape", "4", "16", "wave(e.tracks[k].file)", "wave(row.f)"}, by_place
+    for tag in re.findall(r'<template(?:[^<>"]|"[^"]*")*>', html):
+        loop, key = (re.search(r'\s' + attr + r'="([^"]*)"', tag) for attr in ("x-for", "(?:x-bind)?:key"))
+        if not loop:
+            continue
+        names, items = (x.strip() for x in loop[1].split(" in ", 1))
+        names = [n.strip() for n in names.strip("()").split(",")]
+        place = names[1] if len(names) > 1 else names[0] if items.isdigit() else None      # "i in 4": a number
+        if key is None or key[1].strip() in (place, "$index"):
+            by_place.add(items)
+    objects = {"sets", "(diag.bluetooth||{})", "quiz.options.modes", "kb.languages", "kb.families"}      # the key is an id
+    lists = {"(diag.logs||[])", "dashRows", "p.shape", "fileUses(f).slice(0, 4)", "fileUses(f).slice(0, 2)", "4", "16",
+             "wave(e.tracks[k].file)", "wave(row.f)"}
+    assert by_place == objects | lists, by_place ^ (objects | lists)

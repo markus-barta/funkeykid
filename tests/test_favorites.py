@@ -201,6 +201,36 @@ def test_undos_of_two_pages_keep_the_order(st, away, back):
     assert words(st) == ["ant", "Affe", "Ball", "Auto"]
 
 
+def test_a_word_marked_anew_has_its_own_place(st):
+    three(st)
+    put("Affe", on=False, op="one")                     # page 1
+    put("Affe", op="two")                               # page 2 marks it again, and takes it away
+    put("Affe", on=False, op="three")
+    assert put("Affe", op="u1", undo="one")[1]["changed"] and words(st) == ["ant", "Affe", "Ball", "Auto"]
+    assert put("Affe", op="u3", undo="three")[1]["changed"] is False
+    put("Affe", on=False, op="four")
+    assert put("Affe", op="u4", undo="three")[1]["changed"] and words(st) == ["ant", "Ball", "Auto", "Affe"]
+
+
+def test_no_new_set_inherits_a_deleted_sets_favorites(st):
+    def create(**body):
+        r = asyncio.run(server._save_errors(Req(body), server.api_create_set))
+        return r.status, json.loads(r.body)
+    put("Affe")
+    assert create(name="Kopie", duplicate_from="eins")[1]["id"] == "kopie"
+    assert asyncio.run(server._save_errors(Req(None, "eins"), server.api_delete_set)).status == 200
+    assert create(id="eins", name="Eins", duplicate_from="kopie")[0] == 409
+    assert create(name="Eins", duplicate_from="kopie")[1]["id"] == "eins-2"
+    assert words(st) == ["Affe"]
+    row = json.loads(asyncio.run(server.api_set_backups(Req())).body)["rows"][0]
+    req = Req({"set": "eins"})
+    req.match_info = {"state_id": row["id"]}
+    assert asyncio.run(server._save_errors(req, server.api_set_backup_restore)).status == 200
+    st["active_set"] = "eins"
+    server._new_place()
+    assert keys() == ["Affe"]
+
+
 def test_the_order_remembered_is_bounded(st, monkeypatch):
     monkeypatch.setattr(server, "FAVORITES_KEPT", 3)
     st["sets"]["eins"]["letters"]["A"]["entries"] = [entry(f"A{n}") for n in range(20)]

@@ -1743,7 +1743,8 @@ _fav_rev = 0                # a page takes the newest snapshot
 _fav_ops = {}               # a page's change by its id: {"key", "on", "changed", "was"}; a retry answers the same, an undo names it
 FAV_OPS_KEPT = 300
 _fav_made = {}              # which of them made a favorite what it is now: {key: op}
-_fav_order = {}             # set → its favorites' keys in order, with those taken away since the start: an undo puts them back there
+_fav_order = {}             # set → its favorites in order, with those taken away since the start: an undo puts one back there.
+                            # The very dicts of the list: a word marked anew is another one, with a place of its own
 
 
 def _favorites():
@@ -1771,27 +1772,21 @@ def _favorites_there(set_id, cfg):
 def _fav_line(set_id):
     """A set's order. Looked at before every change, so that a favorite taken away keeps its place in it."""
     line = _fav_order.setdefault(set_id, [])
-    there = [_fav_key(f) for f in _favorites() if f["set"] == set_id]
-    line.extend(k for k in there if k not in line)
-    for k in [k for k in line if k not in there][:max(0, len(line) - 2 * FAVORITES_KEPT)]:
-        line.remove(k)
+    there = [f for f in _favorites() if f["set"] == set_id]
+    line.extend(f for f in there if not any(f is x for x in line))
+    away = [f for f in line if not any(f is x for x in there)]
+    for f in away[:max(0, len(line) - 2 * FAVORITES_KEPT)]:
+        del line[next(i for i, x in enumerate(line) if x is f)]
     return line
-
-
-def _fav_last(fav):
-    """Marked anew: the last of its set."""
-    line = _fav_line(fav["set"])
-    line.remove(_fav_key(fav))
-    line.append(_fav_key(fav))
 
 
 def _favorites_with(fav, back=False):
     """The list with this one more: the last one, or (back) where it was."""
     favs = list(_favorites())
     n, line = len(favs), _fav_line(fav["set"])
-    if back and _fav_key(fav) in line:
-        after = line[line.index(_fav_key(fav)):]
-        n = next((i for i, f in enumerate(favs) if _fav_key(f) in after), n)
+    place = next((i for i, x in enumerate(line) if x is fav), None) if back else None
+    if place is not None:
+        n = next((i for i, f in enumerate(favs) if any(f is x for x in line[place:])), n)
     favs.insert(n, fav)
     sets = settings.get("sets", {})
     for f in [f for f in favs if f is not fav and not (f["set"] in sets and _fav_word(sets[f["set"]], f))]:
@@ -1840,8 +1835,6 @@ def _toggle_favorite():
             _say("!", f"Max {FAVORITES_MAX} Favoriten")
             return
         _keep(favorites=_favorites_with(fav) if on else rest)
-        if on:
-            _fav_last(fav)
         _fav_made.pop(_fav_key(fav), None)      # no page's change any more
         _tell_favorites()
         _say("★", f"{name}: Favorit {n}" if on else f"{name}: kein Favorit mehr")
@@ -1949,7 +1942,7 @@ async def api_put_favorite(request):
                 if undo is not None and _fav_made.get(key) != undo:
                     done["changed"] = False             # somebody marked it anew since
             if done["changed"]:
-                with _saving("favorites", after=lambda: _fav_changed(op, done, fav if on and not undone else None)):
+                with _saving("favorites", after=lambda: _fav_changed(op, done)):
                     settings["favorites"] = new
                 if undone:
                     undone["changed"] = False           # taken back once
@@ -1958,10 +1951,8 @@ async def api_put_favorite(request):
         return web.json_response({"ok": True, "changed": done["changed"], **_fav_snapshot()})
 
 
-def _fav_changed(op, done, last):
+def _fav_changed(op, done):
     """A page's change stands."""
-    if last:
-        _fav_last(last)
     if done["on"] and op:
         _fav_made[done["key"]] = op
     else:
@@ -2210,7 +2201,7 @@ async def api_create_set(request):
     if set_id is not None:
         if not isinstance(set_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", set_id):
             return web.json_response({"error": "id: lower-case letters, digits and -"}, status=400)
-        if set_id in sets:
+        if set_id in sets or any(f["set"] == set_id for f in _favorites()):
             return web.json_response({"error": f"set {set_id} exists"}, status=409)
     else:
         set_id = _new_set_id(data.get("name") or "new-set", sets)
@@ -2516,10 +2507,12 @@ def _export_copy(set_data):
 
 
 def _new_set_id(name, sets):
-    """A free, URL-safe set id for a new or imported set."""
+    """A free, URL-safe set id for a new or imported set. Not one a favorite of a deleted set still names: a copy
+    has the same words' ids (FUNK-117)."""
     base = re.sub(r"[^a-z0-9-]+", "-", _slugify(name)).strip("-") or "set"
     sid, n = base, 2
-    while sid in sets:
+    taken = set(sets) | {f["set"] for f in _favorites()}
+    while sid in taken:
         sid, n = f"{base}-{n}", n + 1
     return sid
 

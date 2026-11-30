@@ -7149,7 +7149,7 @@ function funkeykid() {
           this._setShown = read;
           this.activeSet = data;
           this.statesFresh();
-        } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(wait * 2, 30000)); }     // FUNK-111: not shown as saved until a read works
+        } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(Math.max(wait, 400) * 2, 30000)); }     // FUNK-111: not shown as saved until a read works
       }, wait);
     },
     async stopAll() {

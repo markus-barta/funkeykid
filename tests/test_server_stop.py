@@ -110,6 +110,16 @@ def test_normalizing_everything_runs_once_at_a_time(server, monkeypatch, tmp_pat
         time.sleep(0.02)
     assert ends == [(1, False)] * 3
 
+    # no thread for it: refused, and the next one can run
+    class NoThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(server, "threading", type("T", (), {"Thread": NoThread}))
+    assert press() == (500, {"error": "Das Angleichen konnte nicht starten"}) and not running()
+
 
 def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch):
     import urllib.request

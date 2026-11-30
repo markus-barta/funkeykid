@@ -7481,12 +7481,15 @@ function funkeykid() {
     // is a gen_update about the wizard's sound or image job? Only by job id: an event that comes
     // before the id is known is read from genJobs once the response arrives (startGenWizard)
 
-    async _normAllRead() {                    // whether it runs now; what an event said meanwhile is newer
+    async _normAllRead(wait = 5000) {         // whether it runs now; a later read, and what an event said meanwhile, are newer
       clearTimeout(this._normAllTimer);
-      const n = this._normAllN;
+      const n = ++this._normAllN;
       const r = await this._call('/api/sounds/normalize-all', {}, { ok: d => typeof d.running === 'boolean' });
       if (n !== this._normAllN) return;
-      if (!r.answered) { this._normAllTimer = setTimeout(() => this._normAllRead(), 5000); return; }
+      if (!r.ok && r.status !== 404 && r.status !== 405) {     // not known: as it was, until a read works (404, 405: a server from before this)
+        this._normAllTimer = setTimeout(() => this._normAllRead(Math.min(wait * 2, 30000)), wait);
+        return;
+      }
       this._normAllBusy = r.ok && r.d.running;
       if (!this._normAllBusy) this._normAllStatus = '';
       else if (!this._normAllStatus || this._normAllStatus === 'startet…') this._normAllStatus = 'läuft …';

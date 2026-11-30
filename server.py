@@ -3609,7 +3609,12 @@ async def api_normalize_all_sounds(request):
                 sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error"})
         return {"total": total, "done": done, "skipped": skipped, "failed": failed}
 
-    threading.Thread(target=_run, daemon=True).start()
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except RuntimeError as e:
+        _normalize_all_lock.release()
+        print(f"[norm] batch not started: {e}", flush=True)
+        return web.json_response({"error": "Das Angleichen konnte nicht starten"}, status=500)
     return web.json_response({"ok": True, "message": "Normalisierung läuft — siehe SSE normalize_progress."})
 
 

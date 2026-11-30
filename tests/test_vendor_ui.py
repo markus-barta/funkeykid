@@ -80,3 +80,14 @@ def test_no_hidden_element_has_a_style_text():
     both = [(t, m[1]) for t in tags if re.search(r'\sx-show=', t) for m in [re.search(r'\s(?:x-bind)?:style="([^"]*)"', t)] if m]
     assert len(both) >= 3           # the battery texts: the search finds them
     assert [t for t, style in both if not style.strip().startswith("{")] == []
+
+
+def test_a_row_is_keyed_by_its_place_only_where_places_do_not_move():
+    """With the place as key, a new first row hands every row's state (an opened <details>, what x-show hid) to another
+    entry (FUNK-125). These lists are drawn as a whole or never grow in front."""
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    by_place = set()
+    for loop in re.findall(r'x-for="([^"]*)" :key="(?:i|wi|idx|index)"', html):
+        by_place.add(loop.split(" in ", 1)[1].strip())
+    assert by_place <= {"(diag.logs||[])", "p.shape", "4", "16", "wave(e.tracks[k].file)", "wave(row.f)"}, by_place

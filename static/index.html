@@ -762,7 +762,9 @@
     .ui-listen small button { color: #b9b0ff; text-decoration: underline; background: none; border: 0; padding: 0; cursor: pointer; font-size: 12px; }
     .ui-slots { display: flex; flex-direction: column; gap: 12px; }
     .ui-slot { padding: 14px 16px; }
-    .ui-slot.off { opacity: .62; }
+    .ui-slot.off { background: transparent; border-style: dashed; }          /* its texts stay readable (FUNK-125) */
+    .ui-slot.off .ui-kind, .ui-slot.off .ui-wave { opacity: .5; }
+    .ui-slot.off h4 { color: var(--ui-tx2); }
     .ui-slot-h { display: flex; align-items: center; gap: 10px; }
     .ui-kind { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; }
     .ui-kind.fx { background: rgba(255,159,67,.14); color: var(--ui-fx); } .ui-kind.de { background: rgba(62,207,142,.14); color: var(--ui-de); }
@@ -980,7 +982,7 @@
     </section>
   </aside>
 
-  <div class="ui-main">
+  <main class="ui-main">
     <!-- phone: brand + keyboard state; the navigation is the bar at the bottom -->
     <div class="ui-mtop">
       <div class="ui-logo" aria-hidden="true">f</div><b class="ui-brandtxt">funkeykid</b>
@@ -1447,8 +1449,8 @@
               </div>
               <div class="overflow-x-auto" x-show="dashTop().length">
                 <table class="table table-sm dash-table">
-                  <thead><tr><th class="w-8 dash-hide-sm">#</th><th>Taste</th><th class="text-right">Gedrückt</th><th class="dash-hide-sm w-1/3"></th>
-                    <th class="text-right">Quiz</th><th class="text-right">1. Versuch</th><th></th></tr></thead>
+                  <thead><tr><th class="w-8 dash-hide-sm">#</th><th>Taste</th><th class="text-right">Gedrückt</th><th class="dash-hide-sm w-1/3"><span class="ui-sr">Anteil</span></th>
+                    <th class="text-right">Quiz</th><th class="text-right">1. Versuch</th><th><span class="ui-sr">Gelernt</span></th></tr></thead>
                   <tbody>
                     <template x-for="(row, i) in dashTop()" :key="row.k">
                       <tr>
@@ -2532,7 +2534,7 @@
             <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadAiLog()">Aktualisieren</button>
           </div>
           <div class="overflow-y-auto max-h-70vh space-y-2">
-            <template x-for="(log, i) in aiLogEntries" :key="i">
+            <template x-for="log in aiLogEntries" :key="log.k">
               <div class="rounded bg-base-200 p-2 text-xs">
                 <div class="flex items-center gap-2 mb-1 ui-ailog-h">
                   <span class="ui-badge"
@@ -2540,7 +2542,7 @@
                         x-text="aiStatusLabel(log.status)" :title="log.status"></span>
                   <span class="font-semibold" x-text="aiActionLabel(log.action)" :title="log.action"></span>
                   <span class="ui-ailog-model" x-text="log.model"></span>
-                  <span class="ui-badge" x-show="log.cost_usd != null || log.chars" x-text="log.cost_usd != null ? costUsd(log.cost_usd) : log.chars + ' Zeichen'"></span>
+                  <span class="ui-badge" x-show="log.cost_usd != null || log.chars" x-text="log.cost_usd != null ? costUsd(log.cost_usd) : log.chars ? log.chars + ' Zeichen' : ''"></span>
                   <span class="ml-auto ui-ailog-time" x-text="aiLogTime(log.timestamp)" :title="new Date(log.timestamp * 1000).toLocaleString('de-AT')"></span>
                 </div>
                 <details>
@@ -2590,7 +2592,7 @@
       <span style="font-variant-numeric:tabular-nums" x-text="appBuild && appBuild !== 'dev' ? '#' + appBuild.substring(0, 7) : 'dev'"></span>
     </a>
   </footer>
-  </div><!-- /ui-main -->
+  </main><!-- /ui-main -->
   </div><!-- /ui-shell -->
   <script type="module">
     // INSPR CalVer3 version display (FUNK-60). One thin adapter around the shared
@@ -2764,7 +2766,7 @@
             </aside>
 
             <!-- detail -->
-            <main class="ui-detail" x-show="!edCur()">
+            <div class="ui-detail" x-show="!edCur()">
               <div class="ui-empty-detail" x-show="ed.loading && ed.loadError">
                 <div class="ic" x-html="ui.ic.alert"></div>
                 <h2>Konnte nicht laden</h2>
@@ -2776,8 +2778,8 @@
                 <h2 x-text="'Noch keine Wörter für ' + ed.L"></h2>
                 <p>Schreib links ein Wort oder lass dir eins vorschlagen. Bild, Geräusch und Stimme erzeugst du danach mit einem Klick.</p>
               </div>
-            </main>
-            <main class="ui-detail" x-show="edCur()">
+            </div>
+            <div class="ui-detail" x-show="edCur()">
               <template x-if="edCur()">
                 <div x-data="{ e: null }" x-effect="e = edCur()">
                   <template x-if="e">
@@ -3058,7 +3060,7 @@
                   </template>
                 </div>
               </template>
-            </main>
+            </div>
           </div>
         </div>
       </template>
@@ -6347,8 +6349,7 @@ function funkeykid() {
       es.addEventListener('voices', () => { this.loadVoiceLangs(); this.loadOutdated(); });
       es.addEventListener('ai_costs', () => this._costsSoon());          // FUNK-52: every paid call, the limit or the rate
       es.addEventListener('ai_log', (e) => {
-        const d = JSON.parse(e.data);
-        this.aiLogEntries.unshift(d);
+        this._aiLogAdd(this.aiLogEntries, JSON.parse(e.data));
         if (this.aiLogEntries.length > 200) this.aiLogEntries.pop();      // FUNK-90: as many as the server keeps
       });
       es.addEventListener('normalize_progress', (e) => {
@@ -6768,7 +6769,19 @@ function funkeykid() {
       try { return new Date(m + '-01T00:00:00Z').toLocaleDateString('de-AT', { month: 'long', timeZone: 'UTC' }); } catch { return m; }
     },
     async loadAiLog() {
-      try { this.aiLogEntries = (await this._getJson('/api/ai-log', Array.isArray)).reverse(); } catch {}
+      try {
+        const list = [];
+        for (const e of await this._getJson('/api/ai-log', Array.isArray)) this._aiLogAdd(list, e);
+        this.aiLogEntries = list;
+      } catch {}
+    },
+    // A request keeps its row (FUNK-125): its key is its time and what it says, not its place in the list. Requests
+    // of the same moment are numbered in their order, the same by event and by a read.
+    _aiLogAdd(list, e) {
+      const base = [e.timestamp, e.action, e.status].join('|');
+      let k = base;
+      for (let n = 2; list.some(x => x.k === k); n++) k = base + '|' + n;
+      list.unshift({ ...e, k });
     },
     async loadIntegrations() {
       this.integrationsLoading = true;

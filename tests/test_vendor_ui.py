@@ -69,3 +69,14 @@ def test_every_icon_the_page_uses_exists():
     have = set(re.findall(r"^    (\w+): ", page[start:page.index("\n  },", start)], re.M))
     used = set(re.findall(r"\bui\.ic\.(\w+)", page))
     assert len(used) > 20 and used <= have
+
+
+def test_no_hidden_element_has_a_style_text():
+    """Alpine writes a style text (or false) over the whole attribute, also over the display:none of x-show; an object
+    sets its properties only (FUNK-124)."""
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    tags = re.findall(r'<[a-zA-Z](?:[^<>"]|"[^"]*")*>', html)
+    both = [(t, m[1]) for t in tags if re.search(r'\sx-show=', t) for m in [re.search(r'\s(?:x-bind)?:style="([^"]*)"', t)] if m]
+    assert len(both) >= 3           # the battery texts: the search finds them
+    assert [t for t, style in both if not style.strip().startswith("{")] == []

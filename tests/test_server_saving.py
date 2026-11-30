@@ -115,6 +115,8 @@ WRITES = {
     "language": (server.api_put_language, lambda: Req({"language": "us", "family": "mac", "numpad": False})),
     "quiz": (server.api_quiz_config, lambda: Req({"letters": ["A", "B"], "rounds": 5})),
     "blacklist": (server.api_put_blacklist, lambda: Req({"words": ["Aal", "Ass"]}, letter="A")),
+    "blacklist: one word": (server.api_put_blacklist, lambda: Req({"add": "Ass"}, letter="A")),
+    "blacklist: a word again": (server.api_put_blacklist, lambda: Req({"remove": "Aal"}, letter="A")),
     "blacklist of a new letter": (server.api_put_blacklist, lambda: Req({"words": ["Bau"]}, letter="B")),
 }
 

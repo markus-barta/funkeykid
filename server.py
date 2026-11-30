@@ -79,6 +79,44 @@ def _battery_low_threshold():
         return DEFAULT_BATTERY_LOW_THRESHOLD
 
 
+KB_SEEN_EVERY = 15 * 60     # while connected: so a crash or a restart costs at most this much of "when"
+KB_SEEN_PAUSE = 60          # between two writes, also after one that failed
+
+
+def _battery_percent(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100 else None
+
+
+def _keyboard_known(name):
+    """What is kept about this keyboard from before a restart (FUNK-123): (when it was last connected, its last
+    battery level), each None if unknown. Called by the listener under its status lock."""
+    kept = settings.get("keyboard_seen")
+    if not isinstance(kept, dict) or kept.get("device") != name:
+        return None, None
+    return progress.second(kept.get("at")), _battery_percent(kept.get("battery"))
+
+
+def _keyboard_seen_tick(state, now, clock):
+    """One round of the progress loop: keep when the keyboard was last connected and its last battery level. Not in
+    the listener's callbacks: the thread that reads the keys never waits for the disk. ``clock``: the time of day."""
+    if keyboard is None or now < state.get("kb_retry", 0):
+        return
+    seen = keyboard.observed()
+    if seen is None:                # what was only taken over from the settings never replaces what is there
+        return
+    name, connected, last_seen, level = seen
+    at = progress.second(int(clock if connected else last_seen or 0))
+    if at is None:                  # the clock is not set
+        return
+    new = {"device": name, "at": at, "battery": _battery_percent(level)}
+    old_at, old_battery = _keyboard_known(name)
+    if old_at is not None and old_battery == new["battery"] and abs(at - old_at) < (KB_SEEN_EVERY if connected else 1):
+        return
+    state["kb_retry"] = now + KB_SEEN_PAUSE
+    with _saving("keyboard_seen"):
+        settings["keyboard_seen"] = new
+
+
 _kb_status_lock = threading.Lock()
 _kb_status_seq = 0
 
@@ -1576,6 +1614,10 @@ def _progress_loop():
             _progress_tick(state, time.strftime("%Y-%m-%d"), time.monotonic())
         except Exception as e:      # a full disk must not end the loop: the next round retries
             print(f"[progress] not saved: {e}", flush=True)
+        try:
+            _keyboard_seen_tick(state, time.monotonic(), time.time())
+        except Exception as e:
+            print(f"[keyboard] last seen not saved: {e!r}", flush=True)
         _sets_day_tick(state, time.strftime("%Y-%m-%d"), time.monotonic())
 
 
@@ -7172,6 +7214,7 @@ def main():
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
 
     settings = load_settings()
+    settings.setdefault("keyboard_seen", {})  # FUNK-123: the key exists from now on (only replaced, never added)
     threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
     _progress_start()                        # FUNK-40
     set_count = len(settings.get("sets", {}))
@@ -7188,7 +7231,7 @@ def main():
     device_name = _keyboard_device_name()
     layout = _language()      # FUNK-64: language, migrated from keyboard_layout
     debounce = settings.get("debounce_seconds", 0.8)
-    keyboard = KeyboardListener(device_name, layout=layout, debounce_seconds=debounce)
+    keyboard = KeyboardListener(device_name, layout=layout, debounce_seconds=debounce, known=_keyboard_known)
     keyboard.on_key(handle_key)
 
     def _on_keyboard_connection(connected, status):

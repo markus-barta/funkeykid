@@ -960,7 +960,7 @@
       <div class="ui-kbhint" x-show="kbState() === 'away'" x-cloak>
         <p>Taste drücken zum Aufwecken</p>
         <p class="ui-faint" x-show="kbSeen()" x-text="kbSeen(true)"></p>
-        <p style="color:var(--ui-warn)" x-show="kbBattHint()" x-text="kbBattHint(true)"></p>
+        <p :class="!kbBattLow() && 'ui-faint'" :style="kbBattLow() && 'color:var(--ui-warn)'" x-show="kbBattHint()" x-text="kbBattHint(true)"></p>
       </div>
       <div class="ui-kbhint" x-show="kbState() === 'unknown'" x-cloak><p>Der Server antwortet nicht</p></div>
       <div class="ui-warnline" x-show="hw.connected && !hw.exclusive" title="Exklusiver Zugriff fehlgeschlagen: Tastendrücke können den Host erreichen">Nicht exklusiv: Tasten erreichen auch den Rechner</div>
@@ -1023,7 +1023,7 @@
         <li>Dann auf „Neu verbinden“ tippen.</li>
       </ol>
       <p class="ui-faint" x-show="kbSeen()" x-text="kbSeen()"></p>
-      <p style="color:var(--ui-warn)" x-show="kbBattHint()" x-text="kbBattHint()"></p>
+      <p :class="!kbBattLow() && 'ui-faint'" :style="kbBattLow() && 'color:var(--ui-warn)'" x-show="kbBattHint()" x-text="kbBattHint()"></p>
     </div>
     <div class="grid md:grid-cols-3 gap-3 text-xs">
       <div class="bg-base-100 rounded p-2">
@@ -6627,8 +6627,13 @@ function funkeykid() {
       return (short ? 'Zuletzt ' : 'Zuletzt verbunden ') + day + ', ' + this.dashTime(ts);
     },
     kbBattHint(short = false) {
+      const b = this.hw.last_battery_level;
+      if (this.hw.connected || b == null) return '';
+      return 'Akku zuletzt ' + b + ' %' + (!short && this.kbBattLow() ? ': vielleicht leer' : '');
+    },
+    kbBattLow() {
       const b = this.hw.last_battery_level, th = this.hw.battery_low_threshold;
-      return !this.hw.connected && b != null && th > 0 && b <= th ? 'Akku zuletzt ' + b + ' %' + (short ? '' : ': vielleicht leer.') : '';
+      return b != null && th > 0 && b <= th;
     },
 
     // ══ KI & Dienste (FUNK-90) ══

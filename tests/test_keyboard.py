@@ -292,3 +292,41 @@ def test_a_real_start_settles():
         assert st["settling"] is False and st["searching"] is True and st["connected"] is False
     finally:
         kl.stop()
+
+
+def test_what_is_known_from_before_a_restart_is_taken_over_per_device():
+    """FUNK-123: at the start and on a change of the device; a device nothing is known about starts empty."""
+    kept = {"ACME BK03": (1_795_973_647, 9)}
+    kl = KeyboardListener("ACME BK03", known=lambda name: kept.get(name, (None, None)))
+    kl.start = lambda: None
+    st = kl.get_status()
+    assert (st["last_seen_at"], st["last_battery_level"]) == (1_795_973_647, 9)
+    assert st["connected"] is False and st["battery_level"] is None
+    kl.restart("Other Kid Board")
+    assert kl.last_seen_at is None and kl.last_battery_level is None
+    kl.restart("ACME BK03")
+    assert (kl.last_seen_at, kl.last_battery_level) == (1_795_973_647, 9)
+    kl.restart()                                     # "Neu verbinden" keeps what this run knows
+    kl.last_battery_level = 8
+    kl.restart()
+    assert kl.last_battery_level == 8
+
+
+def test_only_a_device_that_was_connected_here_is_observed():
+    """FUNK-123: what was taken over from before a restart is no news; after a connection it is, also while asleep."""
+    kl = KeyboardListener("ACME BK03", known=lambda name: (1_795_973_647, 9))
+    kl.start = lambda: None
+    assert kl.observed() is None
+    kl.restart()
+    assert kl.observed() is None
+    wanted = {"/dev/input/event12": node("/dev/input/event12", "ACME BK03", ADAPTER, BT_UNIQ)}
+    kl._set_status(kl._gen, {"/dev/input/event12": object()}, {"/dev/input/event12"}, wanted)
+    assert kl.observed() == ("ACME BK03", True, 1_795_973_647, 9)
+    kl._set_battery(kl._gen, 8)
+    kl._set_status(kl._gen, {}, set(), {})
+    name, connected, at, level = kl.observed()
+    assert (name, connected, level) == ("ACME BK03", False, 8) and at > 1_795_973_647
+    kl.restart()                                     # "Neu verbinden"
+    assert kl.observed()[3] == 8
+    kl.restart("Other Kid Board")
+    assert kl.observed() is None

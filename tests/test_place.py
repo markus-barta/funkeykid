@@ -321,17 +321,25 @@ class SwitchAfter:
             server._activate_next_set()
 
 
-@pytest.mark.parametrize("key, before, word", [
-    ("ENTER", "5", "fünf/5a.png"), ("ENTER", "A", "Affe"), ("5", None, "fünf/5a.png"), ("A", None, "Affe"),
-    ("RIGHT", None, "Affe"), ("DOWN", None, "Affe"), ("SHIFT_1", None, "Affe")])
-def test_a_press_before_a_switch_plays_its_own_sets(st, monkeypatch, key, before, word):
-    """The switch comes right after the press has chosen: its word, its picture and its set's tracks."""
+def two_sets_with_tracks(st):
+    """Set "eins" plays the German tracks only, "zwei" the English ones."""
     for of_set, kind in (("eins", "DE"), ("zwei", "EN")):
         s = st["sets"][of_set]
         s["track_order"] = [{"kind": k, "enabled": k == kind} for k in ("FX", "DE", "EN")]
         for e in (s["letters"]["A"]["entries"][0], s["numbers"]["5"]):
             e["tracks"] = {"DE": {"file": "hupe.mp3", "enabled": True}, "EN": {"file": "klick.mp3", "enabled": True}}
     server.favorites.append({"letter": "A", "entry_index": 0})
+
+
+PRESSES = pytest.mark.parametrize("key, before, word", [
+    ("ENTER", "5", "fünf/5a.png"), ("ENTER", "A", "Affe"), ("5", None, "fünf/5a.png"), ("A", None, "Affe"),
+    ("RIGHT", None, "Affe"), ("DOWN", None, "Affe"), ("SHIFT_1", None, "Affe")])
+
+
+@PRESSES
+def test_a_press_before_a_switch_plays_its_own_sets(st, monkeypatch, key, before, word):
+    """The switch comes right after the press has chosen: its word, its picture and its set's tracks."""
+    two_sets_with_tracks(st)
     if before:
         press(before)
     server.sounds.clear()
@@ -340,6 +348,28 @@ def test_a_press_before_a_switch_plays_its_own_sets(st, monkeypatch, key, before
         assert [w for w in press(key) if w != "Zwei"] == [word]
     assert server.sounds == [[(os.path.join(server.SOUNDS_DIR, "hupe.mp3"), 100)]]
     assert st["active_set"] == "zwei" and press("ENTER") == []
+
+
+@PRESSES
+def test_a_set_deleted_during_a_press_plays_its_own_tracks(st, monkeypatch, key, before, word):
+    """The set goes while the press is choosing: the word was one of that set, the tracks those of the next."""
+    two_sets_with_tracks(st)
+    if before:
+        press(before)
+    server.sounds.clear()
+    real, gone = server._own_place, []
+
+    def deleted(*a):
+        if not gone:
+            gone.append(st["sets"].pop("eins"))          # api_delete_set takes it out before it comes to _new_place
+            st["active_set"] = "zwei"
+        return real(*a)
+    with monkeypatch.context() as m:
+        m.setattr(server, "_own_place", deleted)
+        assert press(key) == [word]
+    assert server.sounds == [[(os.path.join(server.SOUNDS_DIR, "hupe.mp3"), 100)]]
+    server._new_place()
+    assert press("ENTER") == [] and press("A") == ["ant"]
 
 
 def test_a_random_sound_of_the_set_before_is_not_repeated(st, monkeypatch):

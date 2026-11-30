@@ -843,7 +843,7 @@ Switching letters does NOT reset the cycle position. Example:
 
 Implemented via the `letter_place` dict (letter → the word played last) — never reset on letter change; a set switch drops it (`_new_place`).
 
-The place is a word, not a number (FUNK-116): its entry id, and the index it had. So a word that is added, removed or switched off meanwhile moves no place; if the word itself is gone, the next press plays its neighbour. A press reads a letter's entries once (`_entries`): the page may change them meanwhile. All of it (with the numbers' pictures and what was heard last) belongs to one set and changes under `_place_lock`, which is never held while something is saved.
+The place is a word, not a number (FUNK-116): its entry id, and the index it had. So a word that is added, removed or switched off meanwhile moves no place; if the word itself is gone, the next press plays its neighbour. A press reads the active set once and takes its words, numbers and track order from that one: the set may be switched, deleted or edited meanwhile. All of it (with the numbers' pictures and what was heard last) belongs to one set and changes under `_place_lock`, which is never held while something is saved.
 
 ---
 

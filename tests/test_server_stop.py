@@ -27,8 +27,8 @@ def server(monkeypatch):
 
 
 class Req:
-    def __init__(self, body=None, **match):
-        self._body, self.match_info, self.headers = body, match, {}
+    def __init__(self, body=None, headers=(), **match):
+        self._body, self.match_info, self.headers = body, match, dict(headers)
 
     async def json(self):
         return self._body
@@ -148,6 +148,60 @@ def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch)
     assert json.loads(asyncio.run(both()).body)["word"] == "Affe"
 
 
+def page_write(page, seq):
+    return {"X-FK-Client": page, "X-FK-Seq": str(seq)}
+
+
+def test_a_write_that_arrives_late_does_not_undo_a_later_one(server, monkeypatch):
+    monkeypatch.setattr(server, "_page_writes", {})
+    over = lambda page, seq, what="x": server._overtaken(Req(headers=page_write(page, seq)), what)
+    assert [over("p", 1), over("p", 3), over("p", 2), over("p", 1), over("p", 4)] == [False, False, True, True, False]
+    assert not over("other page", 1) and not over("p", 1, "y")
+    assert not over("p", "") and not over("p", "-1") and not over("", 1) and not server._overtaken(None, "x")
+    monkeypatch.setattr(server, "PAGE_WRITES_KEEP", 2)
+    assert not over("p", 9, "z") and len(server._page_writes) == 2
+
+
+def test_the_voice_and_the_goal_keep_the_later_choice(server, monkeypatch):
+    import progress
+    import keymap
+    monkeypatch.setattr(server, "_page_writes", {})
+    monkeypatch.setattr(server, "settings", {"sets": {}, "voice_languages": {"de": {"voice_id": "v" * 20, "model": "eleven_flash_v2_5"}}})
+    monkeypatch.setattr(server, "save_settings", lambda: None)
+    monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
+    monkeypatch.setattr(server, "letter_progress", progress.Progress(keymap.LETTER_TARGETS))
+
+    def voice(model, seq):
+        return asyncio.run(server.api_patch_voice_language(Req({"model": model}, page_write("p", seq), code="de"))).status
+    a, b = list(server.TTS_MODELS)[:2]
+    assert (voice(a, 1), voice(b, 3), voice(a, 2)) == (200, 200, 409)
+    assert server.settings["voice_languages"]["de"]["model"] == b
+
+    async def saved():
+        return server.web.json_response({})
+    monkeypatch.setattr(server, "_progress_saved_snapshot", saved)
+
+    def goal(n, seq):
+        return asyncio.run(server.api_progress_config(Req({"mastery": n}, page_write("p", seq)))).status
+    assert (goal(3, 1), goal(7, 3), goal(5, 2)) == (200, 200, 409)
+    assert letter_goal(server) == 7
+
+
+def letter_goal(server):
+    return server.letter_progress.export()[1]["mastery"]
+
+
+def test_a_late_stop_does_not_stop_a_later_run(server, monkeypatch):
+    run = {"id": "new", "status": "running", "stopping": False}
+    monkeypatch.setattr(server, "fill_run", run)
+    monkeypatch.setattr(server, "_fill_broadcast", lambda r: None)
+    monkeypatch.setattr(server, "_fill_public", lambda r: {"id": r["id"]})
+    for body, stops in ({"run_id": "old"}, False), ({"run_id": "new"}, True), (None, True), ({}, True):
+        run["stopping"] = False
+        assert asyncio.run(server.api_fill_stop(Req(body))).status == 200
+        assert run["stopping"] is stops
+
+
 @pytest.fixture
 def jobs(server, monkeypatch, tmp_path):
     started = []
@@ -184,6 +238,7 @@ def test_a_start_sent_again_starts_nothing_twice(server, jobs, monkeypatch, hand
         server.gen_jobs[first["job_id"]]["status"] = state
         status, again = send("a" * 10)
         assert status == 200 and again["job_id"] == first["job_id"] and again["existing"] is True
+        assert again["job"]["status"] == state                       # the page may have missed its end
     assert send("b" * 10)[1]["job_id"] != first["job_id"] and "existing" not in send(None)[1]
     del server.gen_jobs[first["job_id"]]                             # long ago: still not a second time
     assert send("a" * 10) == (409, {"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken."})

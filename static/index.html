@@ -3391,7 +3391,7 @@ function funkeykid() {
     genJobs: {},
     // ── FUNK-72: shell, entry editor, generation slots, activity ──
     ui: FK_UI,
-    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {},
+    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {}, _seqN: 0,
     _edOps: [], _edRunning: false, _edPaused: false, _edFails: 0, _edDeb: {}, _edToken: 0, _edUndo: [],
     _slotRev: {}, _edRefreshTimer: null, _edReturnFocus: null, _edNeedRefresh: false, _libReturn: null,
     _edResumeTimer: null, _jobsBoot: '', _edPendingPlay: null, _undoUntil: 0, _toastNext: null,
@@ -3597,7 +3597,7 @@ function funkeykid() {
     },
     // false on any failure, also when the server cannot be reached: callers then recover
     async _progRequest(method, url, body) {
-      const r = await this._call(url, { method, json: body }, { ok: d => typeof d.rev === 'number' });
+      const r = await this._call(url, { method, json: body, headers: method === 'PUT' ? this._seq() : {} }, { ok: d => typeof d.rev === 'number' });
       if (r.ok) { this._progInstall(r.d); return true; }
       this.showToast('Fortschritt' + (r.answered || method === 'GET' ? ': ' : ', nicht bestätigt: ') + r.error, 'error');
       return false;
@@ -4809,7 +4809,7 @@ function funkeykid() {
       } });
     },
     async fillStop() {
-      const r = await this._call('/api/fill/stop', { method: 'POST' }, { ok: d => d.ok === true });
+      const r = await this._call('/api/fill/stop', { method: 'POST', json: this.fill && this.fill.id ? { run_id: this.fill.id } : {} }, { ok: d => d.ok === true });
       if (r.d.run) this._fillInstall(r.d.run, r.d.seq);
       if (!r.ok) this._fillFailed('Nicht angehalten', r);
     },
@@ -5538,9 +5538,11 @@ function funkeykid() {
         if (!this.jobSeen[r.job_id]) this.jobSeen[r.job_id] = t0;
         if (this._slotRev[key] === rev) this._setSlot(key, { state: 'run', t0, job: r.job_id });
         else this._edEnqueue({ type: 'detach', run: this._edWrite('POST', `/api/jobs/${encodeURIComponent(r.job_id)}/detach`, {}) });
-        const known = this.genJobs[r.job_id];                 // it may have ended before this answer
+        // it may have ended before this answer, or before this start, and its last event was missed
+        const told = this.genJobs[r.job_id], over = j => !!j && (j.status === 'done' || j.status === 'error');
+        if (this._isObj(r.job) && !over(told)) this.genJobs = Object.assign({}, this.genJobs, { [r.job_id]: r.job });
+        const known = this.genJobs[r.job_id];
         if (known) this._edJobEnded(known);
-        if (r.existing) this.loadJobs();                      // or before, and its last event was missed
         return true;
       } });
     },
@@ -5989,7 +5991,7 @@ function funkeykid() {
       return run;
     },
     async _voicePatch(code, body) {
-      const r = await this._call('/api/voice-languages/' + encodeURIComponent(code), { method: 'PATCH', json: body }, { ok: d => this._okVoices(d) });
+      const r = await this._call('/api/voice-languages/' + encodeURIComponent(code), { method: 'PATCH', json: body, headers: this._seq() }, { ok: d => this._okVoices(d) });
       if (r.ok) { this.vlangs = r.d; return true; }
       this._voiceFails++;
       this.showToast(this._callErr('Nicht gespeichert', r), 'error');
@@ -6587,6 +6589,8 @@ function funkeykid() {
                  error: !res.ok && obj && typeof d.error === 'string' && d.error ? d.error : res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status };
       } catch (err) { return { ok: false, answered: false, status: 0, d: {}, error: this._netErr(err) }; }
     },
+    // a write that is given up after its time may still arrive: the server drops it once a later one was there
+    _seq() { return { 'X-FK-Seq': String(++this._seqN) }; },
     _callErr(what, r) { return (r.answered ? what : 'Nicht bestätigt') + ': ' + r.error; },
     _netErr(err) { return err?.name === 'TimeoutError' ? 'keine Antwort vom Gerät' : err instanceof TypeError ? 'keine Verbindung zum Gerät' : err instanceof SyntaxError ? 'keine gültige Antwort' : (err?.message || 'Fehler'); },
     _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && (this._isObj(d.voice_languages) || this._isObj(d.sets))); },   // one of them is always there

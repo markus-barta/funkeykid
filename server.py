@@ -2956,6 +2956,25 @@ def _origin(request):
     return (request.headers.get("X-FK-Client", "") if request is not None and hasattr(request, "headers") else "")[:40]
 
 
+_page_writes = {}          # (page, what) → the number of the newest of its writes that arrived (FUNK-130)
+PAGE_WRITES_KEEP = 500
+_OVERTAKEN = {"error": "Inzwischen ist etwas anderes gewählt"}
+
+
+def _overtaken(request, what):
+    """True for a write that its page gave up waiting for and that arrives after a later one of the same thing:
+    it must not undo that one. Pages number these writes (X-FK-Seq)."""
+    page = _origin(request)
+    seq = request.headers.get("X-FK-Seq", "") if page else ""
+    if not re.fullmatch(r"[0-9]{1,9}", seq):
+        return False
+    newest = _page_writes.pop((page, what), 0)
+    _page_writes[(page, what)] = max(newest, int(seq))
+    while len(_page_writes) > PAGE_WRITES_KEEP:
+        _page_writes.pop(next(iter(_page_writes)))
+    return int(seq) < newest
+
+
 def _sets_changed(request, set_id):
     """Tell every page that a set came, went or changed as a whole: its name, its order (FUNK-126)."""
     sse_broadcast("sets", {"set_id": set_id, "origin": _origin(request)})
@@ -3987,6 +4006,8 @@ async def api_progress_config(request):
         data = await request.json()
         if not isinstance(data, dict) or "mastery" not in data:
             raise progress.ProgressError("body must be {\"mastery\": n}")
+        if _overtaken(request, "mastery"):
+            return web.json_response(_OVERTAKEN, status=409)
         letter_progress.set_mastery(data["mastery"])
     except ValueError as e:         # ProgressError, and a body that is not JSON
         return web.json_response({"error": str(e)}, status=400)
@@ -5688,7 +5709,8 @@ def _job_again(job_id):
     job = gen_jobs.get(job_id)
     if job is None:                         # long ago: no longer in the activity list
         return web.json_response({"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken."}, status=409)
-    return web.json_response({"ok": True, "job_id": job_id, "filename": job.get("filename"), "existing": True})
+    # as it is now: the page may have missed its end
+    return web.json_response({"ok": True, "job_id": job_id, "filename": job.get("filename"), "existing": True, "job": job})
 
 
 async def api_generate_image(request):
@@ -5961,6 +5983,8 @@ async def api_patch_voice_language(request):
         return web.json_response({"error": "Ungültige Anfrage"}, status=400)
     if not isinstance(data, dict):
         return web.json_response({"error": "Ungültige Anfrage"}, status=400)
+    if _overtaken(request, "voice " + code):
+        return web.json_response(_OVERTAKEN, status=409)
     vl = settings.get("voice_languages") or {}          # read after the await: another save may have landed
     if code not in vl:
         return web.json_response({"error": "Unbekannte Sprache"}, status=404)
@@ -6609,9 +6633,15 @@ async def api_fill_start(request):
 
 async def api_fill_stop(request):
     """Stop the running fill after the word it is on (that word still lands). A run waiting on its first
-    word stops at once; that word stays in the library."""
+    word stops at once; that word stays in the library. Body (optional) {run_id}: only that run, so a request
+    that arrives late never stops a later one (FUNK-130)."""
+    try:
+        data = await request.json()
+    except Exception:
+        data = None
+    only = data.get("run_id") if isinstance(data, dict) else None
     run = fill_run
-    if run is not None and run["status"] == "running":
+    if run is not None and run["status"] == "running" and only in (None, run["id"]):
         changed = not run["stopping"]
         run["stopping"] = True
         fut = run.get("_decide")

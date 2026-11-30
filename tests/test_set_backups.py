@@ -351,7 +351,7 @@ def st(monkeypatch, tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(st))
     for name, value in {"settings": st, "SETTINGS_PATH": str(path), "_settings_write_mode": None, "current_volume": 50,
-                        "cycle_index": {"A": 1}, "last_letter": "A", "keyboard": None, "display": None,
+                        "letter_place": {"A": (None, 1)}, "last_letter": "A", "_heard": None, "_place_set": None, "keyboard": None, "display": None,
                         "SOUNDS_DIR": str(tmp_path / "sounds"), "IMAGES_DIR": str(tmp_path / "images")}.items():
         monkeypatch.setattr(server, name, value)
     monkeypatch.setattr(server, "_issued_media_names", set())
@@ -466,7 +466,7 @@ def test_the_active_set_deleted_tells_the_pages(st):
     assert call(server.api_delete_set, Req(set_id="b"))[0] == 200
     assert st["active_set"] == "a" == on_disk()["active_set"]
     assert server.events == [("active_set", {"active_set": "a", "name": "A"})]
-    assert server.cycle_index == {} and server.last_letter is None
+    assert server.letter_place == {} and server.last_letter is None
 
 
 def press(letter):
@@ -477,8 +477,7 @@ def press(letter):
 def played(st, monkeypatch):
     played = []
     monkeypatch.setattr(server, "_place_set", "b", raising=False)
-    monkeypatch.setattr(server, "flat_pos", -1)
-    monkeypatch.setattr(server, "_play_entry", lambda letter, e, idx: played.append(e["word"]))
+    monkeypatch.setattr(server, "_play_entry", lambda letter, e, idx, order: played.append(e["word"]))
     return played
 
 
@@ -493,7 +492,7 @@ SWITCHES = {
 def test_a_press_during_a_switch_leaves_no_place_behind(st, played, monkeypatch, how):
     """A key that read the old set's words just before the switch moved the place after it: the next
     press then played the new set's second word."""
-    real, threads = server.get_enabled_entries, []
+    real, threads = server._entries, []
 
     def slow(*a):
         out = real(*a)
@@ -503,10 +502,10 @@ def test_a_press_during_a_switch_leaves_no_place_behind(st, played, monkeypatch,
             threads[0].join(0.4)                        # the switch, as far as it gets
         return out
     st["sets"] = {"b": st["sets"]["b"], "a": st["sets"]["a"], "c": st["sets"]["c"]}
-    monkeypatch.setattr(server, "get_enabled_entries", slow)
+    monkeypatch.setattr(server, "_entries", slow)
     press("A")
     threads[0].join(5)
-    assert st["active_set"] == "a" and server.last_letter is None and server.cycle_index == {}
+    assert st["active_set"] == "a" and server.last_letter is None and server.letter_place == {}
     press("A")
     press("A")
     assert played == ["Aal", "Affe", "Aal"]

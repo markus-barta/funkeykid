@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130025505.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T02:55:05Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-116",
+      "pill_en": "Repeat what was heard",
+      "pill_de": "Nochmal das Gehörte",
+      "benefit_en": "Enter repeats exactly what the child just heard, also numbers and key sounds, and the arrow keys no longer skip the first word.",
+      "benefit_de": "Enter wiederholt genau das, was das Kind gerade gehört hat, auch Zahlen und eigene Tastentöne, und die Pfeile überspringen das erste Wort nicht mehr.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

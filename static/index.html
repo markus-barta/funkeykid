@@ -3456,7 +3456,7 @@ function funkeykid() {
     // Operations never overlap: a late response can never install over newer state, and
     // each one starts from what the previous one left (FUNK-63 review). Dialogs run before
     // an operation is queued; queued operations call the _private helpers, never the queue.
-    _kbQ: Promise.resolve(), _kmLoadQueued: false, _kbFollowT: null,
+    _kbQ: Promise.resolve(), _kmLoadQueued: false, _kbFollowT: null, _kmBase: '', _kmSaving: {},
     kbQueue(fn) {
       const run = this._kbQ.then(fn).catch((err) => console.warn('[keyboard]', err));
       this._kbQ = run;
@@ -3929,9 +3929,9 @@ function funkeykid() {
     },
     // a key map for the drawing on screen: the selected key's panel follows, unless it was edited and not saved
     _kmTake(km) {
-      const sel = this.kmSel, edited = !!sel && this._kmEdited(), was = sel && JSON.stringify((this.km.map || {})[sel]);
+      const sel = this.kmSel, edited = !!sel && this._kmEdited();
       this.km = km;
-      if (sel && !edited && JSON.stringify((km.map || {})[sel]) !== was) this.kmSelect(sel);
+      if (sel && !edited && JSON.stringify(this._kmBody(this._kmForm(sel))) !== this._kmBase) this.kmSelect(sel);
     },
     // a key-map answer belongs to the drawing and profile list on screen (FUNK-64 review)
     _kmMatches(km) {
@@ -3958,6 +3958,7 @@ function funkeykid() {
       this.kmSel = id;
       const prof = this.kmSelProfile = this.km.profile;
       this.kmEdit = this._kmForm(id);
+      this._kmBase = JSON.stringify(this._kmBody(this.kmEdit));
       this.kmSelDefault = '';
       const n = this._probeN = (this._probeN || 0) + 1;    // only the newest probe shows its answer
       // what the key does without an assignment depends on what it really sends (FUNK-106)
@@ -3984,7 +3985,8 @@ function funkeykid() {
       if (e.action === 'imgsound') { body.image = e.image; body.word = (e.word || '').trim(); }
       return body;
     },
-    _kmEdited() { return JSON.stringify(this._kmBody(this.kmEdit)) !== JSON.stringify(this._kmBody(this._kmForm(this.kmSel))); },
+    // _kmBase: what the panel took from the map or last sent; "" after a save that failed
+    _kmEdited() { return this._kmSaving[this.kmSel] > 0 || JSON.stringify(this._kmBody(this.kmEdit)) !== this._kmBase; },
     kmSelInfo() {
       const d = (this.km.describe || {})[this.kmSel];
       return d ? 'Belegt: ' + d : 'Standard: ' + (this.kmSelDefault || '…');
@@ -4017,8 +4019,21 @@ function funkeykid() {
       if (!id || !this.kmSelValid()) return;
       const e = JSON.parse(JSON.stringify(this.kmEdit)), profile = this.km.profile;
       const body = this._kmBody(e), opts = body ? { method: 'PUT', json: body } : { method: 'DELETE' };
+      const sent = this._kmBase = JSON.stringify(body), key = this.kbSelKey(), slot = key?.slot, code = key?.code;
+      this._kmSaving[id] = (this._kmSaving[id] || 0) + 1;
       return this.kbDo(async () => {
-        const data = await this._keymapWrite(id, profile, opts);
+        let data = null;
+        try {
+          if (slot && this.kbProfile?.keys.find(k => k.slot === slot)?.code !== code) {      // relabelled since the click
+            this.showToast('Diese Taste wurde auf einer anderen Seite geändert: nicht gespeichert', 'error');
+            return;
+          }
+          data = await this._keymapWrite(id, profile, opts);
+        } finally {
+          this._kmSaving[id]--;
+          if (!data && this.kmSel === id && this._kmBase === sent) this._kmBase = '';
+          this._kmTake(this.km);               // what came meanwhile
+        }
         if (data) this.showToast('Taste ' + id + ': ' + (e.action === 'default' ? 'wieder Standard' : (data.describe || {})[id]));
       });
     },
@@ -4077,6 +4092,7 @@ function funkeykid() {
         return true;
       } catch (err) {
         this.kbErr = this._netErr(err);
+        this._kbFollowSoon(1000);              // what is shown may be old until a read works
       } finally {
         this.kbLoading = false;
       }
@@ -4299,7 +4315,7 @@ function funkeykid() {
     },
     // show what the server has; an untouched editor must not offer "Standard" for a key that is assigned now
     async _kbAfterUncertain() {
-      await this._loadKeymap().catch(() => {});
+      await this._loadKeymap().catch(() => this._kbFollowSoon());
       if (this.kmSel && this.kmEdit.action === 'default' && (this.km.map || {})[this.kmSel]) this.kmSelect(this.kmSel);
     },
     // every suggestion on screen at once (FUNK-110); the server assigns those still open, in one write

@@ -161,6 +161,8 @@ def resolve(keymap, raw, mods=(), aliases=None):
 
 
 def _safe_file(value, what):
+    if value == "":
+        raise KeymapError("Kein Ton gewählt" if what == "sound" else "Kein Bild gewählt")
     if not isinstance(value, str) or not _FILE.fullmatch(value) or value in (".", "..") or value.startswith("."):
         raise KeymapError(f"invalid {what} file name")
     return value

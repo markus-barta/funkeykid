@@ -832,7 +832,8 @@ To update images, put them only into `~/docker/mounts/funkeykid/images/`; pixdco
 - Up to 10 of a set. One whose word is gone stays in the list and takes no place (undo, an earlier state or an import may bring the word back); a word that is off keeps its place and is silent. Of more than 100 in all, the oldest whose words are gone are dropped
 - `_migrate_favorites()` at start: those without an id become the words they point to now in the active set; saved with the next save
 - The list is replaced, never changed in place: by a key under `_settings_write_lock` (`_keep`), by a page in `_saving("favorites")`. Every change raises `_fav_rev` and sends the SSE event `favorites` with `{boot, rev, favorites}`; `GET /api/favorites` and the answer of the PUT carry the same, and a page keeps the newest
-- The Letters page shows them above the letters, with their keys (`favRows`: the page finds each word in its own copy of the set); the star in the word editor marks a word. Both write through the editor's queue (`favSet`), so a word just added exists by then; the answer of a removal says where it was (`at`), for the undo
+- The Letters page shows them above the letters, with their keys (`favRows`: the page finds each word in its own copy of the set); the star in the word editor marks a word. Both write through the editor's queue (`favSet`), so a word just added exists by then
+- Each page change has its own id (`op`; the server remembers the last 300 since its start): a retry answers the same and changes nothing more, and only a change that did something offers an undo. An undo names that id (`undo`): a removal is put back where it was (also as an eleventh, once), a mark is taken away only while it is still the one that change made
 
 ---
 
@@ -992,7 +993,7 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 | GET | `/api/jobs` | List generation jobs |
 | GET | `/api/ai-log` | AI request/response log (last 50) |
 | GET | `/api/favorites` | `{boot, rev, favorites: [{set, letter, id}]}` |
-| PUT | `/api/sets/{id}/favorites` | `{letter, id, on, at?}`: a word becomes a favorite of its set (in front of its at-th), or is none any more |
+| PUT | `/api/sets/{id}/favorites` | `{letter, id, on, op?, undo?}`: a word becomes a favorite of its set, or is none any more → `{changed, boot, rev, favorites}` |
 | GET/POST | `/api/sounds` | List/upload sounds |
 | GET/POST | `/api/images` | List/upload images |
 | GET | `/ai/{path}` | Serve ai-generated files |

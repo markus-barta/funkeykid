@@ -451,6 +451,7 @@ def load_settings():
             print("[migrate] letter entries got ids", flush=True)
         except Exception as e:
             print(f"[migrate] entry ids not saved: {e}", flush=True)
+    _migrate_favorites()                        # FUNK-117: by those ids
     current_volume = settings.get("volume", 100)
     return settings
 
@@ -485,7 +486,8 @@ def _migrate_sz_letter():
             if sid == active:
                 shift[legacy] = before
             print(f"[migrate] set {sid}: {n} ß entries moved from {legacy} to ß", flush=True)
-    for fav in settings.get("favorites") or []:
+    favs = settings.get("favorites")
+    for fav in favs if isinstance(favs, list) else []:
         if isinstance(fav, dict) and fav.get("letter") in keymap.LEGACY_SZ_KEYS:
             if isinstance(fav.get("entry_index"), int):
                 fav["entry_index"] += shift.get(fav["letter"], 0)
@@ -1738,14 +1740,21 @@ def _quiz_key(key_name, action, virtual=False):
 FAVORITES_MAX = 10          # of a set: the digits
 FAVORITES_KEPT = 100        # in all, with those whose word is gone
 _fav_rev = 0                # a page takes the newest snapshot
+_fav_ops = {}               # a page's change by its id: {"key", "on", "changed", "at"}; a retry answers the same, an undo names it
+FAV_OPS_KEPT = 300
+_fav_made = {}              # which of them made a favorite what it is now: {key: op}
 
 
 def _favorites():
     return settings.get("favorites") or []
 
 
+def _fav_key(f):
+    return f["set"], f["letter"], f["id"]
+
+
 def _fav_is(f, fav):
-    return (f["set"], f["letter"], f["id"]) == (fav["set"], fav["letter"], fav["id"])
+    return _fav_key(f) == _fav_key(fav)
 
 
 def _fav_word(cfg, fav):
@@ -1753,9 +1762,9 @@ def _fav_word(cfg, fav):
     return next((w for w in _entries(fav["letter"], cfg) if w[1].get("id") == fav["id"]), None)
 
 
-def _favorites_there(set_id, cfg):
+def _favorites_there(set_id, cfg, favs=None):
     """The set's favorites whose word is there, in the order of their keys."""
-    return [f for f in _favorites() if f["set"] == set_id and _fav_word(cfg, f)]
+    return [f for f in (_favorites() if favs is None else favs) if f["set"] == set_id and _fav_word(cfg, f)]
 
 
 def _favorites_with(fav, at=None):
@@ -1809,6 +1818,7 @@ def _toggle_favorite():
             _say("!", f"Max {FAVORITES_MAX} Favoriten")
             return
         _keep(favorites=_favorites_with(fav) if on else rest)
+        _fav_made.pop(_fav_key(fav), None)      # no page's change any more
         _tell_favorites()
         _say("★", f"{name}: Favorit {n}" if on else f"{name}: kein Favorit mehr")
     print(f"[fav] {letter} → {name}: {f'favorite {n}' if on else 'no favorite any more'}", flush=True)
@@ -1816,9 +1826,11 @@ def _toggle_favorite():
 
 def _play_favorite(fav_idx):
     """Play the active set's favorite by number (0-9). Its word is the place from then on."""
+    with _settings_write_lock:                  # not a list that a page is just trying to save
+        stored = _favorites()
     with _place_lock:
         set_id, cfg = _active()
-        favs = _favorites_there(set_id, cfg)
+        favs = _favorites_there(set_id, cfg, stored)
         if fav_idx >= len(favs):
             return
         letter = favs[fav_idx]["letter"]
@@ -1864,39 +1876,77 @@ async def api_get_favorites(request):
     return web.json_response(_fav_snapshot())
 
 
+def _fav_op(value):
+    if value is None or (isinstance(value, str) and 0 < len(value) <= 64):
+        return value
+    raise ValueError
+
+
 async def api_put_favorite(request):
-    """{letter, id, on, at?}: a word of this set becomes its favorite (in front of its at-th), or is none any
-    more. The same once more changes nothing. Answers the favorites, and after a removal where it was (at)."""
+    """{letter, id, on, op?, undo?}: a word of this set becomes its favorite, or is none any more. Answers the
+    favorites and whether this changed anything. op: the change's own id, a retry with it changes nothing more.
+    undo: the op this takes back. A removal is put back where it was, also as an eleventh; a favorite is only
+    taken away if it is still the one that op made."""
     set_id = request.match_info["set_id"]
     try:
         data = await request.json()
+        if not isinstance(data, dict) or not isinstance(data.get("letter"), str) or not isinstance(data.get("id"), str) \
+                or not isinstance(data.get("on"), bool):
+            raise ValueError
+        op, undo = _fav_op(data.get("op")), _fav_op(data.get("undo"))
     except ValueError:
-        data = None
-    if not isinstance(data, dict) or not isinstance(data.get("letter"), str) or not isinstance(data.get("id"), str) \
-            or not isinstance(data.get("on"), bool):
         return web.json_response({"error": "letter, id und on erwartet"}, status=400)
-    at = data.get("at")
-    if at is not None and (not isinstance(at, int) or isinstance(at, bool) or at < 0):
-        return web.json_response({"error": "at: Zahl ab 0 erwartet"}, status=400)
     fav = {"set": set_id, "letter": keymap.norm_letter(data["letter"]), "id": data["id"], "entry_index": 0}
-    on, was = data["on"], None
+    key, on = _fav_key(fav), data["on"]
     with _settings_write_lock:
-        cfg = settings.get("sets", {}).get(set_id)
-        if not isinstance(cfg, dict):
-            return web.json_response({"error": "Dieses Set gibt es nicht mehr"}, status=404)
-        of_set = [f for f in _favorites() if f["set"] == set_id]
-        was = next((i for i, f in enumerate(of_set) if _fav_is(f, fav)), None)
-        if on != (was is not None):
-            if on:
+        done = _fav_ops.get(op)
+        if done is None:
+            cfg = settings.get("sets", {}).get(set_id)
+            if not isinstance(cfg, dict):
+                return web.json_response({"error": "Dieses Set gibt es nicht mehr"}, status=404)
+            of_set = [f for f in _favorites() if f["set"] == set_id]
+            at = next((i for i, f in enumerate(of_set) if _fav_is(f, fav)), None)
+            undone = _fav_ops.get(undo)
+            if undone and (undone["key"] != key or undone["on"] == on or not undone["changed"]):
+                undone = None
+            done = {"key": key, "on": on, "changed": on != (at is not None), "at": at}
+            if done["changed"] and on:
                 word = _fav_word(cfg, fav)
                 if not word:
                     return web.json_response({"error": "entry not found"}, status=404)
-                if len(_favorites_there(set_id, cfg)) >= FAVORITES_MAX:
+                if not undone and len(_favorites_there(set_id, cfg)) >= FAVORITES_MAX:
                     return web.json_response({"error": f"Es gibt schon {FAVORITES_MAX} Favoriten. Nimm zuerst einen weg."}, status=409)
                 fav["entry_index"] = sum(1 for i, _, e_on in _entries(fav["letter"], cfg) if e_on and i < word[0])
-            with _saving("favorites", after=_tell_favorites):
-                settings["favorites"] = _favorites_with(fav, at) if on else [f for f in _favorites() if not _fav_is(f, fav)]
-        return web.json_response({"ok": True, "at": None if on else was, **_fav_snapshot()})
+                new = _favorites_with(fav, undone["at"] if undone else None)
+            elif done["changed"]:
+                new = [f for f in _favorites() if not _fav_is(f, fav)]
+                if undo is not None and _fav_made.get(key) != undo:
+                    done["changed"] = False             # somebody marked it anew since
+            if done["changed"]:
+                with _saving("favorites", after=lambda: _fav_changed(op, done)):
+                    settings["favorites"] = new
+                if undone:
+                    undone["changed"] = False           # taken back once
+            else:
+                _fav_remember(op, done)
+        return web.json_response({"ok": True, "changed": done["changed"], **_fav_snapshot()})
+
+
+def _fav_changed(op, done):
+    """A page's change stands."""
+    if done["on"] and op:
+        _fav_made[done["key"]] = op
+    else:
+        _fav_made.pop(done["key"], None)
+    _fav_remember(op, done)
+    _tell_favorites()
+
+
+def _fav_remember(op, done):
+    if op:
+        _fav_ops[op] = done
+        while len(_fav_ops) > FAV_OPS_KEPT:
+            _fav_ops.pop(next(iter(_fav_ops)))
 
 
 # ── SSE (Server-Sent Events) ──────────────────────────────────────────────────
@@ -7058,7 +7108,6 @@ def main():
 
     settings = load_settings()
     threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
-    _migrate_favorites()
     _progress_start()                        # FUNK-40
     set_count = len(settings.get("sets", {}))
     active = settings.get("active_set", "?")

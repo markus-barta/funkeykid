@@ -21,6 +21,12 @@ class Req:
         return json.loads(json.dumps(self.body))
 
 
+@pytest.fixture(autouse=True)
+def _ops(monkeypatch):
+    monkeypatch.setattr(server, "_fav_ops", {}, raising=False)
+    monkeypatch.setattr(server, "_fav_made", {}, raising=False)
+
+
 def put(word, on=True, letter="A", set_id="eins", **more):
     body = word if not isinstance(word, str) else {"letter": letter, "id": f"id-{word}", "on": on, **more}
     r = asyncio.run(server._save_errors(Req(body, set_id), server.api_put_favorite))
@@ -153,25 +159,87 @@ def test_a_key_tells_the_pages(st):
 
 def test_the_page_marks_and_takes_away(st):
     status, d = put("Apfel")
-    assert status == 200 and d["ok"] and d["at"] is None and d["favorites"] == get()["favorites"]
+    assert status == 200 and d == {"ok": True, "changed": True, **get()}
     assert st["favorites"] == [favorite("Apfel", 1)] == on_disk()["favorites"]
     rev, server.events[:] = server._fav_rev, []
-    assert put("Apfel")[0] == 200                       # once more: nothing to do, nothing told
+    assert put("Apfel")[1]["changed"] is False          # once more: nothing to do, nothing told
     assert server._fav_rev == rev and server.events == []
-    assert put("Apfel", on=False)[1]["at"] == 0 and st["favorites"] == [] == on_disk()["favorites"]
+    assert put("Apfel", on=False)[1]["changed"] and st["favorites"] == [] == on_disk()["favorites"]
     assert [name for name, _ in server.events] == ["favorites"]
-    assert put("Apfel", on=False)[1]["at"] is None
+    assert put("Apfel", on=False)[1]["changed"] is False
 
 
-def test_an_undo_puts_it_back_where_it_was(st):
+def three(st):
     for w, letter in (("Affe", "A"), ("Ball", "B"), ("Auto", "A")):
-        put(w, letter=letter)
-    st["favorites"].insert(0, favorite("ant", 0, of_set="zwei"))
-    for at, w, letter in ((0, "Affe", "A"), (1, "Ball", "B"), (2, "Auto", "A")):
-        assert put(w, on=False, letter=letter)[1]["at"] == at
-        put(w, letter=letter, at=at)
-        assert words(st) == ["ant", "Affe", "Ball", "Auto"]
-    assert put("Öl", letter="Ö", at=99)[0] == 200 and words(st)[-1] == "Öl"
+        put(w, letter=letter, op="mark-" + w)
+    st["favorites"] = [favorite("ant", 0, of_set="zwei")] + st["favorites"]
+
+
+@pytest.mark.parametrize("word, letter", [("Affe", "A"), ("Ball", "B"), ("Auto", "A")])
+@pytest.mark.parametrize("retried", [False, True])
+def test_an_undo_puts_it_back_where_it_was(st, word, letter, retried):
+    three(st)
+    for _ in range(1 + retried):                        # the first answer was lost
+        assert put(word, on=False, letter=letter, op="away")[1]["changed"] and word not in words(st)
+    for _ in range(1 + retried):
+        assert put(word, letter=letter, op="back", undo="away")[1]["changed"]
+    assert words(st) == ["ant", "Affe", "Ball", "Auto"]
+    put(word, on=False, letter=letter)                  # taken away again, by another page
+    assert put(word, letter=letter, op="again", undo="away")[1]["changed"] and words(st)[-1] == word       # undone once: last now
+
+
+def test_an_undo_takes_away_what_it_marked(st):
+    put("Affe", op="mark")
+    put("Apfel", op="mark2")
+    assert put("Affe", on=False, op="undo", undo="mark")[1]["changed"] and words(st) == ["Apfel"]
+
+
+def test_an_undo_leaves_what_another_page_or_a_key_marked(st):
+    put("Affe", op="one")
+    assert put("Affe", op="two")[1]["changed"] is False                    # two pages: the second changed nothing
+    assert put("Affe", on=False, op="u", undo="two")[1]["changed"] is False and words(st) == ["Affe"]
+    put("Affe", on=False, op="away")
+    put("Affe", op="three")                                                 # marked anew
+    assert put("Affe", on=False, op="u1", undo="one")[1]["changed"] is False and words(st) == ["Affe"]
+    press("A", "TAB", "TAB")                                                # away and on again, by the keyboard
+    assert put("Affe", on=False, op="u3", undo="three")[1]["changed"] is False and words(st) == ["Affe"]
+    assert put("Affe", op="u2", undo="away")[1]["changed"] is False         # there already
+    assert put("Affe", on=False, op="u4", undo="unknown")[1]["changed"] is False and words(st) == ["Affe"]
+    assert put("Affe", on=False)[1]["changed"] and words(st) == []          # no undo: simply away
+
+
+def test_a_retry_after_another_change_changes_nothing_more(st):
+    assert put("Affe", on=True, op="mark")[1]["changed"]
+    put("Affe", on=False)
+    d = put("Affe", on=True, op="mark")[1]                                  # the answer was lost
+    assert d["changed"] and d["favorites"] == [] and words(st) == []
+    assert put("Affe", on=False, op="u", undo="mark")[1]["changed"] is False
+
+
+def test_an_undo_brings_back_an_eleventh(st):
+    st["sets"]["eins"]["letters"]["A"]["entries"] = [entry(f"A{n}") for n in range(12)]
+    st["favorites"] = [favorite(f"A{n}", n) for n in range(11)]
+    assert put("A2", on=False, op="away")[1]["changed"] and len(st["favorites"]) == 10
+    assert put("A2", op="fake", undo="unknown")[0] == 409 and put("A11", op="other", undo="away")[0] == 409
+    assert put("A2", op="back", undo="away")[1]["changed"] and words(st) == [f"A{n}" for n in range(11)]
+    put("A2", on=False)
+    assert put("A2", op="back2", undo="away")[0] == 409                     # undone once
+
+
+def test_an_undo_after_a_restart(st, monkeypatch):
+    three(st)
+    put("Affe", on=False, op="away")
+    monkeypatch.setattr(server, "_fav_ops", {}, raising=False)
+    monkeypatch.setattr(server, "_fav_made", {}, raising=False)
+    assert put("Affe", op="back", undo="away")[1]["changed"] and words(st)[-1] == "Affe"
+    assert put("Ball", on=False, letter="B", op="u", undo="mark-Ball")[1]["changed"] is False
+
+
+def test_the_changes_remembered_are_bounded(st, monkeypatch):
+    monkeypatch.setattr(server, "FAV_OPS_KEPT", 3)
+    for n in range(8):
+        put("Affe", on=n % 2 == 0, op=f"o{n}")
+    assert list(server._fav_ops) == ["o5", "o6", "o7"]
 
 
 def test_a_word_that_is_off_can_be_a_favorite(st):
@@ -183,8 +251,8 @@ def test_a_word_that_is_off_can_be_a_favorite(st):
 def test_what_the_page_may_not_send(st):
     for body in (ValueError("no json"), None, [], "x", {}, {"letter": "A", "id": "id-Affe"}, {"letter": "A", "id": 1, "on": True},
                  {"letter": 1, "id": "id-Affe", "on": True}, {"letter": "A", "id": "id-Affe", "on": 1},
-                 {"letter": "A", "id": "id-Affe", "on": True, "at": -1}, {"letter": "A", "id": "id-Affe", "on": True, "at": True},
-                 {"letter": "A", "id": "id-Affe", "on": True, "at": "0"}):
+                 {"letter": "A", "id": "id-Affe", "on": True, "op": 1}, {"letter": "A", "id": "id-Affe", "on": True, "op": ""},
+                 {"letter": "A", "id": "id-Affe", "on": True, "op": "x" * 65}, {"letter": "A", "id": "id-Affe", "on": True, "undo": []}):
         r = asyncio.run(server._save_errors(Req(body), server.api_put_favorite))
         assert r.status == 400, body
     assert put("weg") == (404, {"error": "entry not found"})
@@ -203,8 +271,24 @@ def test_a_favorite_that_cannot_be_saved_is_none(st, monkeypatch):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(server.atomicwrite, "replace", no)
     rev, server.events[:] = server._fav_rev, []
-    assert put("Apfel") == (500, server._SAVE_FAILED) and put("Affe", on=False) == (500, server._SAVE_FAILED)
-    assert json.dumps(st) == before and server.events == [] and get()["rev"] == rev
+    assert put("Apfel", op="o") == (500, server._SAVE_FAILED) and put("Affe", on=False, op="p") == (500, server._SAVE_FAILED)
+    assert json.dumps(st) == before and server.events == [] and get()["rev"] == rev and server._fav_ops == {}
+
+
+def test_a_key_never_plays_from_a_list_that_is_not_saved(st, monkeypatch):
+    put("Affe")
+    put("Ball", letter="B")
+    keyboard = threading.Thread(target=lambda: server._handle_builtin("SHIFT_1"))
+
+    def no(*a, **k):
+        keyboard.start()
+        keyboard.join(0.3)                              # the press, as far as it gets
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server.atomicwrite, "replace", no)
+    server.events.clear()
+    assert put("Affe", on=False)[0] == 500
+    keyboard.join(5)
+    assert [d["word"] for name, d in server.events if name == "keypress"] == ["Affe"]
 
 
 def test_a_key_and_the_page_at_once(st):
@@ -263,6 +347,14 @@ def test_favorites_that_are_none(st, stored, left):
     assert left is None or words(st) == left
     press("A", "TAB", "SHIFT_1")
     get()
+
+
+@pytest.mark.parametrize("stored", [True, 1, 2.5, "x", {"A": 1}, None, [], [1, None], [{"letter": "A", "entry_index": 1}]])
+def test_a_start_with_odd_favorites(st, stored):
+    with open(server.SETTINGS_PATH, "w", encoding="utf-8") as f:
+        json.dump({**st, "favorites": stored}, f)
+    assert server.load_settings()["favorites"] == ([favorite("Apfel", 1)] if isinstance(stored, list) and stored and isinstance(stored[0], dict)
+                                                   else None if stored is None else [])
 
 
 def test_favorites_in_settings_without_sets(st):

@@ -6344,7 +6344,6 @@ function funkeykid() {
         clearTimeout(this._setsTimer);
         this._setsTimer = setTimeout(() => this.refresh(), 300);
         if (d.set_id === this.activeSetId) this._quizSoon();            // what a quiz can ask follows the order
-        if (this.ed && d.set_id === this.ed.setId) this._edRefreshSoon();
       });
       es.addEventListener('quiz_config', (e) => { if (JSON.parse(e.data).origin !== FK_CLIENT) this._quizSoon(); });   // FUNK-126
       // a letter changed on the server (a save, a finished job): the grid follows (FUNK-72)
@@ -6461,7 +6460,7 @@ function funkeykid() {
         if (!this._setsGoing) this.setPick = setId;
         if (setData && ((rev0 === this._setWriteRev && !this._orderSaving && read > this._setShown) || moved)) {
           this._setShown = Math.max(read, this._setShown);
-          this.activeSet = setData;
+          this._setShow(setData);
         } else if (setData) this._scheduleSetReload();
         this.libErr = '';
         this.libOk = true;
@@ -7249,6 +7248,11 @@ function funkeykid() {
         this._previewAudio = null;
       }
     },
+    _setShow(data) {
+      this.activeSet = data;
+      // an open editor follows the order of its set, and only that: its words may be being edited (FUNK-126)
+      if (this.ed && !this.ed.loading && this.ed.setId === this.activeSetId) this.ed.trackOrder = JSON.parse(JSON.stringify(data.track_order));
+    },
     _scheduleSetReload(wait = 800) {
       clearTimeout(this._setReloadTimer);
       this._setReloadTimer = setTimeout(async () => {
@@ -7260,7 +7264,7 @@ function funkeykid() {
           if (sid !== this.activeSetId || read < this._setShown) return;       // a read that started later is shown already (FUNK-117)
           if (rev !== this._setWriteRev || this._orderSaving) { this._scheduleSetReload(); return; }   // a write came meanwhile
           this._setShown = read;
-          this.activeSet = data;
+          this._setShow(data);
           this.statesFresh();
         } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(Math.max(wait, 400) * 2, 30000)); }     // FUNK-111: not shown as saved until a read works
       }, wait);

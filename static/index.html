@@ -4050,8 +4050,7 @@ function funkeykid() {
     kmReset(id) {
       const profile = this.km.profile;
       return this.kbDo(async () => {
-        const data = await this._keymapWrite(id, profile, { method: 'DELETE' });
-        if (data && this.kmSel === id && this.kmSelProfile === data.profile) this.kmSelect(id);
+        await this._keymapWrite(id, profile, { method: 'DELETE' });      // an untouched panel follows (_kmTake), an edit stays
       });
     },
     // the selected key belongs to the profile on screen (not to one shown before a switch)
@@ -4074,7 +4073,7 @@ function funkeykid() {
     kb: { active: '', selected: '', default: '', default_name: '', language: 'de', family: 'pc', numpad: false,
           languages: {}, families: {}, icons: [], profiles: [] },
     kbProfile: null, kbManage: false, kbSelSlot: null, kbFlashCodes: [], _kbFlashT: null, kbLoading: false, kbSugBusy: false,
-    kbKeyEdit: { label: '', shift: '', altgr: '', fn: '', name: '', code: '', icon: '', w: 1 }, _kbBase: {}, _kbPickN: 0,
+    kbKeyEdit: { label: '', shift: '', altgr: '', fn: '', name: '', code: '', icon: '', w: 1 }, _kbBase: {}, _kbPickN: 0, _kbSending: {},
     kbIconNames: { cut: 'Schere', copy: 'Kopieren', paste: 'Einfügen', globe: 'Weltkugel', search: 'Lupe',
                    prev: 'Zurück', play: 'Abspielen', next: 'Vor', mute: 'Ton aus', vold: 'Leiser', volu: 'Lauter', screen: 'Bildschirm',
                    sundim: 'Helligkeit runter', sun: 'Helligkeit rauf', windows: 'Mission Control', mic: 'Mikrofon', moon: 'Mond',
@@ -4270,10 +4269,16 @@ function funkeykid() {
                name: k.name || '', code: k.code || '', icon: k.icon || '', w: k.w };
     },
     kbKeyEditFrom(k) { this.kbKeyEdit = this._kbForm(k); this._kbBase = this._kbForm(k); this._kbPickN++; },
-    // _kbBase: what each field took from the drawing; a field that was edited since stays, also if the drawing once said the same
+    // _kbBase: what each field took from the drawing or last sent (undefined after a save that failed). A field that was edited
+    // since stays, also if the drawing once said the same; one that is being saved waits for its answer.
+    _kbTouched(f, v = this.kbKeyEdit[f]) { return this._kbBase[f] === undefined || String(v ?? '') !== String(this._kbBase[f] ?? ''); },
     _kbTakeForm(k) {
-      const is = this._kbForm(k);
-      for (const f of Object.keys(is)) if (String(this.kbKeyEdit[f]) === String(this._kbBase[f])) this.kbKeyEdit[f] = this._kbBase[f] = is[f];
+      const is = this._kbForm(k), sending = this._kbSending[k.slot] || {};
+      for (const f of Object.keys(is)) {
+        if (sending[f]) continue;
+        if (!this._kbTouched(f)) this.kbKeyEdit[f] = this._kbBase[f] = is[f];
+        else if (this._kbBase[f] === undefined && String(this.kbKeyEdit[f]) === String(is[f])) this._kbBase[f] = is[f];      // it is there all the same
+      }
     },
     kbPick(k) {
       if (this.kbLoading) return;
@@ -4411,32 +4416,41 @@ function funkeykid() {
         this.showToast('»' + p.name + '« gelöscht' + (wasActive ? ': wieder ' + (this.kbProfile?.name || 'Standard') + ' aktiv' : ''));
       });
     },
-    kbSaveKey(extra) {
+    kbSaveKey() {
       const k = this.kbSelKey();
       if (!k || this.kbProfile?.kind !== 'custom') return;
-      const e = Object.assign({}, this.kbKeyEdit, extra || {});
-      const patch = {};
+      const e = Object.assign({}, this.kbKeyEdit), patch = {};
       for (const f of ['label', 'shift', 'altgr', 'fn', 'name', 'icon']) {
-        if ((e[f] || '') !== (k[f] || '')) patch[f] = e[f] || '';
+        if (this._kbTouched(f, e[f])) patch[f] = e[f] || '';
       }
       const code = (e.code || '').trim().toUpperCase();
-      if (code !== (k.code || '')) patch.code = code;
-      if (!k.stacked && Number(e.w) !== k.w) patch.w = Number(e.w);
+      if (this._kbTouched('code', e.code)) patch.code = code;
+      if (!k.stacked && this._kbTouched('w', e.w)) patch.w = Number(e.w);
       if (!Object.keys(patch).length) { this.showToast('Nichts geändert'); return; }
-      const pid = this.kbProfile.id, slot = k.slot, name = k.name || k.slot, pick = this._kbPickN, typed = Object.assign({}, this.kbKeyEdit);
+      const pid = this.kbProfile.id, slot = k.slot, name = k.name || k.slot, pick = this._kbPickN, fields = Object.keys(patch), sending = this._kbSending[slot] ||= {};
+      for (const f of fields) { sending[f] = (sending[f] || 0) + 1; this._kbBase[f] = e[f]; }      // what is typed from here on is another edit
+      const sent = (ok) => {
+        for (const f of fields) {
+          sending[f]--;
+          if (!ok && !sending[f] && this._kbPickN === pick && this._kbBase[f] === e[f]) this._kbBase[f] = undefined;
+        }
+      };
       return this.kbDo(async () => {
-        if (this.kbProfile?.id !== pid) { this.showToast('Die Tastatur wurde umgeschaltet: Taste nicht gespeichert', 'error'); return; }
-        const data = await this._kbSend('PUT', '/api/keyboards/' + encodeURIComponent(pid) + '/keys/' + encodeURIComponent(slot), patch, 'Taste nicht gespeichert');
+        let data = null;
+        try {
+          if (this.kbProfile?.id !== pid) { this.showToast('Die Tastatur wurde umgeschaltet: Taste nicht gespeichert', 'error'); return; }
+          data = await this._kbSend('PUT', '/api/keyboards/' + encodeURIComponent(pid) + '/keys/' + encodeURIComponent(slot), patch, 'Taste nicht gespeichert');
+        } finally { sent(!!data); }
         if (!data) return;
         this.showToast('Taste »' + name + '« gespeichert');
-        if (this._kbPickN === pick) for (const f of Object.keys(patch)) this._kbBase[f] = typed[f];      // stored now; what was typed since the click stays
         // a strictly newer snapshot of the profile on screen (rev guards against any reordering)
         if (this.kbProfile?.id === pid && data.id === pid && (data.rev || 0) > (this.kbProfile.rev || 0)) this._kbDraw(data, !!this.kmSel && this._kmEdited());
+        else this._kbFollowSoon();
         await this._loadKeymap();      // built-in labels for a new code
         await this._refreshList();     // silhouette in the profile list
       });
     },
-    kbTakeCode() { if (this.kmLast?.id) this.kbSaveKey({ code: this.kmLast.id }); },
+    kbTakeCode() { if (this.kmLast?.id) { this.kbKeyEdit.code = this.kmLast.id; this.kbSaveKey(); } },
     // FUNK-64: language, "Standard" (PC/Mac, number pad), export/import
     // ══ App shell (FUNK-72) ══
     go(t) {

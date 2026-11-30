@@ -5582,7 +5582,11 @@ function funkeykid() {
       this.edJobs[j.id] = { setId: l.setId, L: l.L, entryId: l.entryId, kind: l.kind, word: l.word, key: l.key, rev: l.rev };
       if (!this.jobSeen[j.id]) this.jobSeen[j.id] = l.t0;
       if (this._slotRev[l.key] === l.rev) this._setSlot(l.key, { state: 'run', t0: l.t0, job: j.id });
-      else this._edEnqueue({ type: 'detach', run: this._edWrite('POST', `/api/jobs/${encodeURIComponent(j.id)}/detach`, {}) });
+      // something newer was chosen; but a start that is on its way may be answered with this very job: asked when its turn comes
+      else this._edEnqueue({ type: 'detach', run: async () => {
+        if ((this.edSlots[l.key] || {}).job === j.id) return 'drop';
+        return this._edWrite('POST', `/api/jobs/${encodeURIComponent(j.id)}/detach`, {})();
+      } });
       return true;
     },
     // a job this page did not start (another page, or before a reload) takes its slot here too,

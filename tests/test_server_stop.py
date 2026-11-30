@@ -154,6 +154,7 @@ def jobs(server, monkeypatch, tmp_path):
     for d in ("SOUNDS_DIR", "IMAGES_DIR"):
         monkeypatch.setattr(server, d, str(tmp_path))
     monkeypatch.setattr(server, "gen_jobs", {})
+    monkeypatch.setattr(server, "gen_ops", {})
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
     monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
     monkeypatch.setattr(server, "_job_target", lambda t, kind: t)
@@ -172,7 +173,7 @@ TARGET = {"set_id": "s", "letter": "A", "entry_id": "e12345", "kind": "FX"}
     ("api_generate_track", {"word": "Affe", "kind": "FX"}),
     ("api_generate_track", {"word": "Affe", "kind": "DE"}),
 ])
-def test_a_start_sent_again_starts_nothing_twice(server, jobs, handler, body):
+def test_a_start_sent_again_starts_nothing_twice(server, jobs, monkeypatch, handler, body):
     def send(op):
         res = asyncio.run(getattr(server, handler)(Req(dict(body, **({"op": op} if op else {})))))
         return res.status, json.loads(res.body)
@@ -184,13 +185,18 @@ def test_a_start_sent_again_starts_nothing_twice(server, jobs, handler, body):
         status, again = send("a" * 10)
         assert status == 200 and again["job_id"] == first["job_id"] and again["existing"] is True
     assert send("b" * 10)[1]["job_id"] != first["job_id"] and "existing" not in send(None)[1]
+    del server.gen_jobs[first["job_id"]]                             # long ago: still not a second time
+    assert send("a" * 10) == (409, {"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken."})
+    monkeypatch.setattr(server, "GEN_OPS_KEEP", 2)
+    send("c" * 10)
+    assert list(server.gen_ops) == ["b" * 10, "c" * 10]
     for bad in ("short", 7, "x" * 41, ["a"]):
         assert send(bad)[0] == 400
     for _ in range(100):
-        if len(jobs) == 3:
+        if len(jobs) == 4:
             break
         time.sleep(0.02)
-    assert len(jobs) == 3
+    assert len(jobs) == 4
 
 
 def test_a_job_that_is_already_made_for_the_slot_is_found_by_the_new_id_too(server, jobs):

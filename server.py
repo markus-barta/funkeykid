@@ -441,6 +441,8 @@ def _collect_playable_files(entry, order=None):
 # AI generation jobs tracking
 gen_jobs = {}  # {job_id: {type, kind, word, status, filename, started, finished, error, error_code, error_detail}}
 BOOT_ID = uuid.uuid4().hex[:12]   # this server process: a page sees from it that the server restarted (jobs are in memory)
+gen_ops = {}               # a page's id of a start → its job (FUNK-130); kept longer than the jobs
+GEN_OPS_KEEP = 3000
 GEN_JOBS_KEEP = 300        # finished jobs kept for the activity list (FUNK-72); running ones always stay
 
 
@@ -5661,7 +5663,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
 
 
 def _job_op(data):
-    """The page's own id of this start (FUNK-130) and the job that already has it: (op, job). A page whose answer got
+    """The page's own id of this start (FUNK-130) and the id of the job that already has it: (op, job id). A page whose answer got
     lost finds its job by it ("ops"), and a start sent again starts nothing twice: one id, one job, also one that
     failed (the page then shows why, and asks with a new id). Raises ValueError."""
     op = data.get("op")
@@ -5669,11 +5671,24 @@ def _job_op(data):
         return None, None
     if not isinstance(op, str) or not 6 <= len(op) <= 40:
         raise ValueError("op must be an id")
-    return op, next((j for j in list(gen_jobs.values()) if op in j.get("ops", ())), None)
+    return op, gen_ops.get(op)
 
 
-def _job_again(job):
-    return web.json_response({"ok": True, "job_id": job["id"], "filename": job.get("filename"), "existing": True})
+def _job_takes(op, job):
+    """This start's id belongs to this job."""
+    if op is None:
+        return
+    job["ops"] = job.get("ops", []) + [op]
+    gen_ops[op] = job["id"]
+    while len(gen_ops) > GEN_OPS_KEEP:
+        gen_ops.pop(next(iter(gen_ops)))
+
+
+def _job_again(job_id):
+    job = gen_jobs.get(job_id)
+    if job is None:                         # long ago: no longer in the activity list
+        return web.json_response({"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken."}, status=409)
+    return web.json_response({"ok": True, "job_id": job_id, "filename": job.get("filename"), "existing": True})
 
 
 async def api_generate_image(request):
@@ -5700,7 +5715,8 @@ async def api_generate_image(request):
         return web.json_response({"error": "OPENROUTER_API_KEY nicht gesetzt"}, status=500)
     job_id = f"img_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "image", "kind": "IMG", "word": word, "filename": filename,
-                   "status": "queued", "started": time.time(), "target": target, "ops": [op] if op else []})
+                   "status": "queued", "started": time.time(), "target": target})
+    _job_takes(op, gen_jobs[job_id])
     sse_broadcast("gen_update", gen_jobs[job_id])
     import threading
     threading.Thread(target=_gen_image_worker, args=(job_id, word, prompt, filename, model), daemon=True).start()
@@ -5867,9 +5883,8 @@ async def api_generate_track(request):
         running = next((j for j in _slot_jobs(target["set_id"], target["letter"], target["entry_id"], kind)
                         if j.get("text") == want), None)
         if running is not None:
-            if op:
-                running.setdefault("ops", []).append(op)
-            return _job_again(running)
+            _job_takes(op, running)
+            return _job_again(running["id"])
     filename = _claim_media_name(data.get("filename"), base, "mp3", SOUND_DIRS)
     if not filename:
         return web.json_response({"error": "invalid filename"}, status=400)
@@ -5881,7 +5896,8 @@ async def api_generate_track(request):
         duration = data.get("duration", 4)
         job_id = f"trk_{uuid.uuid4().hex[:8]}"
         _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
-                       "status": "queued", "started": time.time(), "target": target, "text": want, "ops": [op] if op else []})
+                       "status": "queued", "started": time.time(), "target": target, "text": want})
+        _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
         threading.Thread(target=_gen_sound_worker, args=(job_id, word, prompt, duration, filename), daemon=True).start()
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
@@ -5902,7 +5918,8 @@ async def api_generate_track(request):
             profile = dict(profile, voice_id=data["voice_id"], voice_name=KNOWN_VOICE_NAMES.get(data["voice_id"], ""))
         job_id = f"trk_{uuid.uuid4().hex[:8]}"
         _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
-                       "status": "queued", "started": time.time(), "target": target, "text": want, "ops": [op] if op else []})
+                       "status": "queued", "started": time.time(), "target": target, "text": want})
+        _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
         threading.Thread(target=_gen_tts_worker, args=(job_id, text, profile, filename), daemon=True).start()
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})

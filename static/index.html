@@ -5540,7 +5540,7 @@ function funkeykid() {
         else this._edEnqueue({ type: 'detach', run: this._edWrite('POST', `/api/jobs/${encodeURIComponent(r.job_id)}/detach`, {}) });
         const known = this.genJobs[r.job_id];                 // it may have ended before this answer
         if (known) this._edJobEnded(known);
-        else if (r.existing) this.loadJobs();                 // or long ago, and its events were missed
+        if (r.existing) this.loadJobs();                      // or before, and its last event was missed
         return true;
       } });
     },

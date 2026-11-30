@@ -6994,10 +6994,10 @@ function funkeykid() {
           this._setWriteRev++;
           if (!this._orderPending) this._orderSaving = false;
         }
-        if (this.ed && this.ed.setId === sid && sid !== this.activeSetId) this._edOrderSoon(0);      // switched meanwhile (FUNK-126)
+        // all are saved: what a set switch meanwhile showed may be from between two of them (FUNK-126)
+        if (!this._orderPending) { this._scheduleSetReload(); this._edOrderSoon(0); }
         if (!failed) { this.statesFresh(); return; }
-        this.showToast('Reihenfolge nicht gespeichert: ' + failed, 'error');
-        if (!this._orderPending) this._scheduleSetReload();     // back to what the device has (a later order still counts)
+        this.showToast('Reihenfolge nicht gespeichert: ' + failed, 'error');      // and back to what the device has
       });
       this._orderQ = run.catch(() => {});
       return run;

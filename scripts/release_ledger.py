@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
@@ -25,26 +26,41 @@ def _git(*args, check=True):
     return subprocess.run(["git", "-C", ROOT, *args], check=check, capture_output=True, text=True)
 
 
+def _gh(tag, *args):
+    """Run gh. None if it says that there is no such release; a call that fails for another reason (network,
+    rate limit, GitHub) is tried once more and then says so: it tells nothing about the release (FUNK-119)."""
+    for wait in (2, None):
+        try:
+            done = subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
+        except FileNotFoundError:
+            raise LedgerError("the GitHub CLI (gh) is required to check release completion") from None
+        if done.returncode == 0:
+            return done
+        if done.stderr.strip().lower() == "release not found":
+            return None
+        if wait:
+            time.sleep(wait)
+    why = " ".join(done.stderr.split()) or f"exit {done.returncode}"
+    raise LedgerError(f"{tag} could not be checked (gh: {why}). This says nothing about that release: try again")
+
+
 def release_completed(tag, version):
-    """True if tag has a published GitHub release with a manifest for version."""
-    try:
-        view = subprocess.run(["gh", "release", "view", tag, "--json", "isDraft,assets"],
-                              cwd=ROOT, capture_output=True, text=True)
-    except FileNotFoundError:
-        raise LedgerError("the GitHub CLI (gh) is required to check release completion") from None
-    if view.returncode != 0:
+    """True if tag has a published GitHub release with a manifest for version. LedgerError if that cannot be told."""
+    view = _gh(tag, "release", "view", tag, "--json", "isDraft,assets")
+    if view is None:
         return False
     info = json.loads(view.stdout)
     if info.get("isDraft") or "release-manifest.json" not in {a.get("name") for a in info.get("assets", [])}:
         return False
     with tempfile.TemporaryDirectory() as d:
-        got = subprocess.run(["gh", "release", "download", tag, "-p", "release-manifest.json", "-D", d],
-                             cwd=ROOT, capture_output=True, text=True)
-        if got.returncode != 0:
+        if _gh(tag, "release", "download", tag, "-p", "release-manifest.json", "-D", d, "--clobber") is None:
             return False
-        with open(os.path.join(d, "release-manifest.json")) as f:
-            manifest = json.load(f)
-    return manifest.get("version") == version and bool(manifest.get("artifacts"))
+        try:
+            with open(os.path.join(d, "release-manifest.json")) as f:
+                manifest = json.load(f)
+        except ValueError:
+            return False
+    return isinstance(manifest, dict) and manifest.get("version") == version and bool(manifest.get("artifacts"))
 
 
 def require_completed(records):

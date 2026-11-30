@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130093224.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T09:32:24Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-122",
+      "pill_en": "Fairer quiz questions",
+      "pill_de": "Quiz fragt alle Buchstaben",
+      "benefit_en": "The quiz asks every letter once before any comes again, and one tap practises the letters that were hard.",
+      "benefit_de": "Das Quiz fragt jeden Buchstaben einmal, bevor einer wiederkommt, und ein Tipp übt die schweren Buchstaben.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

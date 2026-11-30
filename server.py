@@ -29,6 +29,7 @@ import keymap
 import profiles
 import progress
 import quiz
+import setbackup
 import setbundle
 from keyboard import KeyboardListener, is_battery_low
 from display import Display, HEARTBEAT_SECONDS
@@ -102,6 +103,10 @@ def _publish_keyboard_status():
 # Per-letter cycling state: {letter: index} — persists across letter switches
 cycle_index = {}
 last_letter = None
+# Both belong to one set. A key press reads its words and moves the place under the lock, so a press
+# during a switch never carries the old set's place into the new one (FUNK-114 review).
+_place_lock = threading.Lock()
+_place_set = None            # that set (None: not known yet)
 # Per-digit background cycling state: {digit: bg_index}
 number_cycle_index = {}
 last_number = None
@@ -423,6 +428,7 @@ def load_settings():
     if os.path.exists(SETTINGS_PATH):
         with open(SETTINGS_PATH) as f:
             settings = json.load(f)
+    _keep_sets("start")                         # FUNK-114: as read, before a migration of a new version changes them
     # Migrate old flat format → sets format
     if "letters" in settings and "sets" not in settings:
         _migrate_to_sets()
@@ -445,6 +451,22 @@ def load_settings():
     return settings
 
 
+def _move_sz_letters(s):
+    """One set: the entries under a legacy ß key move to ß, after those it has. Yields (legacy key, enabled
+    ß entries before them, how many moved)."""
+    letters = s.get("letters") if isinstance(s, dict) else None
+    if not isinstance(letters, dict):
+        return
+    for legacy in keymap.LEGACY_SZ_KEYS:
+        if legacy not in letters:
+            continue
+        old = letters.pop(legacy) or {}
+        cur = letters.setdefault("ß", {"entries": []})
+        before = sum(1 for e in cur.get("entries", []) if e.get("enabled", True))
+        cur.setdefault("entries", []).extend(old.get("entries") or [])
+        yield legacy, before, len(old.get("entries") or [])
+
+
 def _migrate_sz_letter():
     """Move ß content stored under "SS" (ß.upper()) or "ẞ" before FUNK-46 to "ß".
 
@@ -455,18 +477,10 @@ def _migrate_sz_letter():
     active = settings.get("active_set")
     shift = {}   # legacy key → enabled ß entries before its own in the active set (favorites index those)
     for sid, s in (settings.get("sets") or {}).items():
-        letters = s.get("letters") if isinstance(s, dict) else None
-        if not isinstance(letters, dict):
-            continue
-        for legacy in keymap.LEGACY_SZ_KEYS:
-            if legacy not in letters:
-                continue
-            old = letters.pop(legacy) or {}
-            cur = letters.setdefault("ß", {"entries": []})
+        for legacy, before, n in _move_sz_letters(s):
             if sid == active:
-                shift[legacy] = sum(1 for e in cur.get("entries", []) if e.get("enabled", True))
-            cur.setdefault("entries", []).extend(old.get("entries") or [])
-            print(f"[migrate] set {sid}: {len(old.get('entries') or [])} ß entries moved from {legacy} to ß", flush=True)
+                shift[legacy] = before
+            print(f"[migrate] set {sid}: {n} ß entries moved from {legacy} to ß", flush=True)
     for fav in settings.get("favorites") or []:
         if isinstance(fav, dict) and fav.get("letter") in keymap.LEGACY_SZ_KEYS:
             if isinstance(fav.get("entry_index"), int):
@@ -546,20 +560,7 @@ def _ensure_numbers_defaults():
     """Seed `numbers` block into every set if missing. Ships metadata only — sound/image files are generated later via the web UI."""
     changed = False
     for set_data in settings.get("sets", {}).values():
-        nums = set_data.get("numbers")
-        if nums is None:
-            set_data["numbers"] = {}
-            nums = set_data["numbers"]
-            changed = True
-        for digit, default in DEFAULT_NUMBERS.items():
-            if digit not in nums:
-                nums[digit] = {
-                    "word": default["word"],
-                    "image_subject": default["image_subject"],
-                    "sound": "",
-                    "backgrounds": [],
-                }
-                changed = True
+        changed = _seed_numbers(set_data) or changed
     if "numbers_tts" not in settings:
         settings["numbers_tts"] = {"voice_id": DEFAULT_NUMBER_VOICE_ID}
         changed = True
@@ -568,6 +569,25 @@ def _ensure_numbers_defaults():
             save_settings()
         except Exception as e:
             print(f"[settings] failed to persist numbers defaults: {e}", flush=True)
+
+
+def _seed_numbers(set_data):
+    """The digits a set does not have yet, without sounds and pictures. True if any was added."""
+    changed = False
+    nums = set_data.get("numbers")
+    if nums is None:
+        nums = set_data["numbers"] = {}
+        changed = True
+    for digit, default in DEFAULT_NUMBERS.items():
+        if digit not in nums:
+            nums[digit] = {
+                "word": default["word"],
+                "image_subject": default["image_subject"],
+                "sound": "",
+                "backgrounds": [],
+            }
+            changed = True
+    return changed
 
 
 def _migrate_to_sets():
@@ -742,9 +762,10 @@ def _write_settings_bytes(payload):
         _settings_write_mode = mode
 
 
-def get_active_set():
-    """Return the active set's letters dict."""
-    set_id = settings.get("active_set", "")
+def get_active_set(set_id=None):
+    """Return the active set's letters dict (or that of set_id, read as the active one a moment ago)."""
+    if set_id is None:
+        set_id = settings.get("active_set", "")
     sets = settings.get("sets", {})
     if set_id in sets:
         return sets[set_id].get("letters", {})
@@ -754,26 +775,42 @@ def get_active_set():
     return {}
 
 
-def get_enabled_entries(letter):
+def get_enabled_entries(letter, set_id=None):
     """Get enabled entries for a letter in the active set."""
-    letters = get_active_set()
+    letters = get_active_set(set_id)
     letter_cfg = letters.get(letter, {})
     return [e for e in letter_cfg.get("entries", []) if e.get("enabled", True)]
 
 
-def _build_flat_playlist():
+def _new_place():
+    """The active set was switched: its words start from the beginning."""
+    global cycle_index, last_letter, _place_set
+    with _place_lock:
+        cycle_index, last_letter, _place_set = {}, None, settings.get("active_set", "")
+
+
+def _own_place(set_id):
+    """With _place_lock held: the place belongs to this set from now on. One of another set is dropped
+    (the switch is on its way to _new_place)."""
+    global cycle_index, last_letter, _place_set
+    if _place_set not in (None, set_id):
+        cycle_index, last_letter = {}, None
+    _place_set = set_id
+
+
+def _build_flat_playlist(set_id=None):
     """Build flat list of (letter, entry_index, entry) from A-Z, enabled entries only."""
-    letters = get_active_set()
+    letters = get_active_set(set_id)
     playlist = []
     for letter in sorted(letters.keys()):
-        for i, entry in enumerate(get_enabled_entries(letter)):
+        for i, entry in enumerate(get_enabled_entries(letter, set_id)):
             playlist.append((letter, i, entry))
     return playlist
 
 
-def _flat_pos_for(letter, entry_index=0):
+def _flat_pos_for(letter, entry_index=0, set_id=None):
     """Find flat playlist position for a given letter + entry index."""
-    playlist = _build_flat_playlist()
+    playlist = _build_flat_playlist(set_id)
     for i, (l, ei, _) in enumerate(playlist):
         if l == letter and ei == entry_index:
             return i
@@ -786,57 +823,53 @@ def _flat_pos_for(letter, entry_index=0):
 
 def _navigate_flat(delta):
     """Move through the flat playlist by delta (+1 = right, -1 = left). Wraps around."""
-    global flat_pos, last_letter, cycle_index
-    playlist = _build_flat_playlist()
-    if not playlist:
-        return
+    global flat_pos, last_letter
+    with _place_lock:
+        set_id = settings.get("active_set", "")
+        playlist = _build_flat_playlist(set_id)
+        if not playlist:
+            return
+        _own_place(set_id)
 
-    # If no position yet, start at beginning (right) or end (left)
-    if flat_pos < 0:
-        flat_pos = 0 if delta > 0 else len(playlist) - 1
+        # If no position yet, start at beginning (right) or end (left)
+        if flat_pos < 0:
+            flat_pos = 0 if delta > 0 else len(playlist) - 1
 
-    new_pos = (flat_pos + delta) % len(playlist)
-    flat_pos = new_pos
-    letter, entry_index, entry = playlist[flat_pos]
-    last_letter = letter
-    cycle_index[letter] = entry_index
+        new_pos = (flat_pos + delta) % len(playlist)
+        flat_pos = new_pos
+        letter, entry_index, entry = playlist[flat_pos]
+        last_letter = letter
+        cycle_index[letter] = entry_index
     _play_entry(letter, entry, entry_index)
 
 
 def _navigate_letter(delta):
     """Jump to next (+1) or previous (-1) letter's first entry. Wraps A↔Z."""
-    global flat_pos, last_letter, cycle_index
-    playlist = _build_flat_playlist()
-    if not playlist:
-        return
-
-    # Build ordered list of unique letters in the playlist
-    seen = set()
-    letter_order = []
-    for l, _, _ in playlist:
-        if l not in seen:
-            seen.add(l)
-            letter_order.append(l)
-
-    if not letter_order:
-        return
-
-    # Find current letter's position in the letter list
-    if last_letter in letter_order:
-        cur = letter_order.index(last_letter)
-    else:
-        cur = 0 if delta > 0 else len(letter_order) - 1
-
-    target_letter = letter_order[(cur + delta) % len(letter_order)]
-
-    # Jump to first entry of that letter
-    for i, (l, ei, entry) in enumerate(playlist):
-        if l == target_letter:
-            flat_pos = i
-            last_letter = l
-            cycle_index[l] = ei
-            _play_entry(l, entry, ei)
+    global flat_pos, last_letter
+    with _place_lock:
+        set_id = settings.get("active_set", "")
+        playlist = _build_flat_playlist(set_id)
+        if not playlist:
             return
+        _own_place(set_id)
+
+        # Build ordered list of unique letters in the playlist
+        letter_order = list(dict.fromkeys(l for l, _, _ in playlist))
+
+        # Find current letter's position in the letter list
+        if last_letter in letter_order:
+            cur = letter_order.index(last_letter)
+        else:
+            cur = 0 if delta > 0 else len(letter_order) - 1
+
+        target_letter = letter_order[(cur + delta) % len(letter_order)]
+
+        # Jump to first entry of that letter
+        i, (l, ei, entry) = next((i, p) for i, p in enumerate(playlist) if p[0] == target_letter)
+        flat_pos = i
+        last_letter = l
+        cycle_index[l] = ei
+    _play_entry(l, entry, ei)
 
 
 # Every stop and every new sequence bumps the generation: a sequence plays only while its
@@ -1215,7 +1248,7 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
 
 def _handle_builtin(key_name):
     """Today's built-in key behaviour (unchanged by FUNK-62)."""
-    global last_letter, cycle_index, favorites, flat_pos
+    global last_letter, favorites, flat_pos
 
     # Space = stop
     if key_name == "SPACE":
@@ -1267,23 +1300,26 @@ def _handle_builtin(key_name):
         _play_number(key_name)
         return
 
-    # Get enabled entries for this letter
-    entries = get_enabled_entries(key_name)
+    with _place_lock:
+        # Get enabled entries for this letter
+        set_id = settings.get("active_set", "")
+        entries = get_enabled_entries(key_name, set_id)
+        if entries:
+            _own_place(set_id)
+            # Position memory: advance index if same letter, keep position if returning
+            if key_name == last_letter:
+                idx = (cycle_index.get(key_name, 0) + 1) % len(entries)
+            else:
+                # Keep last position for this letter (don't reset!)
+                idx = cycle_index.get(key_name, 0) % len(entries)
+            cycle_index[key_name] = idx
+            last_letter = key_name
+            flat_pos = _flat_pos_for(key_name, idx, set_id)
 
     if not entries:
         if settings.get("random_sounds_enabled"):
             _play_random_sound()
         return
-
-    # Position memory: advance index if same letter, keep position if returning
-    if key_name == last_letter:
-        idx = (cycle_index.get(key_name, 0) + 1) % len(entries)
-    else:
-        # Keep last position for this letter (don't reset!)
-        idx = cycle_index.get(key_name, 0) % len(entries)
-    cycle_index[key_name] = idx
-    last_letter = key_name
-    flat_pos = _flat_pos_for(key_name, idx)
 
     _play_entry(key_name, entries[idx], idx)
 
@@ -1336,7 +1372,6 @@ def _toggle_mute():
 
 
 def _activate_next_set():
-    global cycle_index, last_letter
     with _settings_write_lock:              # never counted from a switch that is taken back (its save failed)
         sets = settings.get("sets", {})
         ids = list(sets)
@@ -1346,8 +1381,7 @@ def _activate_next_set():
         nxt = ids[(ids.index(cur) + 1) % len(ids)] if cur in ids else ids[0]
         name = sets[nxt].get("name", nxt)
         _keep(active_set=nxt)
-    cycle_index = {}
-    last_letter = None
+    _new_place()
     print(f"[keymap] next set → {nxt} ({name})", flush=True)
     sse_broadcast("active_set", {"active_set": nxt, "name": name})
     sse_broadcast("keypress", {"letter": "★", "word": name, "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
@@ -1481,6 +1515,7 @@ def _progress_loop():
             _progress_tick(state, time.strftime("%Y-%m-%d"), time.monotonic())
         except Exception as e:      # a full disk must not end the loop: the next round retries
             print(f"[progress] not saved: {e}", flush=True)
+        _sets_day_tick(state, time.strftime("%Y-%m-%d"), time.monotonic())
 
 
 def _progress_start():
@@ -1966,25 +2001,140 @@ async def api_update_set(request):
 
 
 async def api_delete_set(request):
+    """Delete a set. Its state is kept first (FUNK-114); if that fails, nothing is deleted."""
     set_id = request.match_info["set_id"]
-    sets = settings.get("sets", {})
-    if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
-    if len(sets) <= 1:
-        return web.json_response({"error": "Das letzte Set kann nicht gelöscht werden"}, status=400)
-    with _saving("sets", "active_set"):       # the sets keep their order: "Nächstes Set" follows it
-        left = settings["sets"] = {k: s for k, s in sets.items() if k != set_id}
-        if settings.get("active_set") == set_id:
-            settings["active_set"] = next(iter(left))
+    switched = False
+
+    def stands():
+        if switched:
+            _active_set_changed()             # FUNK-114: before, the pages and the key order kept the deleted set
+    with _settings_write_lock:                # no key switches the set between the check and the deletion
+        sets = settings.get("sets", {})
+        if set_id not in sets:
+            return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        if len(sets) <= 1:
+            return web.json_response({"error": "Das letzte Set kann nicht gelöscht werden"}, status=400)
+        try:
+            set_backups.take(sets, settings.get("active_set"), "delete")
+        except Exception as e:
+            print(f"[sets] {set_id} not deleted: its state could not be kept: {e}", flush=True)
+            return web.json_response({"error": "Der Stand vor dem Löschen konnte nicht aufgehoben werden; nichts wurde gelöscht"},
+                                     status=500)
+        switched = settings.get("active_set") == set_id
+        with _saving("sets", "active_set", after=stands):   # the sets keep their order: "Nächstes Set" follows it
+            left = settings["sets"] = {k: s for k, s in sets.items() if k != set_id}
+            if switched:
+                settings["active_set"] = next(iter(left))
+    print(f"[sets] {set_id} deleted", flush=True)
     return web.json_response({"ok": True})
+
+
+# ── Earlier states of the sets (FUNK-114) ─────────────────────────────────────
+# setbackup.py keeps and compares them. A state is kept at start, on a new day and before a set is
+# deleted; bringing a set back adds it as another set and replaces nothing.
+
+SETS_KEEP_RETRY_SECONDS = 600
+SET_NAME_MAX = 60             # as the page's dialogs take it
+
+
+def _state_set(s):
+    """A set from a kept state, or the same set now, in the shape they are compared and brought back in."""
+    out = _export_copy({**s, "numbers": s.get("numbers") or {}})      # null before the first start (_seed_numbers)
+    list(_move_sz_letters(out))               # as at a start (FUNK-46)
+    _seed_numbers(out)                        # a set made today gets its digits at the next start
+    for n in out["numbers"].values():
+        _normalize_number_entry(n)
+        _strip_legacy_sound(n)
+    return out
+
+
+set_backups = setbackup.SetBackups(os.path.join(DATA_DIR, "set-backups"), lambda s: _state_set(s))
+
+
+def _keep_sets(why):
+    """Keep the sets as they are now, if they changed. Never stops what it is called from. True if it worked."""
+    try:
+        with _settings_write_lock:
+            kept = set_backups.take(settings.get("sets"), settings.get("active_set"), why)
+    except Exception as e:
+        print(f"[sets] state not kept ({why}): {e}", flush=True)
+        return False
+    if kept:
+        print(f"[sets] state kept ({why})", flush=True)
+    return True
+
+
+def _sets_day_tick(state, day, now):
+    """One round of the progress loop: a new day keeps the sets as they were at its start."""
+    if day == state.get("sets_day", day) or now < state.get("sets_retry", 0):
+        state.setdefault("sets_day", day)
+        return
+    if _keep_sets("day"):
+        state["sets_day"] = day
+    else:
+        state["sets_retry"] = now + SETS_KEEP_RETRY_SECONDS
+
+
+async def api_set_backups(request):
+    """The kept sets that differ from now, newest first."""
+    try:
+        states, unread = await asyncio.get_running_loop().run_in_executor(None, set_backups.read)
+        now = {sid: setbackup.summary(_state_set(s)) for sid, s in (settings.get("sets") or {}).items()}
+    except Exception as e:
+        print(f"[sets] kept states not read: {e}", flush=True)
+        return web.json_response({"error": "Die früheren Stände konnten nicht gelesen werden"}, status=500)
+    return web.json_response({"rows": setbackup.rows(states, now), "kept": len(states), "unread": unread,
+                              "damaged": sum(1 for st in states if st["damaged"])})
+
+
+async def api_set_backup_restore(request):
+    """Bring a set back from a kept state as another set, not active. Body: {"set": its id}."""
+    try:
+        sid = (await _json_object(request)).get("set")
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    state_id = request.match_info["state_id"]
+    if not isinstance(sid, str):
+        return web.json_response({"error": "set fehlt"}, status=400)
+    try:
+        data = await asyncio.get_running_loop().run_in_executor(None, set_backups.get, state_id, sid)
+        if data is None:
+            return web.json_response({"error": "Diesen Stand gibt es nicht mehr"}, status=404)
+        for cfg in data.get("letters", {}).values():
+            _ensure_entry_ids(cfg.get("entries"))
+        missing = _missing_media(data)
+    except Exception as e:
+        print(f"[sets] kept state {state_id} not read: {e}", flush=True)
+        return web.json_response({"error": "Dieser Stand konnte nicht gelesen werden"}, status=500)
+    name = data.get("name") if isinstance(data.get("name"), str) and data["name"].strip() else sid
+    with _settings_write_lock:
+        sets = settings.get("sets") or {}
+        new_id = sid                          # a deleted set comes back as it was
+        if sid in sets:
+            tail = time.strftime(" (Stand %d.%m.)", time.localtime(int(state_id) / 1000))
+            name = name[:SET_NAME_MAX - len(tail)].rstrip() + tail
+            new_id = _new_set_id(name, sets)
+        data["name"] = name
+        with _saving("sets"):
+            settings["sets"] = {**sets, new_id: data}
+    print(f"[sets] {sid} brought back from {state_id} as {new_id}, {missing} files missing", flush=True)
+    return web.json_response({"ok": True, "id": new_id, "name": name, "missing": missing})
+
+
+def _missing_media(s):
+    """How many sounds and pictures a set refers to are not in the library (archived since)."""
+    sounds, images = set(), set()
+    for e in [e for cfg in s.get("letters", {}).values() for e in cfg.get("entries", [])] + list(s.get("numbers", {}).values()):
+        sounds |= {t.get("file") for t in e.get("tracks", {}).values()}
+        images |= {e.get("image")} | {b.get("image") for b in e.get("backgrounds") or [] if isinstance(b, dict)}
+    return sum(1 for folder, names in ((SOUNDS_DIR, sounds), (IMAGES_DIR, images)) for n in names
+               if n and isinstance(n, str) and not os.path.isfile(os.path.join(folder, n)))
 
 
 def _set_active(set_id):
     """The active-set state change, without saving."""
-    global cycle_index, last_letter
     settings["active_set"] = set_id
-    cycle_index = {}
-    last_letter = None
+    _new_place()
 
 
 def _announce_active(set_id):
@@ -1993,13 +2143,14 @@ def _announce_active(set_id):
 
 def _activate_set(set_id):
     """Make a set active (it must exist); saves and tells the browsers."""
-    def stands():
-        global cycle_index, last_letter
-        cycle_index = {}
-        last_letter = None
-        _announce_active(settings["active_set"])       # a key may have switched on meanwhile
-    with _saving("active_set", after=stands):
+    with _saving("active_set", after=_active_set_changed):
         settings["active_set"] = set_id
+
+
+def _active_set_changed():
+    """The active set was switched: its words start from the beginning, and the pages learn of it."""
+    _new_place()
+    _announce_active(settings["active_set"])           # a key may have switched on meanwhile
 
 
 async def api_activate_set(request):
@@ -6506,7 +6657,10 @@ def _free_media_name(base, ext, folders):
     """
     # a default base comes from a word: never a path, never hidden
     base = re.sub(r"[/\\\x00]+", "-", base).lstrip(".") or "file"
-    taken = _issued_media_names | _referenced_names()
+    kept = set_backups.names()                # FUNK-114: nor a set that may be brought back
+    if kept is None:                          # not all of them can be read now: a name that none of them has
+        kept, base = set(), f"{base[:MEDIA_NAME_MAX // 2]}-{uuid.uuid4().hex[:10]}"
+    taken = _issued_media_names | _referenced_names() | kept
 
     def candidate(n):   # at most MEDIA_NAME_MAX characters, suffix and extension included
         suffix = f"-{n}" if n > 1 else ""
@@ -6610,6 +6764,8 @@ def create_app():
     app.router.add_delete("/api/sets/{set_id}", api_delete_set)
     app.router.add_post("/api/sets/{set_id}/activate", api_activate_set)
     app.router.add_get("/api/sets/{set_id}/export", api_export_set)
+    app.router.add_get("/api/set-backups", api_set_backups)
+    app.router.add_post("/api/set-backups/{state_id}/restore", api_set_backup_restore)
     app.router.add_post("/api/sets/import/preview", api_import_set_preview)
     app.router.add_post("/api/sets/import/commit", api_import_set_commit)
     app.router.add_post("/api/sets/import/cancel", api_import_set_cancel)
@@ -6724,6 +6880,7 @@ def main():
         print(f"[quiz] jingles not written: {e}", flush=True)
     atomicwrite.purge_temp_files(SETTINGS_PATH)   # FUNK-67: a temp file a crash left before its rename
     atomicwrite.purge_temp_files(AI_LOG_PATH)
+    set_backups.purge_temp_files()
     _ai_log_load()                           # FUNK-90: the KI page keeps its requests across restarts
     atomicwrite.purge_temp_files(AI_COSTS_PATH)
     _costs_load()                            # FUNK-52: what the AI calls cost, per day
@@ -6731,6 +6888,7 @@ def main():
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
 
     settings = load_settings()
+    threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
     _load_favorites()
     _progress_start()                        # FUNK-40
     set_count = len(settings.get("sets", {}))

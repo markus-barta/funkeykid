@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130005909.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T00:59:09Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-114",
+      "pill_en": "Bring sets back",
+      "pill_de": "Sets zurückholen",
+      "benefit_en": "A deleted set or a wrong edit noticed the next day can be taken back: funkeykid keeps earlier states of the sets, and the Sets page brings one back next to the current one.",
+      "benefit_de": "Ein gelöschtes Set oder eine falsche Änderung von gestern lässt sich zurückholen: Funkeykid hebt frühere Stände der Sets auf, und die Seite Sets legt einen davon neben das heutige Set.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

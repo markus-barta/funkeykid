@@ -843,13 +843,13 @@ Switching letters does NOT reset the cycle position. Example:
 
 Implemented via the `letter_place` dict (letter → the word played last) — never reset on letter change; a set switch drops it (`_new_place`).
 
-The place is a word, not a number (FUNK-116): its entry id, and the index it had. So a word that is added, removed or switched off meanwhile moves no place; if the word itself is gone, the next press plays its neighbour. All of it (with the numbers' pictures and what was heard last) belongs to one set and changes under `_place_lock`, which is never held while something is saved.
+The place is a word, not a number (FUNK-116): its entry id, and the index it had. So a word that is added, removed or switched off meanwhile moves no place; if the word itself is gone, the next press plays its neighbour. A press reads a letter's entries once (`_entries`): the page may change them meanwhile. All of it (with the numbers' pictures and what was heard last) belongs to one set and changes under `_place_lock`, which is never held while something is saved.
 
 ---
 
 ## "Nochmal" (Enter, function `replay`)
 
-Plays again what was heard last and moves no place (FUNK-116): a word (also one played with the arrows or as a favorite), a number with the same picture, a key's own sound with its picture, or a random sound. `_heard` is a word (letter, id, index) or a function that plays it once more. A word that is gone or switched off since is not played, and after a set switch there is nothing to repeat. What a quiz plays does not count; while a quiz runs, the key repeats the question.
+Plays again what was heard last and moves no place (FUNK-116): a word (also one played with the arrows or as a favorite), a number with the same picture, a key's own sound with its picture, or a random sound. `_heard` says what it was; `_again()` finds it in the active set under `_place_lock`, so a switch right after Enter never makes it another set's. A word that is gone or switched off since is not played, and after a set switch there is nothing to repeat. What a quiz plays does not count; while a quiz runs, the key repeats the question.
 
 ---
 

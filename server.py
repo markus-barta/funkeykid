@@ -4,6 +4,7 @@ import atexit
 import bisect
 import contextlib
 import errno
+import functools
 import json
 import calendar
 import datetime
@@ -108,7 +109,8 @@ last_letter = None
 # Per-digit background cycling state: {digit: bg_index}
 number_cycle_index = {}
 last_number = None
-# What was heard last, for "Nochmal" (FUNK-116): a word (letter, id, index), a function that plays it again, or None
+# What was heard last, for "Nochmal" (FUNK-116): ("word", letter, id, index), ("number", digit, image),
+# ("key", id, action), ("random", path) or None
 _heard = None
 # All of it belongs to one set. A key press reads its words and moves the place under the lock, so a press
 # during a switch never carries the old set's place into the new one (FUNK-114 review).
@@ -805,57 +807,79 @@ def _drop_place(set_id):
     _place_set = set_id
 
 
-def _words(letter, set_id):
-    """A letter's enabled words: [(index among all its words, entry)]."""
-    entries = get_active_set(set_id).get(letter, {}).get("entries", [])
-    return [(i, e) for i, e in enumerate(entries) if e.get("enabled", True)]
+def _entries(letter, set_id):
+    """A letter's words at this moment: [(index, entry, is it on)]. Read once per press: the page may change
+    them meanwhile."""
+    return [(i, e, e.get("enabled", True))
+            for i, e in enumerate(list(get_active_set(set_id).get(letter, {}).get("entries", [])))]
 
 
-def _spot(letter, set_id):
-    """Where the word played last of this letter is now: its index, or half a step before the word that
-    has its index now if it is gone. None if none was played."""
+def _spot(letter, entries):
+    """Where the word played last of this letter is in these entries: its index, or half a step before the
+    word that has its index now if it is gone. None if none was played."""
     if letter not in letter_place:
         return None
     word_id, index = letter_place[letter]
     if word_id is None:
         return index
-    entries = get_active_set(set_id).get(letter, {}).get("entries", [])
-    return next((i for i, e in enumerate(entries) if e.get("id") == word_id), index - 0.5)
+    return next((i for i, e, _ in entries if e.get("id") == word_id), index - 0.5)
 
 
-def _go(letter, index, entry, set_id):
+def _go(letter, index, entry, entries):
     """With _place_lock held: this word is the place, and what is heard. Returns its index among the enabled ones."""
     global last_letter, _heard
     word_id = entry.get("id")
     letter_place[letter] = (word_id, index)
     last_letter = letter
-    _heard = (letter, word_id, index)
-    return sum(1 for i, _ in _words(letter, set_id) if i < index)
+    _heard = ("word", letter, word_id, index)
+    return sum(1 for i, _, on in entries if on and i < index)
 
 
-def _hear(again):
-    """Something that is no word is heard: ``again`` plays it once more."""
+def _hear(what, set_id):
+    """Something that is no word is heard, while ``set_id`` is the active set."""
     global _heard
     with _place_lock:
-        _own_place(settings.get("active_set", ""))
-        _heard = again
+        if settings.get("active_set", "") == set_id:
+            _own_place(set_id)
+            _heard = what
 
 
-def _heard_word():
-    """With _place_lock held: (letter, index among the enabled words, entry) of the word heard last, or None
+def _heard_word(set_id):
+    """With _place_lock held: (letter, entry, index among the enabled words) of the word heard last, or None
     if it was no word or is none any more."""
-    if not isinstance(_heard, tuple):
+    if not _heard or _heard[0] != "word":
         return None
-    letter, word_id, index = _heard
-    for n, (i, e) in enumerate(_words(letter, settings.get("active_set", ""))):
+    _, letter, word_id, index = _heard
+    for n, (i, e) in enumerate([(i, e) for i, e, on in _entries(letter, set_id) if on]):
         if e.get("id") == word_id if word_id is not None else i == index:
-            return letter, n, e
+            return letter, e, n
     return None
 
 
-def _all_words(set_id):
-    """The set's enabled words in the arrow keys' order, A to Z: [((letter, index), entry)]."""
-    return [((letter, i), e) for letter in sorted(get_active_set(set_id)) for i, e in _words(letter, set_id)]
+def _again(set_id):
+    """With _place_lock held: what plays once more what was heard last, or None."""
+    kind, *what = _heard or (None,)
+    if kind == "word":
+        word = _heard_word(set_id)
+        return functools.partial(_play_entry, *word) if word else None
+    if kind == "number":
+        digit, image = what
+        cfg = get_active_numbers(set_id).get(digit)
+        if not cfg:
+            return None
+        images = [b.get("image", "") for b in _enabled_backgrounds(cfg)]     # the same picture while it is one of them
+        idx = images.index(image) if image in images else 0
+        return functools.partial(_show_number, digit, cfg, idx, images[idx] if images else "")
+    if kind == "key":
+        return functools.partial(_play_key_sound, *what)
+    if kind == "random":
+        return functools.partial(play_sound_sequence, what)
+    return None
+
+
+def _all_entries(set_id):
+    """The set's words at this moment, in the arrow keys' order, A to Z: {letter: entries}."""
+    return {letter: _entries(letter, set_id) for letter in sorted(get_active_set(set_id))}
 
 
 def _step(spots, here, delta):
@@ -871,13 +895,14 @@ def _navigate_flat(delta):
     """The next (+1) or previous (-1) word of the set. Wraps around."""
     with _place_lock:
         set_id = settings.get("active_set", "")
-        words = _all_words(set_id)
+        letters = _all_entries(set_id)
+        words = [((letter, i), e) for letter, entries in letters.items() for i, e, on in entries if on]
         if not words:
             return
         _own_place(set_id)
-        here = None if last_letter is None else (last_letter, _spot(last_letter, set_id))
+        here = None if last_letter is None else (last_letter, _spot(last_letter, letters.get(last_letter, [])))
         (letter, index), entry = words[_step([spot for spot, _ in words], here, delta)]
-        entry_index = _go(letter, index, entry, set_id)
+        entry_index = _go(letter, index, entry, letters[letter])
     _play_entry(letter, entry, entry_index)
 
 
@@ -885,14 +910,13 @@ def _navigate_letter(delta):
     """The first word of the next (+1) or previous (-1) letter. Wraps A↔Z."""
     with _place_lock:
         set_id = settings.get("active_set", "")
-        words = _all_words(set_id)
-        if not words:
+        letters = {l: entries for l, entries in _all_entries(set_id).items() if any(on for _, _, on in entries)}
+        if not letters:
             return
         _own_place(set_id)
-        letters = list(dict.fromkeys(letter for (letter, _), _ in words))
-        letter = letters[_step(letters, last_letter, delta)]
-        index, entry = next((i, e) for (l, i), e in words if l == letter)
-        entry_index = _go(letter, index, entry, set_id)
+        letter = list(letters)[_step(list(letters), last_letter, delta)]
+        index, entry = next((i, e) for i, e, on in letters[letter] if on)
+        entry_index = _go(letter, index, entry, letters[letter])
     _play_entry(letter, entry, entry_index)
 
 
@@ -1080,13 +1104,11 @@ def _play_entry(key_name, entry, entry_index=0):
 def _replay_last():
     """Play again what was heard last. Moves no place."""
     with _place_lock:
-        _own_place(settings.get("active_set", ""))
-        again, word = _heard, _heard_word()
-    if word:
-        letter, entry_index, entry = word
-        _play_entry(letter, entry, entry_index)
-    elif callable(again):
-        again()
+        set_id = settings.get("active_set", "")
+        _own_place(set_id)
+        play = _again(set_id)
+    if play:
+        play()
 
 
 def get_active_numbers(set_id=None):
@@ -1118,18 +1140,8 @@ def _play_number(digit):
             number_cycle_index[digit] = idx
             image = bgs[idx].get("image", "")
         last_number = digit
-        _heard = lambda: _number_again(digit, image)
+        _heard = ("number", digit, image)
     _show_number(digit, cfg, idx, image)
-
-
-def _number_again(digit, image):
-    """The number heard last, with the same picture while it is one of its pictures."""
-    cfg = get_active_numbers().get(digit)
-    if not cfg:
-        return
-    images = [b.get("image", "") for b in _enabled_backgrounds(cfg)]
-    idx = images.index(image) if image in images else 0
-    _show_number(digit, cfg, idx, images[idx] if images else "")
 
 
 def _show_number(digit, cfg, idx, image):
@@ -1338,14 +1350,15 @@ def _handle_builtin(key_name):
 
     with _place_lock:
         set_id = settings.get("active_set", "")
-        words = _words(key_name, set_id)
+        entries = _entries(key_name, set_id)
+        words = [(i, e) for i, e, on in entries if on]
         if words:
             _own_place(set_id)
             # Position memory: the next word if it is the same letter again, the same word if returning to it
-            spot = _spot(key_name, set_id)
-            again = key_name == last_letter
-            index, entry = next((w for w in words if spot is None or w[0] > spot or (w[0] == spot and not again)), words[0])
-            entry_index = _go(key_name, index, entry, set_id)
+            spot = _spot(key_name, entries)
+            same = key_name == last_letter
+            index, entry = next((w for w in words if spot is None or w[0] > spot or (w[0] == spot and not same)), words[0])
+            entry_index = _go(key_name, index, entry, entries)
 
     if not words:
         if settings.get("random_sounds_enabled"):
@@ -1358,7 +1371,8 @@ def _handle_builtin(key_name):
 def _play_random_sound():
     """Play one random enabled track of the active set."""
     all_sounds = []
-    for ldata in get_active_set().values():
+    set_id = settings.get("active_set", "")
+    for ldata in get_active_set(set_id).values():
         for e in ldata.get("entries", []):
             if not e.get("enabled"):
                 continue
@@ -1370,7 +1384,7 @@ def _play_random_sound():
                         all_sounds.append(p)
     if all_sounds:
         path = random.choice(all_sounds)
-        _hear(lambda: play_sound_sequence([path]))
+        _hear(("random", path), set_id)
         play_sound_sequence([path])
 
 
@@ -1451,7 +1465,7 @@ def _run_keymap_action(kid, action):
         return
     if kind in ("sound", "imgsound"):
         action = dict(action)
-        _hear(lambda: _play_key_sound(kid, action))
+        _hear(("key", kid, action), settings.get("active_set", ""))
         _play_key_sound(kid, action)
 
 
@@ -1727,14 +1741,15 @@ def _quiz_key(key_name, action, virtual=False):
 def _toggle_favorite():
     """The word heard last becomes a favorite, or is none any more."""
     with _place_lock:
-        _own_place(settings.get("active_set", ""))
-        heard, word = _heard, _heard_word()
+        set_id = settings.get("active_set", "")
+        _own_place(set_id)
+        heard, word = _heard, _heard_word(set_id)
     if not heard:
         return
     if not word:
         sse_broadcast("keypress", {"letter": "!", "word": "Nur Wörter werden Favorit", "sound": "", "image": "", "entry_index": 0, "timestamp": time.time()})
         return
-    letter, idx, entry = word
+    letter, entry, idx = word
     # Check if already favorited
     for i, f in enumerate(favorites):
         if f["letter"] == letter and f["entry_index"] == idx:
@@ -1760,12 +1775,13 @@ def _play_favorite(fav_idx):
     letter, n = fav["letter"], fav["entry_index"]
     with _place_lock:
         set_id = settings.get("active_set", "")
-        words = _words(letter, set_id)
+        entries = _entries(letter, set_id)
+        words = [(i, e) for i, e, on in entries if on]
         if n >= len(words):
             return
         _own_place(set_id)
         index, entry = words[n]
-        _go(letter, index, entry, set_id)
+        _go(letter, index, entry, entries)
     _play_entry(letter, entry, n)
 
 

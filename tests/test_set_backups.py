@@ -492,7 +492,7 @@ SWITCHES = {
 def test_a_press_during_a_switch_leaves_no_place_behind(st, played, monkeypatch, how):
     """A key that read the old set's words just before the switch moved the place after it: the next
     press then played the new set's second word."""
-    real, threads = server._words, []
+    real, threads = server._entries, []
 
     def slow(*a):
         out = real(*a)
@@ -502,7 +502,7 @@ def test_a_press_during_a_switch_leaves_no_place_behind(st, played, monkeypatch,
             threads[0].join(0.4)                        # the switch, as far as it gets
         return out
     st["sets"] = {"b": st["sets"]["b"], "a": st["sets"]["a"], "c": st["sets"]["c"]}
-    monkeypatch.setattr(server, "_words", slow)
+    monkeypatch.setattr(server, "_entries", slow)
     press("A")
     threads[0].join(5)
     assert st["active_set"] == "a" and server.last_letter is None and server.letter_place == {}

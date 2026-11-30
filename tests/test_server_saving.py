@@ -64,7 +64,7 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "current_volume", 50)
     monkeypatch.setattr(server, "favorites", [])
     monkeypatch.setattr(server, "letter_place", {"A": (None, 1)})
-    monkeypatch.setattr(server, "_heard", ("A", None, 1))
+    monkeypatch.setattr(server, "_heard", ("word", "A", None, 1))
     monkeypatch.setattr(server, "_place_set", None)
     monkeypatch.setattr(server, "last_letter", "A")
     monkeypatch.setattr(server, "keyboard", Keyboard())

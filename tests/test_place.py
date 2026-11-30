@@ -275,3 +275,67 @@ def test_tab_counts_the_words_that_are_on(st):
     press("A", "A", "TAB")
     assert server.favorites == [{"letter": "A", "entry_index": 1}]
     assert press("B", "SHIFT_1") == ["Ball", "Auto"]
+
+
+# ── while a page changes something (gate round 1) ────────────────────────────
+
+@pytest.mark.parametrize("key, word", [("A", "Auto"), ("RIGHT", "Auto"), ("LEFT", "Affe")])
+def test_a_word_removed_during_a_press(st, monkeypatch, key, word):
+    """The place was looked up in the list after the removal, the neighbour chosen from the one before."""
+    press("A", "A")
+    real = server._spot
+
+    def removed(*a):
+        if len(words_of(st, "A")) == 3:
+            words_of(st, "A").pop(0)
+        return real(*a)
+    monkeypatch.setattr(server, "_spot", removed)
+    assert press(key) == [word]
+
+
+def test_a_word_switched_off_during_a_press(st, monkeypatch):
+    press("A", "A")
+    real = server._go
+
+    def switched_off(*a):
+        words_of(st, "A")[0]["enabled"] = False
+        return real(*a)
+    monkeypatch.setattr(server, "_go", switched_off)
+    server.events.clear()
+    server._handle_builtin("A")
+    assert [(d["word"], d["entry_index"]) for _, d in server.events] == [("Auto", 2)]      # as it was when it was chosen
+
+
+class SwitchAfter:
+    """_place_lock, and the set is switched the moment it is released for the first time."""
+    def __init__(self, lock):
+        self.lock, self.done = lock, False
+
+    def __enter__(self):
+        return self.lock.__enter__()
+
+    def __exit__(self, *a):
+        self.lock.__exit__(*a)
+        if not self.done:
+            self.done = True
+            server._activate_next_set()
+
+
+@pytest.mark.parametrize("heard, again", [("5", "fünf/5a.png"), ("A", "Affe")])
+def test_a_switch_during_enter_makes_it_no_other_sets(st, monkeypatch, heard, again):
+    press(heard)
+    monkeypatch.setattr(server, "_place_lock", SwitchAfter(server._place_lock))
+    assert [w for w in press("ENTER") if w != "Zwei"] == [again]
+    assert st["active_set"] == "zwei" and press("ENTER") == []
+
+
+def test_a_random_sound_of_the_set_before_is_not_repeated(st, monkeypatch):
+    words_of(st, "A")[0]["tracks"] = {"DE": {"file": "hupe.mp3", "enabled": True}}
+
+    def chosen(paths):
+        server._activate_next_set()
+        return paths[0]
+    monkeypatch.setattr(server.random, "choice", chosen)
+    server._play_random_sound()
+    server.sounds.clear()
+    assert press("ENTER") == [] and server.sounds == []

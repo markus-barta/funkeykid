@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130211721.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T21:17:21Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-129",
+      "pill_en": "Clear headings, tiles",
+      "pill_de": "Klare Überschriften, Kacheln",
+      "benefit_en": "Screen readers and voice control can use what is written on the pages and tiles.",
+      "benefit_de": "Vorlese-Programme und Sprachsteuerung können nutzen, was auf Seiten und Kacheln steht.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

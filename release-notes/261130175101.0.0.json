@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130175101.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T17:51:01Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-127",
+      "pill_en": "No blocked settings",
+      "pill_de": "Nichts blockiert Einstellungen",
+      "benefit_en": "A typing slip in one setting can no longer stop all the others from being saved.",
+      "benefit_de": "Ein Vertipper bei einer Einstellung verhindert nicht mehr, dass alle anderen gespeichert werden.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

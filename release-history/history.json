@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-30T15:26:07Z",
+  "generated_at": "2026-11-30T17:51:03Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261130152604.0.0.json",
+        "source": "release-notes/261130175101.0.0.json",
+        "snapshot_sha256": "71c985560ea2c5b84a76dc3f9e28792482c04d6464139507fc4e552b17ea9a8c",
+        "captured_at": "2026-11-30T17:51:01Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-127",
+            "pill_en": "No blocked settings",
+            "pill_de": "Nichts blockiert Einstellungen",
+            "benefit_en": "A typing slip in one setting can no longer stop all the others from being saved.",
+            "benefit_de": "Ein Vertipper bei einer Einstellung verhindert nicht mehr, dass alle anderen gespeichert werden.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "No blocked settings",
+        "intro": ""
+      },
+      "version": "261130175101.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 63,
+      "state": "reserved",
+      "reserved_at": "2026-11-30T17:51:01Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "No blocked settings",
+      "tickets": [
+        "FUNK-127"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261130152604.0.0:release-notes/261130152604.0.0.json",
         "snapshot_sha256": "79d56a64feb5753a46f79fb6fc24018da0f05f7b3e40c9d656887e4d92248db7",
         "captured_at": "2026-11-30T15:26:04Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261130152604.0.0",
-      "tag": "",
+      "tag": "v261130152604.0.0",
       "release_channel": "stable",
       "release_sequence": 62,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-30T15:26:04Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-30T15:29:06Z",
       "published_at": null,
       "headline": "Pages follow set changes",
       "tickets": [
         "FUNK-126"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "cc1a80eaafdb998e9339dd79100f871f21ff98d2",
+          "subject": "feat: open pages follow changes of sets and quiz settings (FUNK-126) (#70)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-126"
+          ],
+          "at": "2026-11-30T16:27:31+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-126",
+              "pill_en": "Pages follow set changes",
+              "pill_de": "Seiten folgen Set-Änderungen",
+              "benefit_en": "A set or quiz setting changed on one device shows up on every other open page at once.",
+              "benefit_de": "Ein Set oder eine Quiz-Einstellung, auf einem Gerät geändert, ist auf jeder anderen offenen Seite sofort da.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "cc1a80eaafdb998e9339dd79100f871f21ff98d2",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/cc1a80eaafdb998e9339dd79100f871f21ff98d2",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -4565,7 +4637,7 @@
     }
   ],
   "pending": {
-    "base_version": "261130152604.0.0",
+    "base_version": "261130175101.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

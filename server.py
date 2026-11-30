@@ -1065,12 +1065,25 @@ def change_volume(delta):
     _set_volume(lambda v: v + delta)
 
 
+VOLUME_KEY_MAX = 100        # the default: no limit
+VOLUME_KEY_MIN = 10
+
+
+def _volume_key_max():
+    """How loud a key can make it (FUNK-118)."""
+    v = settings.get("volume_key_max")
+    return v if isinstance(v, int) and not isinstance(v, bool) and VOLUME_KEY_MIN <= v <= VOLUME_KEY_MAX else VOLUME_KEY_MAX
+
+
 def _set_volume(new):
-    """A key changes the volume: new(the volume now). One step with what a page's settings write sets (FUNK-111)."""
+    """A key changes the volume: new(the volume now). One step with what a page's settings write sets (FUNK-111).
+    No key makes it louder than the parents' limit; one above it (set on the page) stays until a key lowers it."""
     global current_volume
     with _settings_write_lock:
-        level = current_volume = max(0, min(100, new(settings.get("volume", 100))))     # a page's write may be ahead of current_volume
-        _keep(volume=level)
+        now = settings.get("volume", 100)               # a page's write may be ahead of current_volume
+        level = current_volume = max(0, min(100, max(now, _volume_key_max()), new(now)))
+        if level != now:
+            _keep(volume=level)
         sse_broadcast("volume", {"volume": level})      # queued before a page can write the next one: never an old level after it
     print(f"[volume] {level}%", flush=True)
     if display:                                         # may wait for the network: outside the lock, with the level of now
@@ -2109,6 +2122,7 @@ def _setting_prompts(v):
 SETTING_CHECKS = {
     "keyboard_device": _setting_text("Tastatur-Gerät", 200),
     "volume": _setting_number("Lautstärke", 0, 100, whole=True),
+    "volume_key_max": _setting_number("Lauter-Taste höchstens", VOLUME_KEY_MIN, VOLUME_KEY_MAX, whole=True),
     "random_sounds_enabled": _setting_bool("Zufällige Töne"),
     "display_mode": _setting_text("Anzeige", 40),
     "pixoo_ip": _setting_text("Pixoo-Adresse", 200),
@@ -2136,7 +2150,18 @@ async def api_put_settings(request):
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
     prompts = new.pop("ai_prompts", None)
-    with _saving("ai_prompts", *new, after=_reload_runtime):
+    lowered = False
+
+    def applied():
+        _reload_runtime()
+        if lowered:
+            with _settings_write_lock:          # the level of now: a key may have come meanwhile
+                sse_broadcast("volume", {"volume": settings.get("volume", 100)})
+
+    with _saving("ai_prompts", "volume", *new, after=applied):
+        limit, volume = new.get("volume_key_max"), settings.get("volume", 100)
+        if limit is not None and "volume" not in new and isinstance(volume, (int, float)) and volume > limit:
+            new["volume"], lowered = limit, True        # FUNK-118: a limit below the volume now lowers it
         if prompts:
             merged = dict(settings.get("ai_prompts") or {})
             for k, text in prompts.items():

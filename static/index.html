@@ -2013,6 +2013,13 @@
             <label for="st-vol">Lautstärke <span class="num" x-text="settings.volume + ' %'"></span></label>
             <input id="st-vol" type="range" class="ui-range" min="0" max="100" step="10" x-model.number="settings.volume" @change="autoSave()">
           </div>
+          <div class="ui-field">
+            <label for="st-volmax">Lauter-Taste höchstens <span class="num" x-text="settings.volume_key_max < 100 ? settings.volume_key_max + ' %' : 'keine Grenze'"></span></label>
+            <input id="st-volmax" type="range" class="ui-range" min="10" max="100" step="10" x-model.number="settings.volume_key_max" @change="autoSave()" aria-describedby="st-volmax-note">
+            <span class="ui-hint" id="st-volmax-note" x-text="settings.volume_key_max < 100
+              ? 'Lauter als ' + settings.volume_key_max + ' % macht es keine Taste, auch wenn jemand immer wieder auf Plus drückt. Hier auf der Seite geht es weiter bis 100 %.'
+              : 'Mit einer Grenze macht es keine Taste lauter, auch wenn jemand immer wieder auf Plus drückt.'"></span>
+          </div>
           <div class="ui-srow">
             <div><b>Zufällige Töne</b><span class="ui-hint">Tasten ohne Buchstaben spielen einen zufälligen Ton.</span></div>
             <label class="ui-switch"><input type="checkbox" role="switch" x-model="settings.random_sounds_enabled" @change="autoSave()" aria-label="Zufällige Töne"><span class="tr"></span></label>
@@ -3285,7 +3292,7 @@ const FK_AUDIO = { ctx: null };
 const STATES_FIRST = 5;    // FUNK-114: so many earlier states are shown before "Alle … zeigen"
 const SET_NAME_MAX = 60;   // FUNK-80: a set name as the dialog takes it (sets from an import may be longer)
 // what PUT /api/settings accepts from this page (FUNK-108), and the prompt fields inside ai_prompts
-const SET_TYPES = { keyboard_device: 'string', volume: 'number', random_sounds_enabled: 'boolean', display_mode: 'string', pixoo_ip: 'string',
+const SET_TYPES = { keyboard_device: 'string', volume: 'number', volume_key_max: 'number', random_sounds_enabled: 'boolean', display_mode: 'string', pixoo_ip: 'string',
                     debounce_seconds: 'number', battery_low_threshold: 'number', audio_normalize: 'boolean', audio_normalize_lufs: 'number' };
 const SET_PATHS = [...Object.keys(SET_TYPES), ...['suggest_model', 'suggest', 'sound', 'image'].map(p => 'ai_prompts.' + p)];
 const FK_CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('');   // this page, for SSE echoes            // one AudioContext for waveforms; not part of Alpine's state
@@ -6440,6 +6447,7 @@ function funkeykid() {
         Object.fromEntries(Object.entries(this._isObj(s.ai_prompts) ? s.ai_prompts : {}).filter(([, v]) => typeof v === 'string')));
       if (s.audio_normalize == null) s.audio_normalize = true;                        // FUNK-1
       if (s.audio_normalize_lufs == null) s.audio_normalize_lufs = -16;
+      if (s.volume_key_max == null) s.volume_key_max = 100;                           // FUNK-118, 100 = no limit
       if (s.battery_low_threshold == null) s.battery_low_threshold = 20;              // FUNK-58, 0 = off
       const mine = SET_PATHS.filter(f => this._setMine(f)).map(f => [f, this._setGet(f)]);
       this.settings = s;
@@ -7086,6 +7094,9 @@ function funkeykid() {
         for (const f of fields) {            // as the server stored it, unless edited again meanwhile
           const v = f.startsWith('ai_prompts.') ? d.settings?.ai_prompts?.[f.slice(11)] : d.settings?.[f];
           if (!this._setDirty[f] && v !== undefined) this._setPut(f, v);
+        }
+        if (!('volume' in sent) && typeof d.settings?.volume === 'number' && volN === this._volN && !this._setMine('volume')) {
+          this._setPut('volume', d.settings.volume); this.hw.volume = d.settings.volume;      // FUNK-118: the limit lowered it
         }
         if ('volume' in sent && volN !== this._volN) this._setReload();   // the keyboard changed it meanwhile: before or after? ask
         this.setErr = '';

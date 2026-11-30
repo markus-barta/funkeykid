@@ -148,6 +148,63 @@ def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch)
     assert json.loads(asyncio.run(both()).body)["word"] == "Affe"
 
 
+@pytest.fixture
+def jobs(server, monkeypatch, tmp_path):
+    started = []
+    for d in ("SOUNDS_DIR", "IMAGES_DIR"):
+        monkeypatch.setattr(server, d, str(tmp_path))
+    monkeypatch.setattr(server, "gen_jobs", {})
+    monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
+    monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
+    monkeypatch.setattr(server, "_job_target", lambda t, kind: t)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    for w in ("_gen_image_worker", "_gen_sound_worker", "_gen_tts_worker"):
+        monkeypatch.setattr(server, w, lambda job_id, *a: started.append(job_id))
+    return started
+
+
+TARGET = {"set_id": "s", "letter": "A", "entry_id": "e12345", "kind": "FX"}
+
+
+@pytest.mark.parametrize("handler,body", [
+    ("api_generate_image", {"word": "Affe", "description": "ape"}),
+    ("api_generate_track", {"word": "Affe", "kind": "FX"}),
+    ("api_generate_track", {"word": "Affe", "kind": "DE"}),
+])
+def test_a_start_sent_again_starts_nothing_twice(server, jobs, handler, body):
+    def send(op):
+        res = asyncio.run(getattr(server, handler)(Req(dict(body, **({"op": op} if op else {})))))
+        return res.status, json.loads(res.body)
+    status, first = send("a" * 10)
+    assert status == 200 and "existing" not in first
+    assert server.gen_jobs[first["job_id"]]["ops"] == ["a" * 10]     # what the page finds it by
+    for state in ("queued", "generating", "done"):
+        server.gen_jobs[first["job_id"]]["status"] = state
+        status, again = send("a" * 10)
+        assert status == 200 and again["job_id"] == first["job_id"] and again["existing"] is True
+    server.gen_jobs[first["job_id"]]["status"] = "error"             # failed: asked for again, it starts again
+    second = send("a" * 10)[1]
+    assert second["job_id"] != first["job_id"]
+    assert send("b" * 10)[1]["job_id"] not in (first["job_id"], second["job_id"]) and "existing" not in send(None)[1]
+    for bad in ("short", 7, "x" * 41, ["a"]):
+        assert send(bad)[0] == 400
+    for _ in range(100):
+        if len(jobs) == 4:
+            break
+        time.sleep(0.02)
+    assert len(jobs) == 4
+
+
+def test_a_job_that_is_already_made_for_the_slot_is_found_by_the_new_id_too(server, jobs):
+    def send(op):
+        return json.loads(asyncio.run(server.api_generate_track(Req({"word": "Affe", "kind": "FX", "target": TARGET, "op": op}))).body)
+    first = send("a" * 10)
+    other = send("b" * 10)
+    assert other["job_id"] == first["job_id"] and other["existing"] is True
+    assert server.gen_jobs[first["job_id"]]["ops"] == ["a" * 10, "b" * 10]
+
+
 # ── the page ─────────────────────────────────────────────────────────────────
 
 def page():

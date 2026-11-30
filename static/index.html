@@ -3391,7 +3391,7 @@ function funkeykid() {
     genJobs: {},
     // ── FUNK-72: shell, entry editor, generation slots, activity ──
     ui: FK_UI,
-    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false,
+    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {},
     _edOps: [], _edRunning: false, _edPaused: false, _edFails: 0, _edDeb: {}, _edToken: 0, _edUndo: [],
     _slotRev: {}, _edRefreshTimer: null, _edReturnFocus: null, _edNeedRefresh: false, _libReturn: null,
     _edResumeTimer: null, _jobsBoot: '', _edPendingPlay: null, _undoUntil: 0, _toastNext: null,
@@ -5497,7 +5497,17 @@ function funkeykid() {
       this._edEnqueue({ type: 'gen', run: async () => {
         if (this._slotRev[key] !== rev) return 'drop';        // the parent chose something else meanwhile
         let r;
-        const start = (url, json) => this._call(url, { method: 'POST', json }, { ms: 30000, ok: d => d.ok === true && !!d.job_id });
+        // FUNK-130: every start has an id. One that got no answer is found by it (_edLost), and sent again as it was
+        // it has the same id: the server starts nothing twice.
+        const start = async (url, json) => {
+          const want = JSON.stringify([url, json]);
+          const again = Object.values(this._genLost).find(l => l.key === key && l.want === want);
+          const op = again ? again.op : this._newId();
+          delete this._genLost[op];                            // on its way again: this answer gives the job its slot
+          const a = await this._call(url, { method: 'POST', json: { ...json, op } }, { ms: 30000, ok: d => d.ok === true && !!d.job_id });
+          if (!a.answered) this._genLost[op] = { op, want, setId, L, entryId: e.id, kind: k, word, key, rev, t0 };
+          return a;
+        };
         try {
           if (k === 'IMG') {
             r = await start('/api/generate/image', { word, description: desc || word, filename: `${this.fileSlug(L)}_${this.fileSlug(word)}.png`, target });
@@ -5517,7 +5527,7 @@ function funkeykid() {
         } catch (err) { r = { ok: false, d: {}, error: this._netErr(err) }; }
         if (!r.ok) {                                           // never retried: a lost answer could mean a job already runs
           if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', msg: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`), detail: '' });
-          if (!r.answered) this.loadJobs();                    // one that runs finds its place here
+          if (!r.answered) this.loadJobs();                    // one that runs, or is done, finds its place here
           return 'drop';
         }
         r = r.d;
@@ -5530,6 +5540,7 @@ function funkeykid() {
         else this._edEnqueue({ type: 'detach', run: this._edWrite('POST', `/api/jobs/${encodeURIComponent(r.job_id)}/detach`, {}) });
         const known = this.genJobs[r.job_id];                 // it may have ended before this answer
         if (known) this._edJobEnded(known);
+        else if (r.existing) this.loadJobs();                 // or long ago, and its events were missed
         return true;
       } });
     },
@@ -5560,6 +5571,17 @@ function funkeykid() {
         return;
       }
       if (mine) this._setSlot(j.key, { state: 'cand', cand: d.filename, job: d.id });   // the slot had a file: compare
+    },
+    _edLost(j) {                              // FUNK-130: the job of a start that got no answer
+      const l = ((j && j.ops) || []).map(op => this._genLost[op]).find(Boolean);
+      if (!l) return false;
+      delete this._genLost[l.op];
+      if (this.edJobs[j.id]) return false;                     // found its slot already
+      this.edJobs[j.id] = { setId: l.setId, L: l.L, entryId: l.entryId, kind: l.kind, word: l.word, key: l.key, rev: l.rev };
+      if (!this.jobSeen[j.id]) this.jobSeen[j.id] = l.t0;
+      if (this._slotRev[l.key] === l.rev) this._setSlot(l.key, { state: 'run', t0: l.t0, job: j.id });
+      else this._edEnqueue({ type: 'detach', run: this._edWrite('POST', `/api/jobs/${encodeURIComponent(j.id)}/detach`, {}) });
+      return true;
     },
     // a job this page did not start (another page, or before a reload) takes its slot here too,
     // if it still runs or waits for review; true if it was adopted
@@ -6217,6 +6239,7 @@ function funkeykid() {
         }
         this.genJobs = merged;
         this.acHidden = hidden;
+        for (const j of Object.values(merged)) this._edLost(j);
         for (const j of Object.values(merged)) if (j && this.edJobs[j.id]) { this._edJobDetached(j); this._edJobEnded(j); }
         // after a reload: running jobs find their slots again, from the merged (newest) state;
         // finished ones are handled at once (a replacement becomes "current vs new" again)
@@ -6447,7 +6470,7 @@ function funkeykid() {
         if (!this.jobSeen[d.id]) this.jobSeen[d.id] = Date.now();
         // FUNK-72: a job the entry editor started goes to its slot (by job id, never by word);
         // the activity list shows it, no toast
-        if (!this.edJobs[d.id]) this._edAdopt(d);           // started on another page
+        if (!this.edJobs[d.id] && !this._edLost(d)) this._edAdopt(d);           // started on another page
         if (this.edJobs[d.id]) { this._edJobDetached(d); this._edJobEnded(d); return; }
         if (d.batch) return;                                // a fill run's word: its banner reports it (FUNK-75)
         if (d.status === 'done') {
@@ -7220,7 +7243,8 @@ function funkeykid() {
       imp.error = '';
       let done = false;
       try {
-        const r = await this._call('/api/sets/import/commit', { method: 'POST',
+        // no X-FK-Client: one that ends after this page gave up waiting tells it like any other (sets event)
+        const r = await this._call('/api/sets/import/commit', { method: 'POST', headers: { 'X-FK-Client': '' },
           json: { token: imp.token, name: imp.name, resolutions: imp.resolutions, activate: !!imp.activate } },
           { ms: 180000, ok: d => d.ok === true && this._isObj(d.summary) });
         const data = r.d;

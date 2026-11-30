@@ -116,6 +116,13 @@ def test_bad_config_changes_nothing(ledger, body):
     assert r.status == 400 and server.settings["ai_costs"] == {"daily_cap_usd": 2.0}
 
 
+@pytest.mark.parametrize("key,name", [("daily_cap_usd", "Tageslimit OpenRouter"), ("elevenlabs_usd_per_1k_chars", "ElevenLabs-Preis")])
+def test_a_refused_number_is_named_as_on_the_page(ledger, key, name):
+    r = asyncio.run(server.api_put_ai_costs_config(Req({key: 20000})))
+    error = json.loads(r.body)["error"]
+    assert r.status == 400 and error.startswith(name + ":") and "10000" in error and key not in error
+
+
 def test_a_failed_save_keeps_the_old_config(ledger, monkeypatch):
     def boom():
         raise OSError("disk full")

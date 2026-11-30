@@ -1992,7 +1992,7 @@
             </template>
             <template x-if="!hw.keyboard_env_pinned">
               <div class="ui-row">
-                <input id="kb-device" type="text" class="ui-inp" list="kb-devices" x-model="settings.keyboard_device" @change="autoSave()" placeholder="ACME BK03">
+                <input id="kb-device" type="text" class="ui-inp" list="kb-devices" maxlength="200" x-model="settings.keyboard_device" @change="autoSave()" placeholder="ACME BK03">
                 <button type="button" class="ui-ibtn line" @click="loadDiagnostics()" title="Geräteliste aktualisieren" aria-label="Geräteliste aktualisieren"><span x-html="ui.ic.retry"></span></button>
               </div>
             </template>
@@ -2002,9 +2002,9 @@
             <span class="ui-hint">funkeykid übernimmt das Gerät exklusiv (alle Eingabeknoten): der Rechner sieht keine Tastendrücke. Die Host-Isolation in nixcfg muss zum selben Gerät passen.</span>
           </div>
           <div class="ui-field">
-            <label for="st-debounce">Entprellen <span>Sekunden</span></label>
-            <input id="st-debounce" type="number" class="ui-inp" style="max-width:120px" x-model.number="settings.debounce_seconds" @change="autoSave()" step="0.1" min="0.1" max="3" placeholder="0.8">
-            <span class="ui-hint">Nach einem Tastendruck wird jede weitere Taste so lange ignoriert, auch eine andere (Lautstärke, Leertaste, Eingabetaste und Pfeile ausgenommen). So wird wildes Hämmern nicht zum Dauerfeuer.</span>
+            <label for="st-debounce">Entprellen <span class="num" x-text="setSeconds(settings.debounce_seconds)"></span></label>
+            <input id="st-debounce" type="range" class="ui-range" min="0.1" max="3" step="0.1" x-model.number="settings.debounce_seconds" @change="autoSave()" aria-describedby="st-debounce-note">
+            <span class="ui-hint" id="st-debounce-note">Nach einem Tastendruck wird jede weitere Taste so lange ignoriert, auch eine andere (Lautstärke, Leertaste, Eingabetaste und Pfeile ausgenommen). So wird wildes Hämmern nicht zum Dauerfeuer. Standard: 0,8 Sekunden.</span>
           </div>
           <div class="ui-field">
             <label for="battery-low">Akku-Warnung ab <span class="num" x-text="(settings.battery_low_threshold ?? 20) > 0 ? (settings.battery_low_threshold ?? 20) + ' %' : 'aus'"></span></label>
@@ -2038,7 +2038,7 @@
           <template x-if="settings.audio_normalize">
             <div style="display:flex;flex-direction:column;gap:10px">
               <div class="ui-field" style="margin-top:0">
-                <label for="st-lufs">Ziel <span class="num" x-text="(settings.audio_normalize_lufs ?? -16).toFixed(1) + ' LUFS'"></span></label>
+                <label for="st-lufs">Ziel <span class="num" x-text="(settings.audio_normalize_lufs ?? -16).toFixed(1).replace('.', ',') + ' LUFS'"></span></label>
                 <input id="st-lufs" type="range" class="ui-range" min="-30" max="-10" step="0.5" x-model.number="settings.audio_normalize_lufs" @change="autoSave()">
               </div>
               <div class="ui-row">
@@ -2096,7 +2096,7 @@
           </div>
           <div class="ui-field">
             <label for="st-pixoo">Pixoo-IP <span>nur für „Direkt“ und „Beide“</span></label>
-            <input id="st-pixoo" type="text" class="ui-inp" x-model="settings.pixoo_ip" @change="autoSave()" placeholder="z. B. 192.168.1.50">
+            <input id="st-pixoo" type="text" class="ui-inp" maxlength="200" x-model="settings.pixoo_ip" @change="autoSave()" placeholder="z. B. 192.168.1.50">
           </div>
         </section>
 
@@ -2107,11 +2107,11 @@
           <div class="ui-field">
             <label for="st-psound">Geräusch <span>Platzhalter {word}</span></label>
             <span class="ui-hint" style="margin:0 0 6px">Die Geräusch-KI versteht nur Englisch. Mit OpenRouter wird jede Anweisung vor dem Erzeugen ins Englische gebracht, ohne OpenRouter bitte Englisch schreiben.</span>
-            <textarea id="st-psound" class="ui-inp ui-mono" rows="2" x-model="settings.ai_prompts.sound" @change="autoSave()" placeholder="leer = Standard (Platzhalter {word})"></textarea>
+            <textarea id="st-psound" class="ui-inp ui-mono" rows="2" maxlength="8000" x-model="settings.ai_prompts.sound" @change="autoSave()" placeholder="leer = Standard (Platzhalter {word})"></textarea>
           </div>
           <div class="ui-field">
             <label for="st-pimg">Bild <span>Platzhalter {description}</span></label>
-            <textarea id="st-pimg" class="ui-inp ui-mono" rows="3" x-model="settings.ai_prompts.image" @change="autoSave()" placeholder="leer = Standard (Platzhalter {description})"></textarea>
+            <textarea id="st-pimg" class="ui-inp ui-mono" rows="3" maxlength="8000" x-model="settings.ai_prompts.image" @change="autoSave()" placeholder="leer = Standard (Platzhalter {description})"></textarea>
           </div>
           <div class="ui-field">
             <label for="st-model">Modell für Wort-Vorschläge</label>
@@ -2138,7 +2138,7 @@
           </div>
           <div class="ui-field">
             <label for="st-psuggest">Wort-Vorschlag <span>Platzhalter {letter}, {excluded}</span></label>
-            <textarea id="st-psuggest" class="ui-inp ui-mono" rows="5" x-model="settings.ai_prompts.suggest" @change="autoSave()" placeholder="leer = Standard (Platzhalter {letter}, {excluded})"></textarea>
+            <textarea id="st-psuggest" class="ui-inp ui-mono" rows="5" maxlength="8000" x-model="settings.ai_prompts.suggest" @change="autoSave()" placeholder="leer = Standard (Platzhalter {letter}, {excluded})"></textarea>
           </div>
         </section>
 
@@ -2513,12 +2513,12 @@
           <div class="ui-field">
             <label for="cost-cap">Tageslimit OpenRouter <span>Warnung, in $</span></label>
             <input id="cost-cap" type="number" inputmode="decimal" min="0" step="0.5" class="ui-inp" placeholder="kein Limit"
-                   :value="costs && costs.daily_cap_usd != null ? costs.daily_cap_usd : ''" @change="costSet('daily_cap_usd', $event.target)">
+                   x-effect="costShow($el, 'daily_cap_usd')" @change="costSet('daily_cap_usd', $el)" @blur="costShow($el, 'daily_cap_usd')">
           </div>
           <div class="ui-field">
             <label for="cost-rate">ElevenLabs <span>$ je 1.000 Zeichen (Standardpreis, Flash zählt halb), optional</span></label>
             <input id="cost-rate" type="number" inputmode="decimal" min="0" step="0.01" class="ui-inp" placeholder="nur Zeichen zeigen"
-                   :value="costs && costs.elevenlabs_usd_per_1k_chars != null ? costs.elevenlabs_usd_per_1k_chars : ''" @change="costSet('elevenlabs_usd_per_1k_chars', $event.target)">
+                   x-effect="costShow($el, 'elevenlabs_usd_per_1k_chars')" @change="costSet('elevenlabs_usd_per_1k_chars', $el)" @blur="costShow($el, 'elevenlabs_usd_per_1k_chars')">
           </div>
         </div>
       </section>
@@ -3398,7 +3398,7 @@ function funkeykid() {
     waves: {}, durs: {}, _flat: Array.from({ length: 48 }, () => 0.08),
     toastUndo: false, _toastTimer: null,
     aiLogEntries: [],
-    costs: null, _costsSeq: 0, _costsT: null,      // FUNK-52
+    costs: null, _costsSeq: 0, _costsT: null, _costQ: Promise.resolve(), _costSaving: {},      // FUNK-52
     fill: null, _fillSeq: 0, fillAsk: false, fillBusy: false, fillHidden: '',   // FUNK-75; fillAsk: false | 'missing' | 'redo' (FUNK-87)
     outdated: null, _outdatedSeq: 0, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
     rel: { loading: false, error: '', data: null, sel: '', lang: 'de', fresh: [], copied: '', seq: 0 },  // FUNK-88
@@ -6546,6 +6546,7 @@ function funkeykid() {
       if (s.audio_normalize_lufs == null) s.audio_normalize_lufs = -16;
       if (s.volume_key_max == null) s.volume_key_max = 100;                           // FUNK-118, 100 = no limit
       if (s.battery_low_threshold == null) s.battery_low_threshold = 20;              // FUNK-58, 0 = off
+      if (s.debounce_seconds == null) s.debounce_seconds = 0.8;                       // what the server takes then
       const mine = SET_PATHS.filter(f => this._setMine(f)).map(f => [f, this._setGet(f)]);
       this.settings = s;
       for (const [f, v] of mine) { if (f.startsWith('ai_prompts.')) s.ai_prompts[f.slice(11)] = v; else s[f] = v; }
@@ -6749,24 +6750,46 @@ function funkeykid() {
         if (seq === this._costsSeq) { this.costs = d; this.costsErr = ''; }
       } catch (err) { if (seq === this._costsSeq) this.costsErr = this._netErr(err); }
     },
-    async costSet(key, input) {
-      if (input.validity && input.validity.badInput) {          // what was typed is not a number: never "remove" because of it
-        this.showToast('Bitte eine Zahl eingeben (z. B. 0.30), oder das Feld leeren', 'error'); return;
+    // What counts, in its field. Not while it is being edited or saved; after a refusal even then.
+    costShow(input, key, always = false) {
+      const v = this.costs?.[key] ?? '';      // read in every case: this is why the field follows
+      if (!always && (document.activeElement === input || this._costSaving[key])) return;
+      input.value = '0'; input.value = v;     // twice: text that is no number goes too
+    },
+    costSet(key, input) {
+      const raw = input.value.trim(), v = raw === '' ? null : Number(raw);
+      const no = input.validity.badInput || (v !== null && !Number.isFinite(v)) ? 'Bitte eine Zahl eingeben, oder das Feld leeren'
+        : v !== null && !(v > 0) ? 'Bitte eine Zahl über 0, oder das Feld leeren' : '';
+      if (no) {                               // what was typed is not a number: never "remove" because of it
+        this.costShow(input, key, true);
+        this.showToast('Nicht gespeichert: ' + no, 'error');
+        return;
       }
-      const raw = String(input.value || '').trim().replace(',', '.');
-      const v = raw === '' ? null : Number(raw);
-      if (v !== null && !(v > 0)) { this.showToast('Bitte eine Zahl über 0, oder leer lassen', 'error'); return; }
+      this._costSaving[key] = (this._costSaving[key] || 0) + 1;
+      this._costQ = this._costQ.then(() => this._costWrite(key, v)).then(ok => {       // one at a time, in the order typed
+        this._costSaving[key]--;
+        if (ok || input.value.trim() === raw) this.costShow(input, key, !ok);
+      });
+      return this._costQ;
+    },
+    async _costWrite(key, v) {
       const seq = ++this._costsSeq;                       // a load that started earlier never overwrites this answer
       try {
-        const r = await fetch('/api/ai-costs/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [key]: v }) });
-        const d = await r.json().catch(() => ({}));
+        const r = await this._api('/api/ai-costs/config', { method: 'PUT', json: { [key]: v }, signal: AbortSignal.timeout(15000) });
+        const d = await r.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
         if (!r.ok) {
-          if (d.costs && seq === this._costsSeq) this.costs = d.costs;      // what the server really holds now
-          this.showToast(d.error || 'Nicht gespeichert', 'error'); return;
+          if (d?.costs && seq === this._costsSeq) this.costs = d.costs;      // what the server really holds now
+          this.showToast('Nicht gespeichert: ' + (d?.error || 'Fehler ' + r.status), 'error');
+          return false;
         }
-        if (seq === this._costsSeq) this.costs = d;
-        this.showToast(v === null ? 'Entfernt' : 'Gespeichert');
-      } catch { this.showToast('Nicht gespeichert: keine Verbindung', 'error'); }
+        if (seq === this._costsSeq && this._okCosts(d)) this.costs = d;
+        this.showToast(v === null ? 'Entfernt' : 'Gespeichert ✓');
+        return true;
+      } catch (err) {
+        this.showToast('Nicht bestätigt: ' + this._netErr(err), 'error');
+        this._costsSoon();                    // it may have arrived all the same
+        return false;
+      }
     },
     costUsd(v) {
       if (typeof v !== 'number') return '–';
@@ -7178,6 +7201,8 @@ function funkeykid() {
     },
 
     // ── Settings (auto-save) ──
+    // Every input here gives only what PUT /api/settings takes (FUNK-127): one refused value would hold up all the others.
+    setSeconds(v) { return typeof v !== 'number' ? '' : v > 0 ? v.toLocaleString('de-AT', { maximumFractionDigits: 2 }) + ' s' : 'aus'; },
     _autoSaveTimer: null,
     autoSave() {
       if (this.setOk) this._setMark();

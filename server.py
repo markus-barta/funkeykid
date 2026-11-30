@@ -4863,6 +4863,7 @@ _costs_rev = 0                           # bumped by every record; the writer sa
 _costs_saved_rev = 0
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _COST_SETTING_MAX = 10000.0
+_COST_SETTINGS = {"daily_cap_usd": "Tageslimit OpenRouter", "elevenlabs_usd_per_1k_chars": "ElevenLabs-Preis"}
 
 
 def _cost_num(v):
@@ -5109,8 +5110,8 @@ async def api_put_ai_costs_config(request):
         data = await request.json()
     except Exception:
         return web.json_response({"error": "kein JSON"}, status=400)
-    if not isinstance(data, dict) or not set(data) <= {"daily_cap_usd", "elevenlabs_usd_per_1k_chars"}:
-        return web.json_response({"error": "nur daily_cap_usd und elevenlabs_usd_per_1k_chars"}, status=400)
+    if not isinstance(data, dict) or not set(data) <= set(_COST_SETTINGS):
+        return web.json_response({"error": "nur " + " und ".join(_COST_SETTINGS)}, status=400)
     old = settings.get("ai_costs", _UNSET)
     cfg = dict(old) if isinstance(old, dict) else {}
     for k, v in data.items():
@@ -5119,7 +5120,7 @@ async def api_put_ai_costs_config(request):
         elif _cost_num(v) is not None and 0 < v <= _COST_SETTING_MAX:
             cfg[k] = float(v)
         else:
-            return web.json_response({"error": f"{k}: eine Zahl über 0 (höchstens {int(_COST_SETTING_MAX)}) oder leer"}, status=400)
+            return web.json_response({"error": f"{_COST_SETTINGS[k]}: eine Zahl über 0 (höchstens {int(_COST_SETTING_MAX)}) oder leer"}, status=400)
     with _settings_write_lock:
         settings["ai_costs"] = cfg
         try:

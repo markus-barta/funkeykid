@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130152604.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T15:26:04Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-126",
+      "pill_en": "Pages follow set changes",
+      "pill_de": "Seiten folgen Set-Änderungen",
+      "benefit_en": "A set or quiz setting changed on one device shows up on every other open page at once.",
+      "benefit_de": "Ein Set oder eine Quiz-Einstellung, auf einem Gerät geändert, ist auf jeder anderen offenen Seite sofort da.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

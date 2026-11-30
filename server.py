@@ -2290,7 +2290,7 @@ async def api_create_set(request):
             "description": data.get("description", ""),
             "letters": {},
         }
-    with _saving("sets"):
+    with _saving("sets", after=lambda: _sets_changed(request, set_id)):
         settings["sets"] = {**sets, set_id: new}
     return web.json_response({"ok": True, "id": set_id})
 
@@ -2305,7 +2305,7 @@ async def api_update_set(request):
     new = {k: data[k] for k in ("name", "description") if k in data}
     if "track_order" in data:
         new["track_order"] = _normalize_track_order(data["track_order"])
-    with _saving(*((s, k) for k in new)):
+    with _saving(*((s, k) for k in new), after=lambda: _sets_changed(request, set_id)):
         s.update(new)
     return web.json_response({"ok": True})
 
@@ -2318,6 +2318,7 @@ async def api_delete_set(request):
     def stands():
         if switched:
             _active_set_changed()             # FUNK-114: before, the pages and the key order kept the deleted set
+        _sets_changed(request, set_id)
     with _settings_write_lock:                # no key switches the set between the check and the deletion
         sets = settings.get("sets", {})
         if set_id not in sets:
@@ -2425,7 +2426,7 @@ async def api_set_backup_restore(request):
             name = name[:SET_NAME_MAX - len(tail)].rstrip() + tail
             new_id = _new_set_id(name, sets)
         data["name"] = name
-        with _saving("sets"):
+        with _saving("sets", after=lambda: _sets_changed(request, new_id)):
             settings["sets"] = {**sets, new_id: data}
     print(f"[sets] {sid} brought back from {state_id} as {new_id}, {missing} files missing", flush=True)
     return web.json_response({"ok": True, "id": new_id, "name": name, "missing": missing})
@@ -2681,13 +2682,13 @@ async def api_import_set_commit(request):
     _committing[token] = imp["path"]          # still staged: counted and protected until removed
     try:
         async with _import_lock:              # publish, save and commit/rollback as one unit
-            return await _commit_import(imp, name, resolutions, body.get("activate") is True)
+            return await _commit_import(imp, name, resolutions, body.get("activate") is True, lambda sid: _sets_changed(request, sid))
     finally:
         _committing.pop(token, None)
         _remove_quiet(imp["path"])
 
 
-async def _commit_import(imp, name, resolutions, activate):
+async def _commit_import(imp, name, resolutions, activate, stands=lambda sid: None):
     needed = sum(imp["members"].values())
     for base in (SOUNDS_DIR, IMAGES_DIR):
         os.makedirs(base, exist_ok=True)
@@ -2729,6 +2730,7 @@ async def _commit_import(imp, name, resolutions, activate):
     txn.commit()
     if activate:
         _announce_active(sid)
+    stands(sid)
     print(f"[sets] imported {sid}: {len(summary['written'])} written, {len(summary['renamed'])} renamed, "
           f"{len(summary['reused'])} reused, {len(summary['missing'])} missing", flush=True)
     return web.json_response({"ok": True, "id": sid, "name": data["name"], "active": activate, "summary": summary})
@@ -2950,6 +2952,11 @@ def _detach_jobs_for(set_id, letter, entry_id, kinds):
 def _origin(request):
     """The page that asked, as it names itself."""
     return (request.headers.get("X-FK-Client", "") if request is not None and hasattr(request, "headers") else "")[:40]
+
+
+def _sets_changed(request, set_id):
+    """Tell every page that a set came, went or changed as a whole: its name, its order (FUNK-126)."""
+    sse_broadcast("sets", {"set_id": set_id, "origin": _origin(request)})
 
 
 def _letter_changed(request, set_id, letter, entry_id=None):
@@ -3857,12 +3864,22 @@ async def api_quiz_get(request):
     return web.json_response(_quiz_payload())
 
 
+def _quiz_config_changed(request):
+    sse_broadcast("quiz_config", {"origin": _origin(request)})      # the other pages read it (FUNK-126)
+
+
 async def api_quiz_config(request):
+    """Change the settings that are sent; the others stay, also as another page set them a moment ago (FUNK-126).
+    The page sends all of them, for a server from before that, and names what it changes in "change"."""
     try:
-        cfg = quiz.validate_config(await _quiz_body(request), keymap.LETTERS)
+        body = await _quiz_body(request)
+        change = body.pop("change", None)
+        if isinstance(change, list):
+            body = {k: v for k, v in body.items() if k in change}
+        cfg = quiz.validate_config({**_quiz_config(), **body}, keymap.LETTERS)
     except (quiz.QuizError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
-    with _saving("quiz"):
+    with _saving("quiz", after=lambda: _quiz_config_changed(request)):
         settings["quiz"] = cfg
     return web.json_response(_quiz_payload())
 
@@ -3875,7 +3892,7 @@ async def api_quiz_start(request):
     except (quiz.QuizError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
     if "config" in body:
-        with _saving("quiz"):
+        with _saving("quiz", after=lambda: _quiz_config_changed(request)):
             settings["quiz"] = cfg
     try:
         # playback starts processes (pactl): off the event loop

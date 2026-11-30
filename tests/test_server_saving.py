@@ -188,6 +188,114 @@ def test_what_stands_is_told_even_if_the_save_reported_an_error(st, monkeypatch)
     assert server.keyboard.layout != "before"
 
 
+# ── FUNK-126: the other pages learn of it, only when it stands ───────────────
+
+TOLD = {
+    "set new": ("sets", "neu"), "set copy": ("sets", "kopie"), "set rename": ("sets", "a"), "set order": ("sets", "c"),
+    "set delete": ("sets", "a"), "active set delete": ("sets", "b"), "set brought back": ("sets", None),
+    "deleted set brought back": ("sets", "gone"), "quiz": ("quiz_config", None),
+}
+
+
+def told(name, monkeypatch):
+    monkeypatch.setattr(server.set_backups, "take", lambda *a: "1")
+    monkeypatch.setattr(server.set_backups, "get", lambda *a: {"name": "A", "letters": {}, "numbers": {}})
+    handler, make = WRITES[name]
+    req = make()
+    req.headers = {"X-FK-Client": "seite1"}
+    status, body = call(handler, req)
+    return status, body, [(ev, d) for ev, d in server.events if ev in ("sets", "quiz_config")]
+
+
+@pytest.mark.parametrize("name", list(TOLD))
+def test_a_changed_set_or_quiz_setting_is_told_once_with_the_page_that_did_it(st, name, monkeypatch):
+    status, body, events = told(name, monkeypatch)
+    ev, sid = TOLD[name]
+    assert status == 200 and len(events) == 1 and events[0][0] == ev and events[0][1]["origin"] == "seite1"
+    if ev == "sets":
+        assert events[0][1]["set_id"] == (sid or body["id"])
+
+
+@pytest.mark.parametrize("name", list(TOLD))
+def test_what_could_not_be_saved_is_not_told(st, name, monkeypatch):
+    def full():
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server, "save_settings", full)
+    status, _, events = told(name, monkeypatch)
+    assert status == 500 and events == []
+
+
+@pytest.mark.parametrize("name", list(TOLD))
+def test_what_stands_after_a_failed_undo_is_told(st, name, monkeypatch):
+    def no_dir_fsync(folder):
+        raise OSError(5, "fsync of the directory failed")
+    monkeypatch.setattr(server.atomicwrite, "_fsync_dir", no_dir_fsync)
+    monkeypatch.setattr(server, "_restore_settings_file", lambda before: False)
+    status, _, events = told(name, monkeypatch)
+    assert status == 500 and len(events) == 1
+
+
+def test_two_pages_change_different_quiz_settings(st):
+    full = {"mode": "word", "questions": 10, "letters": [], "hint_image": True, "hint_letter": True, "remind_seconds": 0}
+    assert call(server.api_quiz_config, Req({**full, "hint_image": False, "change": ["hint_image"]}))[0] == 200
+    assert call(server.api_quiz_config, Req({**full, "questions": 20, "change": ["questions"]}))[0] == 200     # has not seen it
+    assert call(server.api_quiz_config, Req({**full, "letters": ["B", "A"], "change": ["letters"]}))[0] == 200
+    cfg = on_disk()["quiz"]
+    assert (cfg["hint_image"], cfg["questions"], sorted(cfg["letters"]), cfg["mode"]) == (False, 20, ["A", "B"], "word")
+    assert set(cfg) == set(full)                                                 # "change" is no setting
+    assert call(server.api_quiz_config, Req({**full, "questions": 3, "change": ["questions"]}))[0] == 400
+    assert call(server.api_quiz_config, Req({**full, "questions": 3, "change": ["mode"]}))[0] == 200     # not what is changed
+    for body in ({}, {"change": []}, {"change": ["no"]}, {**full, "change": []}):
+        assert call(server.api_quiz_config, Req(body))[0] == 200 and on_disk()["quiz"] == cfg
+    assert call(server.api_quiz_config, Req({"questions": 5}))[0] == 200         # without "change": what is sent
+    assert on_disk()["quiz"] == {**cfg, "questions": 5}
+    for change in (None, "mode", 3, {"mode": 1}):                                # a page from before, all settings
+        assert call(server.api_quiz_config, Req({**full, "mode": "sound", "change": change}))[0] == 200
+        assert on_disk()["quiz"] == {**full, "mode": "sound"}
+
+
+def test_a_server_from_before_takes_the_page_s_whole_config(st):
+    """It validated the body alone: what is missing in it was reset. So the page sends all, and "change" is ignored there."""
+    sent = {"mode": "sound", "questions": 20, "letters": ["A"], "hint_image": False, "hint_letter": True, "remind_seconds": 10,
+            "change": ["questions"]}
+    assert server.quiz.validate_config(sent, server.keymap.LETTERS) == {k: v for k, v in sent.items() if k != "change"}
+
+
+@pytest.mark.parametrize("handler, req", [
+    (server.api_create_set, Req({"name": "X", "id": "a"})), (server.api_create_set, Req({"name": "X", "id": "A B"})),
+    (server.api_update_set, Req({"name": "X"}, set_id="weg")), (server.api_delete_set, Req(set_id="weg")),
+    (server.api_quiz_config, Req({"mode": "nein"})),
+])
+def test_what_was_refused_is_not_told(st, handler, req):
+    assert call(handler, req)[0] >= 400
+    assert [ev for ev, _ in server.events if ev in ("sets", "quiz_config")] == []
+
+
+@pytest.mark.parametrize("activate", [False, True])
+def test_an_imported_set_is_told_after_the_switch_to_it(st, monkeypatch, tmp_path, activate):
+    monkeypatch.setattr(server, "SOUNDS_DIR", str(tmp_path / "sounds"))
+    monkeypatch.setattr(server, "IMAGES_DIR", str(tmp_path / "images"))
+    class Txn:
+        def commit(self):
+            server.events.append(("files", None))
+
+        def rollback(self):
+            server.events.append(("rollback", None))
+    summary = {k: [] for k in ("written", "renamed", "reused", "missing")}
+    monkeypatch.setattr(server.setbundle, "apply", lambda *a: ({"name": "Neu", "letters": {}, "numbers": {}}, summary, Txn()))
+    monkeypatch.setattr(server.shutil, "disk_usage", lambda p: type("U", (), {"free": 10 ** 12})())
+    run = lambda: asyncio.run(server._commit_import({"members": {}, "path": "unused", "set": {}}, "", {}, activate,
+                                                    lambda sid: server.events.append(("sets", sid))))
+    assert run().status == 200
+    assert [ev for ev, _ in server.events] == ["files"] + ["active_set"] * activate + ["sets"] and server.events[-1][1] == "neu"
+    server.events.clear()
+
+    def full():
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server, "save_settings", full)
+    assert run().status == 500 and "sets" not in [ev for ev, _ in server.events]
+
+
 def test_a_file_cut_off_by_a_full_disk_is_put_back(st, monkeypatch):
     """A single-file mount is rewritten in place (FUNK-67): a full disk can cut it off there."""
     before = json.dumps(st)

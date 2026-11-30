@@ -236,13 +236,29 @@ def test_what_stands_after_a_failed_undo_is_told(st, name, monkeypatch):
 
 
 def test_two_pages_change_different_quiz_settings(st):
-    assert call(server.api_quiz_config, Req({"hint_image": False}))[0] == 200
-    assert call(server.api_quiz_config, Req({"questions": 20}))[0] == 200
-    assert call(server.api_quiz_config, Req({"letters": ["B", "A"]}))[0] == 200
+    full = {"mode": "word", "questions": 10, "letters": [], "hint_image": True, "hint_letter": True, "remind_seconds": 0}
+    assert call(server.api_quiz_config, Req({**full, "hint_image": False, "change": ["hint_image"]}))[0] == 200
+    assert call(server.api_quiz_config, Req({**full, "questions": 20, "change": ["questions"]}))[0] == 200     # has not seen it
+    assert call(server.api_quiz_config, Req({**full, "letters": ["B", "A"], "change": ["letters"]}))[0] == 200
     cfg = on_disk()["quiz"]
     assert (cfg["hint_image"], cfg["questions"], sorted(cfg["letters"]), cfg["mode"]) == (False, 20, ["A", "B"], "word")
-    assert call(server.api_quiz_config, Req({"questions": 3}))[0] == 400 and on_disk()["quiz"] == cfg
-    assert call(server.api_quiz_config, Req({}))[0] == 200 and on_disk()["quiz"] == cfg
+    assert set(cfg) == set(full)                                                 # "change" is no setting
+    assert call(server.api_quiz_config, Req({**full, "questions": 3, "change": ["questions"]}))[0] == 400
+    assert call(server.api_quiz_config, Req({**full, "questions": 3, "change": ["mode"]}))[0] == 200     # not what is changed
+    for body in ({}, {"change": []}, {"change": ["no"]}, {**full, "change": []}):
+        assert call(server.api_quiz_config, Req(body))[0] == 200 and on_disk()["quiz"] == cfg
+    assert call(server.api_quiz_config, Req({"questions": 5}))[0] == 200         # without "change": what is sent
+    assert on_disk()["quiz"] == {**cfg, "questions": 5}
+    for change in (None, "mode", 3, {"mode": 1}):                                # a page from before, all settings
+        assert call(server.api_quiz_config, Req({**full, "mode": "sound", "change": change}))[0] == 200
+        assert on_disk()["quiz"] == {**full, "mode": "sound"}
+
+
+def test_a_server_from_before_takes_the_page_s_whole_config(st):
+    """It validated the body alone: what is missing in it was reset. So the page sends all, and "change" is ignored there."""
+    sent = {"mode": "sound", "questions": 20, "letters": ["A"], "hint_image": False, "hint_letter": True, "remind_seconds": 10,
+            "change": ["questions"]}
+    assert server.quiz.validate_config(sent, server.keymap.LETTERS) == {k: v for k, v in sent.items() if k != "change"}
 
 
 @pytest.mark.parametrize("handler, req", [

@@ -3510,10 +3510,12 @@ function funkeykid() {
       Object.assign(this.quiz.config, patch);              // shown at once
       this._quizEdits++;
       if (patch.letters) this._quizPicks++;
-      const change = JSON.parse(JSON.stringify(patch));    // only what was chosen: the rest may be another page's by now (FUNK-126)
       return this.quizQueue(() => this._quizSay(async () => {
+        // only what was chosen counts (change): the rest may be another page's by now (FUNK-126). All of it is sent for
+        // a server from before that (after a rollback, with this page still open), which would reset what is missing.
+        const config = { ...JSON.parse(JSON.stringify(this.quiz.config)), change: Object.keys(patch) };
         this._quizEdits--;
-        const ok = await this._quizRequest('PUT', '/api/quiz/config', change);
+        const ok = await this._quizRequest('PUT', '/api/quiz/config', config);
         if (!ok && this._quizEdits === 0) await this._quizRequest('GET', '/api/quiz');   // back to what is saved
       }));
     },

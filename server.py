@@ -3869,9 +3869,13 @@ def _quiz_config_changed(request):
 
 
 async def api_quiz_config(request):
-    """Change the settings that are sent; the others stay, also as another page set them a moment ago (FUNK-126)."""
+    """Change the settings that are sent; the others stay, also as another page set them a moment ago (FUNK-126).
+    The page sends all of them, for a server from before that, and names what it changes in "change"."""
     try:
         body = await _quiz_body(request)
+        change = body.pop("change", None)
+        if isinstance(change, list):
+            body = {k: v for k, v in body.items() if k in change}
         cfg = quiz.validate_config({**_quiz_config(), **body}, keymap.LETTERS)
     except (quiz.QuizError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)

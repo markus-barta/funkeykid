@@ -248,7 +248,7 @@ A set travels as one ZIP. The logic is in `setbundle.py`, with tests in `tests/t
 
   Each referenced file then gets a status: `new`, `same` (identical, reused), `conflict` (same name, other content), `local` (not in the ZIP, but here) or `missing`. Previews expire after an hour.
 - **Import, step 2 (commit):** the token is claimed at once, so a second commit fails. Files are written through temp files under a lock. A conflict is resolved per file: `rename` (the default: stored as `name-2.ext`, with references rewritten), `keep` (use the file here) or `overwrite` (replaces it for every set that uses it). The import always creates a new set with a fresh id, and activates it only if asked.
-- **Not in scope:** merging into an existing set. Blacklist and favourites are global, not part of a set.
+- **Not in scope:** merging into an existing set. The blacklist is global. Favourites are kept outside the sets (each names its set, FUNK-117): a ZIP has none.
 
 ### Earlier states of the sets (FUNK-114)
 

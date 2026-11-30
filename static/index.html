@@ -6346,7 +6346,7 @@ function funkeykid() {
           this._getJson('/api/images', Array.isArray),
         ]);
         const setId = s.active_set || Object.keys(sets)[0] || '';
-        const rev0 = this._setWriteRev, prevSid = this.activeSetId;
+        const rev0 = this._setWriteRev, prevSid = this.activeSetId, read = ++this._setReads;
         const setData = setId ? await this._getJson(`/api/sets/${setId}`, d => this._okSet(d)) : null;
         if (activeRev !== this._activeRev) return await this.refresh(again);     // switched meanwhile: read again (FUNK-111)
         if (setN < this._libN) return true;    // one that started later is already shown
@@ -6360,8 +6360,10 @@ function funkeykid() {
         this.images = img;
         this.activeSetId = setId;
         if (!this._setsGoing) this.setPick = setId;
-        if (setData && ((rev0 === this._setWriteRev && !this._orderSaving) || setId !== prevSid)) this.activeSet = setData;
-        else if (setData) this._scheduleSetReload();
+        if (setData && ((rev0 === this._setWriteRev && !this._orderSaving && read > this._setShown) || setId !== prevSid)) {
+          this._setShown = Math.max(read, this._setShown);
+          this.activeSet = setData;
+        } else if (setData) this._scheduleSetReload();
         this.libErr = '';
         this.libOk = true;
         this.statesFresh();                  // FUNK-114: what differs from now is another list
@@ -6793,7 +6795,7 @@ function funkeykid() {
     },
 
     // ── track_order editor (Sets tab) ──
-    _orderSaving: false, _setWriteRev: 0, _setReloadTimer: null, _orderPending: 0, _orderQ: Promise.resolve(),
+    _orderSaving: false, _setWriteRev: 0, _setReads: 0, _setShown: 0, _setReloadTimer: null, _orderPending: 0, _orderQ: Promise.resolve(),
     orderPlayIndex(ri) {                     // which one plays when: the switched-off rows are not counted (FUNK-81)
       return (this.activeSet?.track_order || []).slice(0, ri + 1).filter(r => r.enabled).length;
     },
@@ -7114,10 +7116,12 @@ function funkeykid() {
       this._setReloadTimer = setTimeout(async () => {
         const sid = this.activeSetId, rev = this._setWriteRev;
         if (this._orderSaving) { this._scheduleSetReload(); return; }
+        const read = ++this._setReads;
         try {
           const data = await this._getJson(`/api/sets/${encodeURIComponent(sid)}`, d => this._okSet(d));
-          if (sid !== this.activeSetId) return;
+          if (sid !== this.activeSetId || read < this._setShown) return;       // a read that started later is shown already (FUNK-117)
           if (rev !== this._setWriteRev || this._orderSaving) { this._scheduleSetReload(); return; }   // a write came meanwhile
+          this._setShown = read;
           this.activeSet = data;
           this.statesFresh();
         } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(wait * 2, 30000)); }     // FUNK-111: not shown as saved until a read works

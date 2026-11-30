@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261130045456.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-11-30T04:54:56Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-117",
+      "pill_en": "Visible favourites",
+      "pill_de": "Favoriten sichtbar",
+      "benefit_en": "A favourite stays the word it was marked for, and the Letters page shows which key plays which favourite.",
+      "benefit_de": "Ein Favorit bleibt das Wort, das markiert wurde, und die Buchstaben-Seite zeigt, welche Taste welchen Favoriten spielt.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

@@ -5131,7 +5131,8 @@ function funkeykid() {
         if (cur) { if (this.ed.sel === cur.id) this.ed.sel = r.id; cur.id = r.id; }
       }) });
     },
-    _edDelete(setId, L, id) {
+    // after: a step before this one ({ refused }); if it was refused, nothing is deleted
+    _edDelete(setId, L, id, after = null) {
       let i = -1;
       if (this._edOpen(setId, L)) {
         i = this.ed.entries.findIndex(x => x.id === id);
@@ -5141,10 +5142,10 @@ function funkeykid() {
           if (this.ed.sel === id) this.ed.sel = next ? next.id : null;
         }
       }
-      this._edEnqueue({ type: 'del', run: this._edWrite('DELETE', this._edUrl(setId, L, '/entries/id/' + encodeURIComponent(id)), undefined, () => {}) });
+      const del = this._edWrite('DELETE', this._edUrl(setId, L, '/entries/id/' + encodeURIComponent(id)), undefined, () => {});
+      this._edEnqueue({ type: 'del', run: op => after?.refused ? 'drop' : del(op) });
       return i;
     },
-    _edRemoveLocal(id, setId, L) { return this._edDelete(setId, L, id); },
     edRemove(e) {
       const { setId, L } = this.ed;
       const snapshot = JSON.parse(JSON.stringify(e));
@@ -5162,31 +5163,31 @@ function funkeykid() {
     },
     // only this word changes on the server, so another page's words stay (FUNK-124); repeating it changes nothing more
     _edBlacklistOp(L, change) {
-      const { token } = this.ed;
+      const { token } = this.ed, step = { refused: false };
       this._edEnqueue({ type: 'blacklist', run: async () => {
         let res;
         try { res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: change }); } catch { return false; }
         if (res.ok) return true;
         if (res.status < 400 || res.status >= 500) return false;
         // refused: trying again changes nothing, and it must not hold up what is saved after it
+        step.refused = true;
         const d = await res.json().catch(() => ({}));
         this.showToast(d.error || 'Abgelehnte Wörter: Fehler ' + res.status, 'error');
         if (this.ed && this.ed.token === token) {
           const w = change.add ?? change.remove, rest = this.ed.blacklist.filter(x => x !== w);
           this.ed.blacklist = change.add != null ? rest : rest.concat([w]);
+          this._edNeedRefresh = true;                       // a word that was to go with it is shown again
         }
         return 'drop';
       } });
+      return step;
     },
     edReject(e) {
       if (!this.ed || this.ed.loading) return;
       const { setId, L } = this.ed, w = e.word.trim();
-      // the blacklist first, then the entry: if the first fails, the queue stops before the second
-      if (w) {
-        if (!this.ed.blacklist.includes(w)) this.ed.blacklist = this.ed.blacklist.concat([w]);
-        this._edBlacklistOp(L, { add: w });
-      }
-      this._edRemoveLocal(e.id, setId, L);
+      // the blacklist first, then the entry: if the first fails, the queue stops before the second; if it is refused, the entry stays
+      if (w && !this.ed.blacklist.includes(w)) this.ed.blacklist = this.ed.blacklist.concat([w]);
+      this._edDelete(setId, L, e.id, w ? this._edBlacklistOp(L, { add: w }) : null);
       this.showToast(`„${w}“ abgelehnt: wird nicht mehr vorgeschlagen`);
     },
     edUnblacklist(w) {

@@ -1795,6 +1795,11 @@ def _favorites_with(fav, back=False):
     return favs
 
 
+def _fav_sets():
+    """The sets that a favorite names, or a page's change that may still be undone."""
+    return {f["set"] for f in _favorites()} | {done["key"][0] for done in _fav_ops.values()}
+
+
 def _fav_snapshot():
     with _settings_write_lock:
         return {"boot": BOOT_ID, "rev": _fav_rev,
@@ -1924,6 +1929,8 @@ async def api_put_favorite(request):
             if undone and (undone["key"] != key or undone["on"] == on or not undone["changed"]):
                 undone = None
             done = {"key": key, "on": on, "changed": on != (was is not None), "was": was}
+            if undo is not None and (not undone if on else _fav_made.get(key) != undo):
+                done["changed"] = False                 # an undo of what is not remembered, or marked anew since
             if done["changed"] and on and undone:       # as it was: its word or set may be gone and come back, too
                 new = _favorites_with(undone["was"], back=True)
             elif done["changed"] and on:
@@ -1939,20 +1946,18 @@ async def api_put_favorite(request):
                 new = _favorites_with(fav)
             elif done["changed"]:
                 new = [f for f in _favorites() if not _fav_is(f, fav)]
-                if undo is not None and _fav_made.get(key) != undo:
-                    done["changed"] = False             # somebody marked it anew since
             if done["changed"]:
-                with _saving("favorites", after=lambda: _fav_changed(op, done)):
+                with _saving("favorites", after=lambda: _fav_changed(op, done, undone)):
                     settings["favorites"] = new
-                if undone:
-                    undone["changed"] = False           # taken back once
             else:
                 _fav_remember(op, done)
         return web.json_response({"ok": True, "changed": done["changed"], **_fav_snapshot()})
 
 
-def _fav_changed(op, done):
+def _fav_changed(op, done, undone):
     """A page's change stands."""
+    if undone:
+        undone["changed"] = False               # taken back once
     if done["on"] and op:
         _fav_made[done["key"]] = op
     else:
@@ -2201,7 +2206,7 @@ async def api_create_set(request):
     if set_id is not None:
         if not isinstance(set_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", set_id):
             return web.json_response({"error": "id: lower-case letters, digits and -"}, status=400)
-        if set_id in sets or any(f["set"] == set_id for f in _favorites()):
+        if set_id in sets or set_id in _fav_sets():
             return web.json_response({"error": f"set {set_id} exists"}, status=409)
     else:
         set_id = _new_set_id(data.get("name") or "new-set", sets)
@@ -2507,11 +2512,11 @@ def _export_copy(set_data):
 
 
 def _new_set_id(name, sets):
-    """A free, URL-safe set id for a new or imported set. Not one a favorite of a deleted set still names: a copy
-    has the same words' ids (FUNK-117)."""
+    """A free, URL-safe set id for a new or imported set. Not that of a deleted set which a favorite (or its undo)
+    still names: a copy has the same words' ids (FUNK-117)."""
     base = re.sub(r"[^a-z0-9-]+", "-", _slugify(name)).strip("-") or "set"
     sid, n = base, 2
-    taken = set(sets) | {f["set"] for f in _favorites()}
+    taken = set(sets) | _fav_sets()
     while sid in taken:
         sid, n = f"{base}-{n}", n + 1
     return sid

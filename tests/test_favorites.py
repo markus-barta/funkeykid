@@ -186,7 +186,7 @@ def test_an_undo_puts_it_back_where_it_was(st, word, letter, retried):
         assert put(word, letter=letter, op="back", undo="away")[1]["changed"]
     assert words(st) == ["ant", "Affe", "Ball", "Auto"]
     put(word, on=False, letter=letter)                  # taken away again, by another page
-    assert put(word, letter=letter, op="again", undo="away")[1]["changed"] and words(st)[-1] == word       # undone once: last now
+    assert put(word, letter=letter, op="again", undo="away")[1]["changed"] is False and word not in words(st)      # undone once
 
 
 @pytest.mark.parametrize("away", ["AB", "BA", "ABC", "CBA", "BCA", "CAB"])
@@ -231,6 +231,20 @@ def test_no_new_set_inherits_a_deleted_sets_favorites(st):
     assert keys() == ["Affe"]
 
 
+def test_an_undo_never_marks_a_word_of_another_set_with_the_same_name(st, monkeypatch):
+    def create(**body):
+        return json.loads(asyncio.run(server._save_errors(Req(body), server.api_create_set)).body)
+    put("Affe")
+    create(name="Kopie", duplicate_from="eins")
+    put("Affe", on=False, op="away")
+    assert asyncio.run(server._save_errors(Req(None, "eins"), server.api_delete_set)).status == 200
+    assert "exists" in create(id="eins", name="Eins", duplicate_from="kopie")["error"]
+    assert create(name="Eins", duplicate_from="kopie")["id"] == "eins-2"
+    monkeypatch.setattr(server, "_fav_ops", {})         # a restart: nobody names it any more
+    assert create(name="Eins", duplicate_from="kopie")["id"] == "eins"
+    assert put("Affe", op="back", undo="away")[1]["changed"] is False and words(st) == []
+
+
 def test_the_order_remembered_is_bounded(st, monkeypatch):
     monkeypatch.setattr(server, "FAVORITES_KEPT", 3)
     st["sets"]["eins"]["letters"]["A"]["entries"] = [entry(f"A{n}") for n in range(20)]
@@ -273,10 +287,11 @@ def test_an_undo_brings_back_an_eleventh(st):
     st["sets"]["eins"]["letters"]["A"]["entries"] = [entry(f"A{n}") for n in range(12)]
     st["favorites"] = [favorite(f"A{n}", n) for n in range(11)]
     assert put("A2", on=False, op="away")[1]["changed"] and len(st["favorites"]) == 10
-    assert put("A2", op="fake", undo="unknown")[0] == 409 and put("A11", op="other", undo="away")[0] == 409
+    assert put("A2", op="fake", undo="unknown")[1]["changed"] is False and put("A11", op="other", undo="away")[1]["changed"] is False
+    assert put("A11")[0] == 409
     assert put("A2", op="back", undo="away")[1]["changed"] and words(st) == [f"A{n}" for n in range(11)]
     put("A2", on=False)
-    assert put("A2", op="back2", undo="away")[0] == 409                     # undone once
+    assert put("A2", op="back2", undo="away")[1]["changed"] is False and len(st["favorites"]) == 10        # undone once
 
 
 def test_an_undo_while_the_word_or_its_set_is_gone(st):
@@ -301,8 +316,9 @@ def test_an_undo_after_a_restart(st, monkeypatch):
     put("Affe", on=False, op="away")
     monkeypatch.setattr(server, "_fav_ops", {}, raising=False)
     monkeypatch.setattr(server, "_fav_made", {}, raising=False)
-    assert put("Affe", op="back", undo="away")[1]["changed"] and words(st)[-1] == "Affe"
+    assert put("Affe", op="back", undo="away")[1]["changed"] is False
     assert put("Ball", on=False, letter="B", op="u", undo="mark-Ball")[1]["changed"] is False
+    assert words(st) == ["ant", "Ball", "Auto"]
 
 
 def test_the_changes_remembered_are_bounded(st, monkeypatch):

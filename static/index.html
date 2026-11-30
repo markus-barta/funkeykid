@@ -1132,7 +1132,7 @@
         <h3 id="favs-h" title="Tab macht das zuletzt gehörte Wort zum Favoriten, Umschalt + Ziffer spielt ihn.">Favoriten</h3>
         <ul>
           <template x-for="f in favRows()" :key="f.letter + f.id">
-            <li :class="!f.e.enabled && 'off'">
+            <li :class="f.e.enabled === false && 'off'">
               <button type="button" class="w" @click="favOpen(f)" :title="favTitle(f)" :aria-label="favTitle(f) + ', bearbeiten'">
                 <kbd x-text="favKey(f.n)"></kbd>
                 <template x-if="f.e.image"><img :src="thumb(f.e.image, 160)" alt="" loading="lazy"></template>
@@ -4822,7 +4822,7 @@ function funkeykid() {
     favTitle(f) {
       const w = `„${f.e.word || f.letter}“`;
       if (f.n > 10) return `${w}: kein Platz mehr (10 Favoriten)`;
-      return f.e.enabled ? `Umschalt + ${f.n % 10} spielt ${w}` : `Umschalt + ${f.n % 10}: ${w} ist aus`;
+      return f.e.enabled === false ? `Umschalt + ${f.n % 10}: ${w} ist aus` : `Umschalt + ${f.n % 10} spielt ${w}`;
     },
     favOpen(f) {                             // this word, or none: never another one
       this.openEditor(f.letter, f.set, f.id);
@@ -4860,6 +4860,7 @@ function funkeykid() {
           if (!d) { this.showToast(`${w} gibt es nicht mehr.`, 'error'); return; }
           this.favInstall(d, gen);
           this._favFocusNext();
+          if (undo && !d.changed && this.favs.list.some(x => this.favId(x) === k) !== on) this.showToast('Das lässt sich nicht mehr rückgängig machen.', 'error');
           if (undo || !d.changed) return;                      // nothing of ours to take back
           this._edPushUndo(() => this.favSet(fav, word, !on, op));
           const row = this.favRows().find(x => this.favId(x) === k);

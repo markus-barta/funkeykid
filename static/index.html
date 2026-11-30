@@ -3931,11 +3931,11 @@ function funkeykid() {
       this._kmTake(km);
     },
     // a key map for the drawing on screen: the selected key's panel follows, unless it was edited and not saved
-    _kmTake(km) {
+    _kmTake(km, fresh = true) {
       const sel = this.kmSel, edited = !!sel && this._kmEdited();
       this.km = km;
       if (sel && !edited && JSON.stringify(this._kmBody(this._kmForm(sel))) !== this._kmBase) this.kmSelect(sel);
-      this._kmSettle();
+      if (fresh) this._kmSettle();
     },
     // a key-map answer belongs to the drawing and profile list on screen (FUNK-64 review)
     _kmMatches(km) {
@@ -4042,7 +4042,7 @@ function funkeykid() {
         } finally {
           this._kmSaving[id]--;
           if (!data && n === this._kmSendN && this.kmSel === id && this._kmBase === sent) this._kmBase = '';      // a later save decides
-          this._kmTake(this.km);               // what came meanwhile
+          this._kmTake(this.km, false);        // what came meanwhile
         }
         if (data) this.showToast('Taste ' + id + ': ' + (e.action === 'default' ? 'wieder Standard' : (data.describe || {})[id]));
       });

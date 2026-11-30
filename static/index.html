@@ -3456,7 +3456,7 @@ function funkeykid() {
     // Operations never overlap: a late response can never install over newer state, and
     // each one starts from what the previous one left (FUNK-63 review). Dialogs run before
     // an operation is queued; queued operations call the _private helpers, never the queue.
-    _kbQ: Promise.resolve(), _kmLoadQueued: false, _kbFollowT: null, _kmBase: '', _kmSaving: {},
+    _kbQ: Promise.resolve(), _kmLoadQueued: false, _kbFollowT: null, _kbFollowing: '', _kbFollowAgain: false, _kmBase: '', _kmSaving: {},
     kbQueue(fn) {
       const run = this._kbQ.then(fn).catch((err) => console.warn('[keyboard]', err));
       this._kbQ = run;
@@ -3922,7 +3922,8 @@ function funkeykid() {
       return this.kbQueue(async () => { this._kmLoadQueued = false; await this._loadKeymap(); });
     },
     async _loadKeymap() {
-      const km = await this._getKeymap();
+      let km;
+      try { km = await this._getKeymap(); } catch { this._kbFollowSoon(); return; }      // what is shown may be old until a read works
       // profile, language or "Standard" changed elsewhere: reload drawing, list and map together
       if (this.kbProfile && !this._kmMatches(km)) return this._reload();
       this._kmTake(km);
@@ -4065,7 +4066,7 @@ function funkeykid() {
     kb: { active: '', selected: '', default: '', default_name: '', language: 'de', family: 'pc', numpad: false,
           languages: {}, families: {}, icons: [], profiles: [] },
     kbProfile: null, kbManage: false, kbSelSlot: null, kbFlashCodes: [], _kbFlashT: null, kbLoading: false, kbSugBusy: false,
-    kbKeyEdit: { label: '', shift: '', altgr: '', fn: '', name: '', code: '', icon: '', w: 1 }, _kbBase: {},
+    kbKeyEdit: { label: '', shift: '', altgr: '', fn: '', name: '', code: '', icon: '', w: 1 }, _kbBase: {}, _kbPickN: 0,
     kbIconNames: { cut: 'Schere', copy: 'Kopieren', paste: 'Einfügen', globe: 'Weltkugel', search: 'Lupe',
                    prev: 'Zurück', play: 'Abspielen', next: 'Vor', mute: 'Ton aus', vold: 'Leiser', volu: 'Lauter', screen: 'Bildschirm',
                    sundim: 'Helligkeit runter', sun: 'Helligkeit rauf', windows: 'Mission Control', mic: 'Mikrofon', moon: 'Mond',
@@ -4105,13 +4106,24 @@ function funkeykid() {
     },
     // FUNK-128: a key map or a keyboard changed on another page. What is selected, and what is edited here and not
     // saved, stays; what was not touched takes the new value.
+    // One at a time: one that is queued reads what came by then, one that came during a read follows behind the writes
+    // queued meanwhile. A read that fails is tried again after a growing pause.
     _kbFollowSoon(wait = 300) {
       clearTimeout(this._kbFollowT);
-      this._kbFollowT = setTimeout(() => this.kbQueue(async () => {
-        if (!this.kbProfile) return;         // the first load brings it
-        try { this._kbFollow(await this._kbRead()); }
-        catch { this._kbFollowSoon(Math.min(Math.max(wait, 500) * 2, 30000)); }
-      }), wait);
+      this._kbFollowT = setTimeout(() => {
+        if (this._kbFollowing) { this._kbFollowAgain = this._kbFollowing === 'reading'; return; }
+        this._kbFollowing = 'queued';
+        this.kbQueue(async () => {
+          this._kbFollowing = 'reading';
+          let next = 0;
+          try { if (this.kbProfile) this._kbFollow(await this._kbRead()); }      // the first load brings it all
+          catch { next = Math.min(Math.max(wait, 500) * 2, 30000); }
+          this._kbFollowing = '';
+          if (this._kbFollowAgain && !next) next = 300;
+          this._kbFollowAgain = false;
+          if (next) this._kbFollowSoon(next);
+        });
+      }, wait);
     },
     _kbFollow(now) {
       if (!this._kmMatches(now.km)) { this._kbInstall(now); return; }        // switched meanwhile: another drawing
@@ -4128,7 +4140,9 @@ function funkeykid() {
     // A list response only updates the profile list. Language, "Standard" and the
     // selection are installed by _reload() together with the key map they belong to.
     _applyList(data) { if (data && Array.isArray(data.profiles)) this.kb = Object.assign({}, this.kb, { profiles: data.profiles }); },
-    async _refreshList() { this._applyList(await this._getJson('/api/keyboards', d => this._isObj(d))); },
+    async _refreshList() {
+      try { this._applyList(await this._getJson('/api/keyboards', d => this._isObj(d))); } catch { this._kbFollowSoon(); }
+    },
     // install a profile snapshot and keep the selection consistent with it, whoever saved
     _installProfile(p, savedSlot) {
       this.kbProfile = p;
@@ -4244,7 +4258,7 @@ function funkeykid() {
       return { label: k.label || '', shift: k.shift || '', altgr: k.altgr || '', fn: k.fn || '',
                name: k.name || '', code: k.code || '', icon: k.icon || '', w: k.w };
     },
-    kbKeyEditFrom(k) { this.kbKeyEdit = this._kbForm(k); this._kbBase = this._kbForm(k); },
+    kbKeyEditFrom(k) { this.kbKeyEdit = this._kbForm(k); this._kbBase = this._kbForm(k); this._kbPickN++; },
     // _kbBase: what each field took from the drawing; a field that was edited since stays, also if the drawing once said the same
     _kbTakeForm(k) {
       const is = this._kbForm(k);
@@ -4318,7 +4332,7 @@ function funkeykid() {
     },
     // show what the server has; an untouched editor must not offer "Standard" for a key that is assigned now
     async _kbAfterUncertain() {
-      await this._loadKeymap().catch(() => this._kbFollowSoon());
+      await this._loadKeymap();
       if (this.kmSel && this.kmEdit.action === 'default' && (this.km.map || {})[this.kmSel]) this.kmSelect(this.kmSel);
     },
     // every suggestion on screen at once (FUNK-110); the server assigns those still open, in one write
@@ -4405,13 +4419,13 @@ function funkeykid() {
       if (code !== (k.code || '')) patch.code = code;
       if (!k.stacked && Number(e.w) !== k.w) patch.w = Number(e.w);
       if (!Object.keys(patch).length) { this.showToast('Nichts geändert'); return; }
-      const pid = this.kbProfile.id, slot = k.slot, name = k.name || k.slot, base = this._kbBase, typed = Object.assign({}, this.kbKeyEdit);
+      const pid = this.kbProfile.id, slot = k.slot, name = k.name || k.slot, pick = this._kbPickN, typed = Object.assign({}, this.kbKeyEdit);
       return this.kbDo(async () => {
         if (this.kbProfile?.id !== pid) { this.showToast('Die Tastatur wurde umgeschaltet: Taste nicht gespeichert', 'error'); return; }
         const data = await this._kbSend('PUT', '/api/keyboards/' + encodeURIComponent(pid) + '/keys/' + encodeURIComponent(slot), patch, 'Taste nicht gespeichert');
         if (!data) return;
         this.showToast('Taste »' + name + '« gespeichert');
-        if (this._kbBase === base) this._kbBase = typed;      // typed since the click: stays
+        if (this._kbPickN === pick) this._kbBase = typed;      // stored now; what was typed since the click stays
         // a strictly newer snapshot of the profile on screen (rev guards against any reordering)
         if (this.kbProfile?.id === pid && data.id === pid && (data.rev || 0) > (this.kbProfile.rev || 0)) this._installProfile(data, slot);
         await this._loadKeymap();      // built-in labels for a new code

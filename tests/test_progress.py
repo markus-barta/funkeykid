@@ -233,3 +233,61 @@ def test_a_clock_set_back_keeps_the_silent_keys(ps, clock, now):
     ps.key("BACKSLASH")
     now.t, clock.day = 946684800 + 86400, "2000-01-02"       # started without the time yet
     assert ps.roll_day() and ps.silent_keys() == {"BACKSLASH": (1, T0)}
+
+
+# ── was the spoken word heard (FUNK-141) ─────────────────────────────────────
+
+def test_heard_words_are_counted_kept_and_forgotten_after_30_days(ps, clock, now):
+    assert ps.export_heard() == {"version": 1, "since": None, "days": {}}
+    rev = ps.rev
+    for heard in (True, False, False):
+        ps.word(heard)
+    assert ps.rev == rev + 3 and ps.sessions == []              # what plays is no key
+    clock.day = "2026-11-28"
+    ps.word(True)
+    d = ps.dashboard()
+    assert [(x["words"], x["heard"]) for x in d["days"][-2:]] == [(3, 1), (1, 1)]
+    assert [(d["ranges"][n]["words"], d["ranges"][n]["heard"]) for n in ("1", "7", "30")] == [(1, 1), (4, 2), (4, 2)]
+    assert d["heard_since"] == "2026-11-27" and d["ranges"]["7"]["active_days"] == 0
+    data = ps.export_heard()
+    assert data == {"version": 1, "since": "2026-11-27", "days": {"2026-11-27": {"n": 3, "h": 1}, "2026-11-28": {"n": 1, "h": 1}}}
+    assert "heard" not in ps.export()[1]                        # a key of its own: an older version drops others in there
+    q = progress.Progress(keymap.LETTER_TARGETS, today=clock, now=now)
+    q.load(None, json.loads(json.dumps(data)))                  # also without any progress
+    assert q.export_heard() == data
+    data["days"]["2026-11-27"]["n"] = 99
+    assert ps.export_heard()["days"]["2026-11-27"]["n"] == 3    # a copy
+    clock.day = "2026-12-27"
+    assert q.roll_day() and list(q.export_heard()["days"]) == ["2026-11-28"]
+    clock.day = "2027-03-01"
+    q.word(False)
+    assert q.export_heard() == {"version": 1, "since": "2026-11-27", "days": {"2027-03-01": {"n": 1, "h": 0}}}
+
+
+def test_a_reset_forgets_the_heard_words(ps, clock):
+    ps.word(True)
+    ps.reset()
+    assert ps.export_heard() == {"version": 1, "since": None, "days": {}}
+    clock.day = "2026-11-29"
+    ps.word(False)
+    assert ps.export_heard()["since"] == "2026-11-29"
+
+
+@pytest.mark.parametrize("raw", [
+    None, [], "x", {"days": []}, {"days": {"x": {"n": 1, "h": 1}}}, {"days": {"2026-11-27": 3}},
+    {"days": {"2026-11-27": {"n": 0, "h": 0}}}, {"days": {"2026-11-27": {"n": 1, "h": 2}}},
+    {"days": {"2026-11-27": {"n": True, "h": 0}}}, {"days": {"2026-11-27": {"h": 1}}},
+    {"days": {"2026-11-27": {"n": "4", "h": 1}}}, {"days": {"2026-10-01": {"n": 4, "h": 1}}},
+    {"days": {"2026-11-28": {"n": 4, "h": 1}}},                 # after today: the clock was set back
+])
+def test_load_drops_malformed_heard_words(clock, now, raw):
+    q = progress.Progress(keymap.LETTER_TARGETS, today=clock, now=now)
+    q.load({"since": "2026-11-20", "letters": {"A": {"presses": 2}}}, raw)
+    assert q.export_heard()["days"] == {} and q.letters["A"]["presses"] == 2
+
+
+def test_load_keeps_the_good_heard_days_and_finds_their_start(clock, now):
+    q = progress.Progress(keymap.LETTER_TARGETS, today=clock, now=now)
+    q.load({}, {"since": "gestern", "days": {"2026-11-26": {"n": 4}, "2026-11-25": {"n": 3, "h": 2}, "2026-11-27": None}})
+    assert q.export_heard() == {"version": 1, "since": "2026-11-25",
+                                "days": {"2026-11-25": {"n": 3, "h": 2}, "2026-11-26": {"n": 4, "h": 0}}}

@@ -37,6 +37,15 @@ Stored as settings["progress"]::
 - silent (FUNK-113): presses of the real keyboard without an effect of their own, per key id as it was
   sent: how many, and the last one (Unix seconds). A key not pressed for SILENT_DAYS days drops out; at
   most SILENT_MAX ids. Which key an id belongs to, and whether it has a function by now, is judged when read.
+
+Beside it, as settings["heard"] (FUNK-141): an older version drops what it does not know inside "progress",
+but keeps a key of its own untouched::
+
+    {"version": 1, "since": "2026-12-01", "days": {"2026-12-01": {"n": 97, "h": 40}}}
+
+- n: words with a spoken track that a key of the real keyboard played (also again, by arrow or as a favorite);
+  h: how many of them were heard to the end of the spoken track. The others were cut off by what came next.
+  Counted when that is known, on that day, for DAYS_KEPT days. since: the first word counted since a reset.
 """
 import datetime
 import random
@@ -124,14 +133,17 @@ class Progress:
         self.sessions = []
         self.key_days = {}
         self.silent = {}                        # key id → {"n": presses, "at": the last one}, the latest last
+        self.heard = {}                         # day → {"n": words played, "h": heard to the end of the spoken track}
+        self.heard_since = None
         self._day = self.since                  # the day the counters last saw (roll_day)
 
     # ── persistence ──────────────────────────────────────────────────────────
 
-    def load(self, raw):
-        """Take over saved progress; anything malformed is dropped, never raised."""
+    def load(self, raw, heard=None):
+        """Take over saved progress and settings["heard"]; anything malformed is dropped, never raised."""
         with self._lock:
             self._reset_state(DEFAULT_MASTERY)
+            self._load_heard(heard)
             if not isinstance(raw, dict):
                 return
             try:
@@ -174,6 +186,22 @@ class Progress:
                     self.silent[kid] = {"n": c["n"], "at": c["at"]}
             self.silent = dict(sorted(self.silent.items(), key=lambda kv: kv[1]["at"])[-SILENT_MAX:])     # the latest last
             self._prune(self._today())
+
+    def _load_heard(self, raw):
+        if not isinstance(raw, dict):
+            return
+        for day, c in (raw.get("days") if isinstance(raw.get("days"), dict) else {}).items():
+            if _date(day) and isinstance(c, dict) and 0 <= _count(c.get("h")) <= _count(c.get("n")) > 0:
+                self.heard[day] = {"n": c["n"], "h": _count(c.get("h"))}
+        self.heard_since = _date(raw.get("since")) or min(self.heard, default=None)
+        self._prune(self._today())
+
+    def export_heard(self):
+        """A copy for settings["heard"]. Take it after export(): what came in between has a newer rev, so it is
+        written again."""
+        with self._lock:
+            return {"version": VERSION, "since": self.heard_since,
+                    "days": {d: dict(v) for d, v in sorted(self.heard.items())}}
 
     def export(self):
         """(rev, a deep copy for settings["progress"]): the copy never changes after it is handed out."""
@@ -229,6 +257,18 @@ class Progress:
             self._session(asked=1, right=int(bool(right)), first=int(first))
             return True
 
+    def word(self, heard):
+        """A word with a spoken track that a real key played: heard to the end of that track, or cut off (FUNK-141)."""
+        with self._lock:
+            today = self._today()
+            if today not in self.heard:
+                self._prune(today)
+            row = self.heard.setdefault(today, {"n": 0, "h": 0})
+            row["n"] += 1
+            row["h"] += int(bool(heard))
+            self.heard_since = self.heard_since or today
+            self.rev += 1
+
     def _session(self, **counts):
         """Add to the running play session, or start one after SESSION_GAP seconds without a key
         (or when the clock went back)."""
@@ -266,6 +306,9 @@ class Progress:
         for d in list(self.key_days):
             if not first <= d <= today:
                 del self.key_days[d]
+        for d in list(self.heard):
+            if not first <= d <= today:
+                del self.heard[d]
         old = self._now() - SILENT_DAYS * 86400      # a time in the future (a clock set back) stays: the key is what counts
         self.silent = {k: v for k, v in self.silent.items() if v["at"] >= old}
         self._prune_sessions(today)
@@ -354,14 +397,16 @@ class Progress:
             for date in dates:
                 rows = self.days.get(date, {})
                 totals = {k: sum(c.get(short, 0) for c in rows.values()) for k, short in DAY_KEYS.items()}
+                word = self.heard.get(date, {"n": 0, "h": 0})
                 days.append({"day": date, **totals, **played.get(date, {"seconds": 0, "sessions": 0}),
-                             "keys": self.key_days.get(date, 0)})     # keys: on the day they happened
+                             "keys": self.key_days.get(date, 0),      # keys: on the day they happened
+                             "words": word["n"], "heard": word["h"]})
             ranges = {}
             for n in RANGES:
-                r = {k: 0 for k in COUNTS + ("seconds", "sessions", "keys", "active_days")}
+                r = {k: 0 for k in COUNTS + ("seconds", "sessions", "keys", "words", "heard", "active_days")}
                 per = {}
                 for date, day in zip(dates[-n:], days[-n:]):
-                    for k in COUNTS + ("seconds", "sessions", "keys"):
+                    for k in COUNTS + ("seconds", "sessions", "keys", "words", "heard"):
                         r[k] += day[k]
                     if day["keys"] or day["presses"] or day["asked"]:
                         r["active_days"] += 1
@@ -382,6 +427,7 @@ class Progress:
                 "last": self.sessions[-1]["end"] if self.sessions else None,
                 "idle": idle if idle is not None and idle >= 0 else None,    # seconds since the last key, by the server's clock
                 "session_gap": SESSION_GAP, "sessions_days_kept": SESSIONS_DAYS_KEPT,
+                "heard_since": self.heard_since,
             }
 
     # ── CSV exports (FUNK-42) ────────────────────────────────────────────────

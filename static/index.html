@@ -5621,7 +5621,7 @@ function funkeykid() {
       }
     },
     _edAddOp(setId, L, e, index, restore, after = null) {
-      const body = Object.assign(this._edEntryBody(e), { index }, restore ? { restore: true } : {});
+      const body = Object.assign(this._edEntryBody(e), { index, op: this._newId() }, restore ? { restore: true } : {});      // op: sent again after a lost answer, it is done once
       this._edEnqueue({ type: 'add', run: this._edWrite('POST', this._edUrl(setId, L, '/entries'), body, r => {
         if (after && r) after();
         // the server keeps the id unless another entry has it: follow it

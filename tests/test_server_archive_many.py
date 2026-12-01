@@ -586,7 +586,7 @@ WORD = "/api/sets/s/letters/A/entries/e1xxxxxx"
 
 def word_data(data, monkeypatch):
     monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
-    monkeypatch.setattr(server, "_archived_entries", {})
+    monkeypatch.setattr(server, "_entry_ops", {})
     server.settings["sets"] = {"s": {"name": "S", "letters": {"A": {"entries": [
         {"id": "e0xxxxxx", "word": "Ast", "image": "", "enabled": True, "tracks": {"DE": {"file": "shared.mp3"}}},
         {"id": "e1xxxxxx", "word": "Affe", "image": "affe.png", "enabled": False, "_imageDesc": "a monkey",
@@ -632,11 +632,11 @@ def test_an_op_belongs_to_its_word(data, monkeypatch):
 
 
 def test_only_so_many_answers_are_kept(data, monkeypatch):
-    monkeypatch.setattr(server, "ARCHIVED_ENTRIES_KEEP", 2)
+    monkeypatch.setattr(server, "ENTRY_OPS_KEEP", 2)
     entries = word_data(data, monkeypatch)
     for i, e in enumerate(list(entries)):
         assert one("POST", f"/api/sets/s/letters/A/entries/{e['id']}/archive", {"op": f"op00000{i}"})[0] == 200
-    assert [k[3] for k in server._archived_entries] == ["op000001", "op000002"]
+    assert [k[3] for k in server._entry_ops] == ["op000001", "op000002"]
 
 
 @pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"], {"a": 1}])
@@ -752,3 +752,50 @@ def test_only_so_many_rejections_are_remembered(rejects, monkeypatch):
     for i in range(4):
         rejects({"add": f"Wort{i}", "op": f"op00000{i}"})
     assert list(server._blacklist_ops) == [("A", "op000002"), ("A", "op000003")]
+
+
+def test_a_rejection_whose_save_is_uncertain_is_its_own_all_the_same(rejects, monkeypatch):
+    def unsure(*a, **k):
+        raise server._SaveUncertain("disk")
+    monkeypatch.setattr(server, "save_settings", unsure)
+    assert reject({"add": "Affe", "op": "op-add-1"})[0] == 500 and server.settings["blacklist"] == {"A": ["Affe"]}
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == []
+
+
+def test_an_undo_that_was_done_does_not_undo_a_newer_archiving(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    r = one("POST", WORD + "/archive", {"op": "op000001"})[1]
+    back = {**{k: r["entry"][k] for k in ("id", "word", "enabled", "image", "_imageDesc", "tracks")}, "index": 1, "restore": True, "op": "op-undo1"}
+    first = one("POST", "/api/sets/s/letters/A/entries", back)
+    assert first[0] == 200 and len(entries) == 3                                    # its answer gets lost
+    assert one("POST", WORD + "/archive", {"op": "op000002"})[0] == 200             # another page archives it again
+    assert one("POST", "/api/sets/s/letters/A/entries", back) == first
+    assert len(entries) == 2 and files(data, "archive/images") == ["affe.png"]
+
+
+def test_an_add_that_was_done_is_not_done_again_after_a_removal(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    new = {"id": "e9xxxxxx", "word": "Ameise", "op": "op-add-1"}
+    assert one("POST", "/api/sets/s/letters/A/entries", new)[0] == 200
+    assert one("DELETE", "/api/sets/s/letters/A/entries/id/e9xxxxxx", None)[0] == 200
+    assert one("POST", "/api/sets/s/letters/A/entries", new)[0] == 200 and len(entries) == 3
+    assert one("POST", "/api/sets/s/letters/A/entries", {**new, "op": "op-add-2"})[0] == 200 and len(entries) == 4
+
+
+@pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"]])
+def test_an_add_with_a_bad_op_adds_nothing(data, monkeypatch, op):
+    entries = word_data(data, monkeypatch)
+    assert one("POST", "/api/sets/s/letters/A/entries", {"word": "Ameise", "op": op})[0] == 400 and len(entries) == 3
+
+
+def test_an_add_that_was_not_saved_is_tried_again(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+
+    def fails(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(server, "save_settings", fails)
+    assert one("POST", "/api/sets/s/letters/A/entries", {"word": "Ameise", "op": "op-add-1"})[0] == 500 and len(entries) == 3
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert one("POST", "/api/sets/s/letters/A/entries", {"word": "Ameise", "op": "op-add-1"})[0] == 200 and len(entries) == 4

@@ -3162,8 +3162,16 @@ def _names_used_elsewhere(skip):
     return out
 
 
-_archived_entries = {}      # (set, letter, entry, op id) → its first answer
-ARCHIVED_ENTRIES_KEEP = 200
+_entry_ops = {}             # (set, letter, entry, op id) → the first answer of an archiving or an add (FUNK-138)
+ENTRY_OPS_KEEP = 200
+
+
+def _entry_op_done(key, answer):
+    if key[-1] is not None:
+        _entry_ops[key] = answer
+        while len(_entry_ops) > ENTRY_OPS_KEEP:
+            _entry_ops.pop(next(iter(_entry_ops)))
+    return web.json_response(answer)
 
 
 async def api_archive_entry(request):
@@ -3182,8 +3190,8 @@ async def api_archive_entry(request):
     set_id = request.match_info["set_id"]
     letter = keymap.norm_letter(request.match_info["letter"])
     key = (set_id, letter, request.match_info["entry_id"], op)
-    if op is not None and key in _archived_entries:
-        return web.json_response(_archived_entries[key])
+    if key in _entry_ops:
+        return web.json_response(_entry_ops[key])
     entries = _letter_entries(set_id, letter)
     i, entry = _find_entry(entries, request.match_info["entry_id"])
     if entry is None:
@@ -3215,12 +3223,7 @@ async def api_archive_entry(request):
         return web.json_response(_SAVE_FAILED, status=500)
     _drop_jobs_for_entry(set_id, letter, entry["id"])
     _letter_changed(request, set_id, letter, entry["id"])
-    answer = {"ok": True, "archived": [n for _, n, _ in moved], "kept": kept, "entry": was, "index": i}
-    if op is not None:
-        _archived_entries[key] = answer
-        while len(_archived_entries) > ARCHIVED_ENTRIES_KEEP:
-            _archived_entries.pop(next(iter(_archived_entries)))
-    return web.json_response(answer)
+    return _entry_op_done(key, {"ok": True, "archived": [n for _, n, _ in moved], "kept": kept, "entry": was, "index": i})
 
 
 async def api_entry_media(request):
@@ -3297,22 +3300,27 @@ async def api_add_entry(request):
     if not isinstance(data, dict):
         return _bad_request("body must be an object")
     data = dict(data)
-    eid, index = data.pop("id", None), data.pop("index", None)
+    eid, index, op = data.pop("id", None), data.pop("index", None), data.pop("op", None)
     restore = data.pop("restore", None) is True             # an undo: the entry as it was, files may be missing
+    if op is not None and (not isinstance(op, str) or not 6 <= len(op) <= 40):
+        return _bad_request("op must be an id")
     if index is not None and (isinstance(index, bool) or not isinstance(index, int)):
         return _bad_request("index must be a number")
     try:
         patch = _entry_patch(data, require_files=not restore)
     except ValueError as e:
         return _refused(e)
+    import copy as _copy
     entries = _letter_entries(set_id, letter, create=True)
     if entries is None:
         return web.json_response(_NO_SET, status=404)
+    key = (set_id, letter, "add", op)
+    if key in _entry_ops:                       # done already, its answer got lost: not again, also if the word went since
+        return web.json_response(_entry_ops[key])
     if isinstance(eid, str) and _ENTRY_ID.fullmatch(eid):
         i, have = _find_entry(entries, eid)
         if have is not None:                    # a repeat of an add whose answer got lost: nothing twice
-            import copy as _copy
-            return web.json_response({"ok": True, "id": eid, "index": i, "existed": True, "entry": _copy.deepcopy(have)})
+            return _entry_op_done(key, {"ok": True, "id": eid, "index": i, "existed": True, "entry": _copy.deepcopy(have)})
     if restore:
         _bring_back(_patch_files(patch))
     entry = {"word": "", "image": "", "enabled": True, "tracks": {}}
@@ -3328,8 +3336,7 @@ async def api_add_entry(request):
     except _SaveFailed:
         return web.json_response(_SAVE_FAILED, status=500)
     _letter_changed(request, set_id, letter, entry["id"])
-    import copy as _copy
-    return web.json_response({"ok": True, "id": entry["id"], "index": i, "entry": _copy.deepcopy(entry)})
+    return _entry_op_done(key, {"ok": True, "id": entry["id"], "index": i, "entry": _copy.deepcopy(entry)})
 
 
 # ── Numbers (per set) ────────────────────────────────────────────────────────
@@ -7131,17 +7138,21 @@ async def api_put_blacklist(request):
             words = [w for w in have if w != data["remove"]]
         if len(words) > max(BLACKLIST_MAX, len(have)):
             return web.json_response({"error": f"Abgelehnte Wörter: höchstens {BLACKLIST_MAX} pro Buchstabe", "words": have}, status=400)
-        if words != have:
-            with _saving("blacklist"):
-                settings["blacklist"] = {**(settings.get("blacklist") or {}), letter: words}
+
+        def done():                 # the change stands, also if its save is uncertain
             for w in set(have) - set(words):
                 _blacklist_by.pop((letter, w), None)
-            if op is not None and "add" in data:
+            if op is not None and "add" in data and words != have:
                 _blacklist_by[letter, data["add"]] = op
-        if op is not None:
-            _blacklist_ops[letter, op] = True
-            while len(_blacklist_ops) > BLACKLIST_OPS_KEEP:
-                _blacklist_ops.pop(next(iter(_blacklist_ops)))
+            if op is not None:
+                _blacklist_ops[letter, op] = True
+                while len(_blacklist_ops) > BLACKLIST_OPS_KEEP:
+                    _blacklist_ops.pop(next(iter(_blacklist_ops)))
+        if words != have:
+            with _saving("blacklist", after=done):
+                settings["blacklist"] = {**(settings.get("blacklist") or {}), letter: words}
+        else:
+            done()
     return web.json_response({"ok": True, "words": words})
 
 

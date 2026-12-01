@@ -6846,7 +6846,7 @@ function funkeykid() {
     async init() {                            // Alpine calls this itself: never add x-init="init()" too (FUNK-96: it ran twice)
       this.$watch('ed?.sel', (n, o) => { if (n !== o) { this.plStop(); this._edPendingPlay = null; } });
       // Fallback poll every 10s (SSE handles real-time, poll is backup); it does not wait for the loading below
-      this.pollStatus();
+      if (document.visibilityState === 'visible') this.pollStatus();
       setInterval(() => { if (document.visibilityState === 'visible') this.pollStatus(); }, 10000);
       // FUNK-109: quiz and keyboard try again while their page waits (the library has its own retry)
       setInterval(() => { if (document.visibilityState === 'visible' && this.pageWait() && this.pageNeed() !== 'lib') this.pageRetry(); }, 5000);
@@ -7106,7 +7106,7 @@ function funkeykid() {
         // SSE reconnects automatically, just update status
         this._esAt = Date.now();               // it tries: the next look is at that try
         this._esAgain = true;
-        setTimeout(() => this.pollStatus(), 2000);
+        setTimeout(() => { if (this._es === es) this.pollStatus(); }, 2000);
       };
     },
 

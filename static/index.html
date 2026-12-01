@@ -1814,7 +1814,7 @@
                   <div class="flex flex-wrap gap-2">
                     <button type="button" class="ui-btn sm ui-btn-line" @click="kmLib('FX')"><span x-html="ui.ic.folder" aria-hidden="true"></span>Bibliothek</button>
                     <label class="ui-btn sm ui-btn-line" style="cursor:pointer"><span x-html="ui.ic.upload" aria-hidden="true"></span>Hochladen
-                      <input type="file" class="ui-sr" accept=".mp3,.wav,.ogg" @change="kmUpload($event, 'file')" aria-label="Ton für diese Taste hochladen"></label>
+                      <input type="file" class="ui-sr" accept=".mp3,.wav,.ogg" @click="_kmUpFor = { id: kmSel, profile: kmSelProfile }" @change="kmUpload($event, 'file')" aria-label="Ton für diese Taste hochladen"></label>
                     <button type="button" class="ui-btn sm ui-btn-line" @click="kmGenOpen = !kmGenOpen" :aria-expanded="kmGenOpen ? 'true' : 'false'" aria-controls="km-gen"><span x-html="ui.ic.sparkle" aria-hidden="true"></span>Erzeugen</button>
                   </div>
                   <div id="km-gen" class="fk-kmgen" x-show="kmGenOpen || kmGen()">
@@ -1850,7 +1850,7 @@
                   <div class="flex flex-wrap gap-2">
                     <button type="button" class="ui-btn sm ui-btn-line" @click="kmLib('IMG')"><span x-html="ui.ic.folder" aria-hidden="true"></span>Bibliothek</button>
                     <label class="ui-btn sm ui-btn-line" style="cursor:pointer"><span x-html="ui.ic.upload" aria-hidden="true"></span>Hochladen
-                      <input type="file" class="ui-sr" accept=".png,.jpg,.jpeg,.gif" @change="kmUpload($event, 'image')" aria-label="Bild für diese Taste hochladen"></label>
+                      <input type="file" class="ui-sr" accept=".png,.jpg,.jpeg,.gif" @click="_kmUpFor = { id: kmSel, profile: kmSelProfile }" @change="kmUpload($event, 'image')" aria-label="Bild für diese Taste hochladen"></label>
                   </div>
                   <label class="form-control">
                     <span class="label-text">Wort (optional)</span>
@@ -4085,7 +4085,7 @@ function funkeykid() {
       });
     },
     // ── FUNK-135: a key's sound ──
-    kmGenOpen: false, kmGenText: '', kmGens: {}, _kmGenFor: '',
+    kmGenOpen: false, kmGenText: '', kmGens: {}, _kmGenFor: '', _jobsTick: 0, _kmUpFor: null,
     kmGenIdeas: { cut: 'Eine Schere schneidet Papier: schnipp, schnapp', copy: 'Ein Kopierer summt und wirft ein Blatt aus',
                   paste: 'Klebeband wird von der Rolle abgezogen', globe: 'Zauberhaftes Glitzern, wie ein Flug um die Welt',
                   search: 'Eine Lupe sucht: geheimnisvolles Huschen, dann ein helles Ping', screen: 'Ein alter Fernseher geht an: plopp und Rauschen' },
@@ -4102,17 +4102,18 @@ function funkeykid() {
     _kmAct(field) { return ++this._kmRev[field]; },
     _kmHere(g) { return this.kmSel === g.id && this.kmSelProfile === g.profile && this.km.profile === g.profile; },
     async kmUpload(ev, field) {
-      const file = ev.target.files && ev.target.files[0];
+      const file = ev.target.files && ev.target.files[0], g = this._kmUpFor || { id: this.kmSel, profile: this.kmSelProfile };
       ev.target.value = '';
-      if (!file || !this.kmSel || !this.kmSelValid()) return;
-      const g = { id: this.kmSel, profile: this.kmSelProfile, rev: this._kmAct(field) };
+      this._kmUpFor = null;
+      if (!file || !g.id) return;
+      g.rev = this._kmHere(g) ? this._kmAct(field) : 0;        // another key by now (learn mode): the file goes to the library
       const form = new FormData();
       form.append('file', file);
       this.showToast('Lädt hoch …');
       const a = await this._uploadCall(field === 'image' ? 'images' : 'sounds', form);
       if (!a.ok) return;
       this._refreshLists();
-      if (!this._kmHere(g) || this._kmRev[field] !== g.rev) { this.showToast(`Hochgeladen als ${a.d.file}: liegt in der Bibliothek`); return; }   // a newer choice wins
+      if (!g.rev || !this._kmHere(g) || this._kmRev[field] !== g.rev) { this.showToast(`Hochgeladen als ${a.d.file}: liegt in der Bibliothek`); return; }   // a newer choice wins
       this.kmEdit[field] = a.d.file;
       this.showToast('Hochgeladen: noch speichern');
     },
@@ -4136,12 +4137,13 @@ function funkeykid() {
       const now = this.kmGens[k];
       if (!now || now.op !== op) return;                       // asked again meanwhile
       if (r.ok) {
-        this._kmGenSet(g, { sending: false, lost: false, job: r.d.job_id, jobAt: now.jobAt || Date.now(), wanted: String(r.d.filename || '') });
+        this._kmGenSet(g, { sending: false, lost: false, job: r.d.job_id, jobAt: now.jobAt || ++this._jobsTick, wanted: String(r.d.filename || '') });
         if (!this.jobSeen[r.d.job_id]) this.jobSeen[r.d.job_id] = g.t0;
         // it may have ended before this answer, or before this start: whoever says so is right
         const told = this.genJobs[r.d.job_id], over = j => !!j && (j.status === 'done' || j.status === 'error');
         if (this._isObj(r.d.job) && !over(told)) this.genJobs = Object.assign({}, this.genJobs, { [r.d.job_id]: r.d.job });
         if (this.genJobs[r.d.job_id]) this._kmGenSee(this.genJobs[r.d.job_id]);
+        if (!over(this.genJobs[r.d.job_id])) this.loadJobs();   // a late answer: is it still there?
       } else if (!now.job) {                                   // (its event was faster than a lost answer)
         this._kmGenSet(g, { sending: false, lost: !r.answered, err: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`) });
         if (!r.answered) this.loadJobs();
@@ -4151,7 +4153,7 @@ function funkeykid() {
     _kmGenSee(j) {
       const g = Object.values(this.kmGens).find(x => (x.job && x.job === j?.id) || ((j && j.ops) || []).includes(x.op));
       if (!g) return false;
-      if (!g.job) this._kmGenSet(g, { job: j.id, jobAt: Date.now(), wanted: j.filename || '', lost: false, err: '' });
+      if (!g.job) this._kmGenSet(g, { job: j.id, jobAt: ++this._jobsTick, wanted: j.filename || '', lost: false, err: '' });
       if (g.file || g.done) return true;
       if (j.status === 'error') this._kmGenSet(g, { sending: false, err: j.error || 'Unbekannter Fehler' });
       if (j.status === 'done') {
@@ -6456,7 +6458,7 @@ function funkeykid() {
     },
     async loadJobs(initial, wait = 2000) {
       clearTimeout(this._jobsTimer);
-      const asked = Date.now();
+      const asked = ++this._jobsTick;
       try {
         const knownBefore = new Set(Object.keys(this.genJobs));
         const res = await fetch('/api/jobs', { signal: AbortSignal.timeout(15000) });

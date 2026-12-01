@@ -6863,7 +6863,7 @@ function funkeykid() {
     // looks at holds one. The server pings every 15 s: silence means the connection is dead (asleep, another Wi-Fi),
     // not that nothing happens. A page that connects tells the others: the hidden ones let go at once, else after 30 s.
     // Every new connection reads what the page may have missed.
-    _es: null, _esAt: 0, _esPinged: false, _esAway: 0, _esBusy: false, _esAgain: false, _esOthers: null,
+    _es: null, _esAt: 0, _esTold: false, _esPinged: false, _esAway: 0, _esBusy: false, _esAgain: false, _esOthers: null,
     _esStart() {
       const look = () => this._esLook();
       try { this._esOthers = new BroadcastChannel('funkeykid-live'); this._esOthers.onmessage = () => { if (document.visibilityState !== 'visible') this._esDrop(); }; } catch {}
@@ -6881,10 +6881,12 @@ function funkeykid() {
         if (es && now - this._esAway >= 30000) this._esDrop();
         return;
       }
-      const away = this._esAway && Math.abs(now - this._esAway) >= 30000, still = Math.abs(now - this._esAt);
+      const away = this._esAway && Math.abs(now - this._esAway) >= 30000;
       this._esAway = 0;
       if (this._esBusy) return;
-      if (!es || away || (es.readyState === 1 ? this._esPinged && still > 45000 : still > (es.readyState === 2 ? 3000 : 20000))) this._esRenew();
+      // given up by the browser; not there yet, or open but without its first status; alive as long as it pings (an older server does not)
+      const wait = !es ? 0 : es.readyState === 2 ? 3000 : es.readyState === 0 || !this._esTold ? 20000 : this._esPinged ? 45000 : Infinity;
+      if (!es || away || Math.abs(now - this._esAt) > wait) this._esRenew();
     },
     _esDrop() {
       if (this._es) this._es.close();
@@ -6904,14 +6906,14 @@ function funkeykid() {
       const es = this._es = new EventSource('/api/events');
       if (this._esOthers) this._esOthers.postMessage('connect');
       this._esAt = Date.now();
-      this._esPinged = false;
+      this._esTold = this._esPinged = false;
       es.addEventListener('ping', () => { this._esAt = Date.now(); this._esPinged = true; });
       let opened = performance.now();          // FUNK-101: kbApply: what this stream says is of the process it opened to
       // every (re)connect: quiz and progress events may have been missed, or the server restarted
       es.onopen = () => {
         opened = performance.now();
         this._esAt = Date.now();
-        this._esPinged = false;              // whether this one's server pings
+        this._esTold = this._esPinged = false;      // whether this one tells its status, and whether its server pings
         this._favGen++;                      // FUNK-117: what was asked before may come from the server before a restart
         this.loadQuiz(); this.loadProgress(); if (this.tab === 'overview') this.loadDashboard();
         this.loadCosts();                    // FUNK-52: another page may have spent meanwhile
@@ -6930,6 +6932,7 @@ function funkeykid() {
         this._esAgain = true;
       };
       es.addEventListener('status', (e) => {
+        this._esTold = true;
         const s = JSON.parse(e.data);
         this.kbApply(s, opened);
         this.updateAgo();
@@ -7302,6 +7305,7 @@ function funkeykid() {
       this.kbFails = 0;
       const next = { ...s };
       if (!other && next.last_key_at < h.last_key_at) for (const k of ['last_key', 'last_raw_key', 'last_key_at']) delete next[k];   // a key event came meanwhile
+      if (next.last_key_at > h.last_key_at || (other && next.last_key !== h.last_key)) next.last_word = '';      // a key this page heard nothing of: so not its word (FUNK-142)
       Object.assign(h, next);
       if (h.settling) return;
       const was = this._kbWas;

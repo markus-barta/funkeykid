@@ -27,7 +27,9 @@ async def event(resp):
     """The next event's name and data."""
     name = data = None
     while True:
-        line = (await asyncio.wait_for(resp.content.readline(), 3)).decode().rstrip("\n")
+        line = (await asyncio.wait_for(resp.content.readline(), 3)).decode()
+        assert line, "the stream ended"
+        line = line.rstrip("\n")
         if line.startswith("event: "):
             name = line[7:]
         elif line.startswith("data: "):

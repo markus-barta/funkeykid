@@ -1121,6 +1121,7 @@ def _place_take_over():
         with open(PLACE_PATH, "rb") as f:
             raw = f.read(PLACE_BYTES_MAX + 1)
         doc = json.loads(raw) if len(raw) <= PLACE_BYTES_MAX else None
+        json.dumps(doc, ensure_ascii=False).encode("utf-8")         # no half characters: printing them raises
     except FileNotFoundError:
         return "none kept, the words start from the beginning"
     except Exception as e:              # the next press writes it anew
@@ -8003,12 +8004,12 @@ def main():
     atexit.register(_costs_persist)          # FUNK-52 (atexit runs in reverse: after the log is drained)
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
     atomicwrite.purge_temp_files(PLACE_PATH)
-    atexit.register(_place_keep)             # FUNK-139
 
     settings = load_settings()
     settings.setdefault("keyboard_seen", {})  # FUNK-123: the key exists from now on (only replaced, never added)
     threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
     _place_load()                            # FUNK-139: before the first key, and before the loop writes it
+    atexit.register(_place_keep)             # only now: a start that fails before leaves the file as it is
     _progress_start()                        # FUNK-40
     set_count = len(settings.get("sets", {}))
     active = settings.get("active_set", "?")

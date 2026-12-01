@@ -1,6 +1,9 @@
 """The place in the words, and what "Nochmal" plays again, across a restart (FUNK-139)."""
+import io
 import json
 import os
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -328,6 +331,33 @@ def test_no_odd_value_breaks_a_key_or_leaves_the_sounds(st, kept, field, value):
         for f in files:
             assert os.path.dirname(f[0] if isinstance(f, tuple) else f) == server.SOUNDS_DIR
     restart()
+
+
+HALF = [["word", "\ud800", None, 0], ["word", "A", "\udfff", 0], ["number", "5", "\ud800"], ["key", "\ud800", {"action": "sound", "file": "hupe.mp3"}],
+        ["key", "F1", {"action": "sound", "file": "\ud800.mp3"}],
+        ["key", "F1", {"action": "imgsound", "file": "hupe.mp3", "image": "\ud800.png", "word": "\ud800"}], ["random", "\ud800.mp3"]]
+
+
+@pytest.mark.parametrize("field, value", [("heard", h) for h in HALF] + [
+    ("place", {"\ud800": ["id", 1]}), ("letter", "\ud800"), ("set", "\ud800"), ("digit", "\ud800")], ids=range(len(HALF) + 4))
+def test_half_characters_break_neither_the_start_nor_a_key(st, kept, monkeypatch, field, value):
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))     # as in the container
+    kept.write_text(json.dumps({**GOOD, field: value}))
+    restart(kept=False)
+    press(*EVERY_KEY)
+    press("ENTER")
+    restart()
+
+
+def test_a_start_that_fails_leaves_the_place_as_it_is(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "settings.json").write_text("{")
+    (data / "place.json").write_text(json.dumps(GOOD))
+    run = subprocess.run([sys.executable, "-c", "import server; server.main()"], cwd=os.path.dirname(os.path.abspath(server.__file__)),
+                         env={**os.environ, "FUNKEYKID_DATA": str(data), "FUNKEYKID_PORT": "0"}, capture_output=True, timeout=60)
+    assert run.returncode == 1 and b"JSONDecodeError" in run.stderr
+    assert json.loads((data / "place.json").read_bytes()) == GOOD
 
 
 def test_a_letter_without_its_place_is_left_out(st, kept):

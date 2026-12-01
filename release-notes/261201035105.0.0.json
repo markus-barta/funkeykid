@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201035105.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T03:51:05Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-132",
+      "pill_en": "Close button",
+      "pill_de": "Knopf zum Schließen",
+      "benefit_en": "On the phone the editor's close button is always where the thumb expects it.",
+      "benefit_de": "Am Handy ist der Knopf zum Schließen im Editor immer oben rechts.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

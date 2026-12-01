@@ -214,6 +214,9 @@
     .dash-k.is-learned::after { content: ""; position: absolute; top: 10%; right: 10%; width: calc(var(--u) * 0.15); height: calc(var(--u) * 0.15);
       border-radius: 50%; background: #34d399; box-shadow: 0 0 0 2px rgba(0,0,0,.35); }
     @container (max-width: 26rem) { .dash-k > small { display: none; } }
+    .dash-kline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; min-height: 2.5rem; font-size: 0.875rem; line-height: 1.25rem; }
+    .dash-few .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .dash-few .ui-btn { max-width: 100%; height: auto; min-height: 34px; white-space: normal; text-align: left; }
     .dash-legend { width: 5.5rem; height: 0.45rem; border-radius: 1rem; background: linear-gradient(90deg, #232a33, #f97316); }
     .dash-dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #34d399; }
     .dash-show-sm { display: none; }
@@ -1464,7 +1467,11 @@
                   </div>
                 </template>
               </div>
-              <div class="text-sm" style="min-height: 2.5rem" x-text="dashKey ? dashKeyLine(dashKey) : 'Tippe auf eine Taste für die Zahlen dazu.'"></div>
+              <div class="dash-kline">
+                <span x-text="dashKey ? dashKeyLine(dashKey) : 'Tippe auf eine Taste für die Zahlen dazu.'"></span>
+                <!-- FUNK-140: from the numbers to the words (or the digit), in the same editor as Buchstaben and Zahlen -->
+                <button type="button" class="ui-btn xs ui-btn-line" id="dash-kopen" x-show="dashKey && libOk" @click="openEditor(dashKey)" x-text="dashOpenText(dashKey)"></button>
+              </div>
               <div class="flex flex-wrap items-center gap-2 text-xs opacity-70">
                 <span>selten</span><span class="dash-legend"></span><span>oft gedrückt</span>
                 <span class="ml-auto inline-flex items-center gap-1.5"><span class="dash-dot"></span>gelernt</span>
@@ -1478,7 +1485,7 @@
             <div class="card-body p-4 sm:p-5 gap-2">
               <div class="flex items-center gap-2">
                 <h2 class="font-bold mr-auto" x-text="dashAll ? 'Alle Tasten' : 'Am meisten gedrückt'"></h2>
-                <button type="button" class="ui-btn xs ui-btn-ghost" @click="dashAll = !dashAll" x-text="dashAll ? 'Nur die Top 10' : 'Alle 40 zeigen'"></button>
+                <button type="button" class="ui-btn xs ui-btn-ghost" id="dash-all" @click="dashAll = !dashAll" x-text="dashAll ? 'Nur die Top 10' : 'Alle 40 zeigen'"></button>
               </div>
               <div class="overflow-x-auto" x-show="dashTop().length">
                 <table class="table table-sm dash-table">
@@ -1500,6 +1507,15 @@
                 </table>
               </div>
               <div class="text-sm opacity-60 py-3 text-center" x-show="dash && !dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch ' + (dashR()?.keys ? 'kein Buchstabe und keine Ziffer gezählt.' : 'keine Taste gedrückt.')"></div>
+              <!-- FUNK-140: pressed a lot, few words: these words come again and again -->
+              <div class="dash-few" id="dash-few" x-show="dashFew().length" role="group" aria-labelledby="dash-few-h">
+                <p class="ui-hint" id="dash-few-h" x-text="'Hier bringt ein neues Wort am meisten Abwechslung (' + dashRangeLabel() + '):'"></p>
+                <div class="acts">
+                  <template x-for="x in dashFew()" :key="x.k">
+                    <button type="button" class="ui-btn sm ui-btn-line" @click="openEditor(x.k)"><span class="num"><b x-text="x.k"></b> <span x-text="dashNum(x.presses) + '× gedrückt, ' + dashWordsText(x.k, x.n)"></span><span class="ui-sr">, öffnen</span></span></button>
+                  </template>
+                </div>
+              </div>
               <p class="ui-hint" x-show="kmSilent().length">Gedrückt, aber ohne eigene Wirkung: <span x-text="kmSilentLine()"></span>. <button type="button" class="ui-link" @click="kmSilentGo()">Funktion vergeben</button></p>
             </div>
           </div>
@@ -3929,7 +3945,23 @@ function funkeykid() {
       const parts = [k + ': ' + this.dashNum(c.presses) + '× gedrückt (' + this.dashRangeLabel() + ')'];
       if (c.asked) parts.push('Quiz ' + c.right + '/' + c.asked + ', ' + Math.round(100 * c.first / c.asked) + ' % beim 1. Versuch');
       if (this.dashLearned(k)) parts.push('gelernt');
+      const n = this.dashWords(k);
+      if (n !== null) parts.push(this.dashWordsText(k, n) + (n ? ' im Set' : ''));
       return parts.join(' · ');
+    },
+    // FUNK-140: the words a press of this letter goes through (null: a digit, or the set is not loaded)
+    dashWords(k) { return !this.libOk || !this.activeSet || this._isNumKey(k) ? null : this.getEntries(k).filter(e => e.enabled !== false).length; },
+    dashWordsText(k, n) { return n === 1 ? '1 Wort' : n ? n + ' Wörter' : this.getEntries(k).length ? 'alle Wörter aus' : 'noch kein Wort'; },
+    dashOpenText(k) { return !k ? '' : this._isNumKey(k) ? 'Zahl öffnen' : 'Wörter öffnen'; },
+    // letters whose words came clearly more often than usual: at least 5 presses a word, and twice the set's average.
+    // What was pressed 5 times and plays nothing comes first. The counts are the key's, whatever set was active then.
+    dashFew() {
+      const r = this.dashR();
+      if (!r || !this.libOk || !this.activeSet) return [];
+      const rows = this.dash.keys.filter(k => !this._isNumKey(k)).map((k, i) => ({ k, i, presses: r.letters[k]?.presses || 0, n: this.dashWords(k) }));
+      const sum = f => rows.reduce((a, x) => a + x[f], 0), usual = sum('presses') / Math.max(1, sum('n'));
+      return rows.filter(x => x.presses >= 5 && (!x.n || x.presses / x.n >= Math.max(5, 2 * usual)))
+        .sort((a, b) => !b.n - !a.n || (a.n ? b.presses / b.n - a.presses / a.n : 0) || b.presses - a.presses || a.i - b.i).slice(0, 3);
     },
     dashTop() {
       const d = this.dash, r = this.dashR();
@@ -5426,6 +5458,7 @@ function funkeykid() {
       const back = this._edReturnFocus;
       this._edReturnFocus = null;
       if (back && document.contains(back)) this.$nextTick(() => back.focus());
+      else if (back && this.tab === 'overview') this.$nextTick(() => (document.querySelector('#dash-few button') || document.getElementById('dash-all'))?.focus());      // no longer few (FUNK-140)
     },
     async _edLoadRun(L, setId, token, sel) {
       if (!this.ed || this.ed.token !== token) return 'drop';     // closed or switched before its turn

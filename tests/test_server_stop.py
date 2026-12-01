@@ -312,7 +312,7 @@ def calls(text, name):
 # but "Keine Antwort vom Gerät …" after 15 seconds
 UNLIMITED = ("url, { method, json: body }",
              "'/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: change }",
-             "this._edUrl(setId, L, '/entries/' + encodeURIComponent(id) + '/archive'), { method: 'POST', json: {} }")
+             "this._edUrl(setId, L, '/entries/' + encodeURIComponent(id) + '/archive'), { method: 'POST', json: { op } }")
 
 
 def test_every_request_of_the_page_ends():

@@ -3162,17 +3162,34 @@ def _names_used_elsewhere(skip):
     return out
 
 
+_archived_entries = {}      # (set, letter, entry, op id) → its first answer
+ARCHIVED_ENTRIES_KEEP = 200
+
+
 async def api_archive_entry(request):
     """Archive one entry (FUNK-72): its files go to the archive (only those nothing else uses),
     then the entry goes. All or nothing: if a file cannot be archived, the ones already
-    moved come back and the entry stays."""
+    moved come back and the entry stays. Body: {"op"?}: the same op again (its answer got lost) hears the
+    first answer. Answers the entry and its place too, for an undo (FUNK-138): an add with "restore"."""
+    import copy as _copy
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    op = data.get("op") if isinstance(data, dict) else None
+    if op is not None and (not isinstance(op, str) or not 6 <= len(op) <= 40):
+        return _bad_request("op must be an id")
     set_id = request.match_info["set_id"]
     letter = keymap.norm_letter(request.match_info["letter"])
+    key = (set_id, letter, request.match_info["entry_id"], op)
+    if op is not None and key in _archived_entries:
+        return web.json_response(_archived_entries[key])
     entries = _letter_entries(set_id, letter)
     i, entry = _find_entry(entries, request.match_info["entry_id"])
     if entry is None:
         return web.json_response(_NO_WORD, status=404)
     _normalize_letter_entry(entry)
+    was = _copy.deepcopy(entry)
     files = ([("image", entry["image"])] if entry.get("image") else []) + \
             [("sound", t["file"]) for t in entry["tracks"].values() if t.get("file")]
     used = _names_used_elsewhere(entry)
@@ -3198,7 +3215,12 @@ async def api_archive_entry(request):
         return web.json_response(_SAVE_FAILED, status=500)
     _drop_jobs_for_entry(set_id, letter, entry["id"])
     _letter_changed(request, set_id, letter, entry["id"])
-    return web.json_response({"ok": True, "archived": [n for _, n, _ in moved], "kept": kept})
+    answer = {"ok": True, "archived": [n for _, n, _ in moved], "kept": kept, "entry": was, "index": i}
+    if op is not None:
+        _archived_entries[key] = answer
+        while len(_archived_entries) > ARCHIVED_ENTRIES_KEEP:
+            _archived_entries.pop(next(iter(_archived_entries)))
+    return web.json_response(answer)
 
 
 async def api_entry_media(request):

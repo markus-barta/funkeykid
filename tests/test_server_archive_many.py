@@ -577,3 +577,80 @@ def test_others_are_answered_meanwhile(data, monkeypatch):
     monkeypatch.setattr(server.asyncio, "sleep", sleep)
     assert many(names)[1]["n"] == 100
     assert len(pauses) >= 4
+
+
+# ── The undo of archiving a word (FUNK-138) ──────────────────────────────────
+
+WORD = "/api/sets/s/letters/A/entries/e1xxxxxx"
+
+
+def word_data(data, monkeypatch):
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    monkeypatch.setattr(server, "_archived_entries", {})
+    server.settings["sets"] = {"s": {"name": "S", "letters": {"A": {"entries": [
+        {"id": "e0xxxxxx", "word": "Ast", "image": "", "enabled": True, "tracks": {"DE": {"file": "shared.mp3"}}},
+        {"id": "e1xxxxxx", "word": "Affe", "image": "affe.png", "enabled": False, "_imageDesc": "a monkey",
+         "tracks": {"DE": {"file": "affe_de.mp3", "enabled": True, "prompt": "Affe!", "volume": 130}, "FX": {"file": "shared.mp3", "enabled": False, "prompt": "", "volume": 80}}},
+        {"id": "e2xxxxxx", "word": "Apfel", "image": "", "enabled": True, "tracks": {}}]}}}}
+    put(data, "affe.png", folder="images"), put(data, "affe_de.mp3"), put(data, "shared.mp3")
+    return server.settings["sets"]["s"]["letters"]["A"]["entries"]
+
+
+def test_an_archived_word_comes_back_as_it_was(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    before = json.loads(json.dumps(entries))
+    st, r = one("POST", WORD + "/archive", {"op": "op000001"})
+    assert (st, r["index"], r["kept"], sorted(r["archived"])) == (200, 1, ["shared.mp3"], ["affe.png", "affe_de.mp3"])
+    assert [e["id"] for e in entries] == ["e0xxxxxx", "e2xxxxxx"] and files(data, "sounds") == ["shared.mp3"]
+    body = {k: r["entry"][k] for k in ("id", "word", "enabled", "image", "_imageDesc", "tracks")}
+    st, _ = one("POST", "/api/sets/s/letters/A/entries", {**body, "index": r["index"], "restore": True})
+    assert st == 200 and [e["id"] for e in entries] == ["e0xxxxxx", "e1xxxxxx", "e2xxxxxx"]
+    assert files(data, "sounds") == ["affe_de.mp3", "shared.mp3"] and files(data, "images") == ["affe.png"]
+    for k in ("word", "enabled", "image", "_imageDesc"):
+        assert entries[1][k] == before[1][k]
+    for k in ("DE", "FX"):
+        assert entries[1]["tracks"][k] == before[1]["tracks"][k]
+    assert files(data, "archive/sounds") == files(data, "archive/images") == []
+
+
+def test_asked_again_the_archiving_tells_the_same_and_does_nothing(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    first = one("POST", WORD + "/archive", {"op": "op000001"})
+    put(data, "affe.png", b"another one", folder="images")
+    assert one("POST", WORD + "/archive", {"op": "op000001"}) == first
+    assert files(data, "images") == ["affe.png"] and len(entries) == 2
+    for body in ({"op": "op000002"}, {}):              # another page's: the word is not there
+        st, r = one("POST", WORD + "/archive", body)
+        assert st == 404 and r["error_code"] == "entry_gone"
+
+
+def test_an_op_belongs_to_its_word(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    one("POST", WORD + "/archive", {"op": "op000001"})
+    st, r = one("POST", "/api/sets/s/letters/A/entries/e2xxxxxx/archive", {"op": "op000001"})
+    assert (st, r["entry"]["word"]) == (200, "Apfel") and [e["word"] for e in entries] == ["Ast"]
+
+
+def test_only_so_many_answers_are_kept(data, monkeypatch):
+    monkeypatch.setattr(server, "ARCHIVED_ENTRIES_KEEP", 2)
+    entries = word_data(data, monkeypatch)
+    for i, e in enumerate(list(entries)):
+        assert one("POST", f"/api/sets/s/letters/A/entries/{e['id']}/archive", {"op": f"op00000{i}"})[0] == 200
+    assert [k[3] for k in server._archived_entries] == ["op000001", "op000002"]
+
+
+@pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"], {"a": 1}])
+def test_an_op_that_is_no_id_archives_nothing(data, monkeypatch, op):
+    entries = word_data(data, monkeypatch)
+    assert one("POST", WORD + "/archive", {"op": op})[0] == 400 and len(entries) == 3 and files(data, "archive/images") == []
+
+
+def test_a_failed_archiving_is_not_remembered(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+
+    def fails(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(server, "save_settings", fails)
+    assert one("POST", WORD + "/archive", {"op": "op000001"})[0] == 500 and len(entries) == 3
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert one("POST", WORD + "/archive", {"op": "op000001"})[0] == 200 and len(entries) == 2

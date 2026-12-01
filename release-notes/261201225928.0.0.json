@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201225928.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T22:59:28Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-142",
+      "pill_en": "Always current page",
+      "pill_de": "Seite immer aktuell",
+      "benefit_en": "The page on your phone or laptop is up to date as soon as you look at it, even after sleep or a Wi-Fi change, and any number of tabs can be open",
+      "benefit_de": "Die Seite auf Handy oder Laptop ist sofort aktuell, wenn man hinschaut, auch nach Standby oder WLAN-Wechsel, und es können beliebig viele Tabs offen sein",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

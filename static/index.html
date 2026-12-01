@@ -3496,7 +3496,7 @@ function funkeykid() {
     aiLogEntries: [],
     costs: null, _costsSeq: 0, _costsT: null, _costQ: Promise.resolve(), _costSaving: {}, _costTyped: 0,      // FUNK-52
     fill: null, _fillSeq: 0, fillAsk: false, fillBusy: false, fillHidden: '',   // FUNK-75; fillAsk: false | 'missing' | 'redo' (FUNK-87)
-    outdated: null, _outdatedSeq: 0, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
+    outdated: null, _outdatedSeq: 0, _outdatedTimer: null, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
     rel: { loading: false, error: '', data: null, sel: '', lang: 'de', fresh: [], copied: '', seq: 0 },  // FUNK-88
     files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, archErr: '', archLimit: 100, archBusy: '', confirm: '', manyBusy: '', undo: null },   // FUNK-78
     _fileUsageSeq: 0, _fileUsageBusy: 0,
@@ -3602,7 +3602,7 @@ function funkeykid() {
       if (d.config !== undefined && this._quizEdits === 0) this.quiz.config = d.config;
       return wasActive && !this.quiz.active;
     },
-    async _quizRequest(method, url, body) {
+    async _quizRequest(method, url, body, quiet = false) {
       const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-FK-Client': FK_CLIENT }, signal: AbortSignal.timeout(15000),
                                      body: body === undefined ? undefined : JSON.stringify(body) });
       const data = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return {}; });
@@ -3610,12 +3610,12 @@ function funkeykid() {
       if (ok) { this._quizInstall(data); this.quizOk = true; }
       const error = res.ok ? (ok ? '' : 'keine gültige Antwort') : data.error || 'Fehler ' + res.status;
       this.quizErr = this.quizOk ? '' : error;                        // without data the page says it (FUNK-109)
-      if (error && this.quizOk) this.showToast('Quiz: ' + error, 'error');
+      if (error && this.quizOk && !quiet) this.showToast('Quiz: ' + error, 'error');
       return res.ok && ok;
     },
-    loadQuiz() {
+    loadQuiz(quiet = false) {
       return this.quizQueue(async () => {
-        try { return await this._quizRequest('GET', '/api/quiz'); }
+        try { return await this._quizRequest('GET', '/api/quiz', undefined, quiet); }
         catch (err) { this.quizErr = this._netErr(err); if (this.quizOk) throw err; return false; }
       });
     },
@@ -3690,13 +3690,13 @@ function funkeykid() {
       if (this._progEdits > 0) this.prog.mastery = mastery;
     },
     // false on any failure, also when the server cannot be reached: callers then recover
-    async _progRequest(method, url, body) {
+    async _progRequest(method, url, body, quiet = false) {
       const r = await this._call(url, { method, json: body, headers: method === 'GET' ? {} : this._seq() }, { ok: d => typeof d.rev === 'number' });
       if (r.ok) { this._progInstall(r.d); return true; }
-      this.showToast('Fortschritt' + (r.answered || method === 'GET' ? ': ' : ', nicht bestätigt: ') + r.error, 'error');
+      if (!quiet) this.showToast('Fortschritt' + (r.answered || method === 'GET' ? ': ' : ', nicht bestätigt: ') + r.error, 'error');
       return false;
     },
-    loadProgress() { return this.progQueue(() => this._progRequest('GET', '/api/progress')); },
+    loadProgress(quiet = false) { return this.progQueue(() => this._progRequest('GET', '/api/progress', undefined, quiet)); },
     progSetMastery(n) {
       this.prog.mastery = n;                               // shown at once
       this._progEdits++;
@@ -4221,7 +4221,7 @@ function funkeykid() {
       });
     },
     // ── FUNK-135: a key's sound ──
-    kmGenOpen: false, kmGenText: '', kmGens: {}, _kmGenFor: '', _jobsTick: 0, _kmUpFor: null,
+    kmGenOpen: false, kmGenText: '', kmGens: {}, _kmGenFor: '', _jobsTick: 0, _jobsRead: 0, _jobTold: {}, _kmUpFor: null,
     kmGenIdeas: { cut: 'Eine Schere schneidet Papier: schnipp, schnapp', copy: 'Ein Kopierer summt und wirft ein Blatt aus',
                   paste: 'Klebeband wird von der Rolle abgezogen', globe: 'Zauberhaftes Glitzern, wie ein Flug um die Welt',
                   search: 'Eine Lupe sucht: geheimnisvolles Huschen, dann ein helles Ping', screen: 'Ein alter Fernseher geht an: plopp und Rauschen' },
@@ -4943,6 +4943,7 @@ function funkeykid() {
         return;
       }
       if (kind === 'sounds') this.sounds = this.sounds.filter(x => x !== f); else this.images = this.images.filter(x => x !== f);
+      this._refreshLists();                  // a list asked for before still has it (FUNK-142)
       if (this.files.archiveOpen) this._loadArchive(); else this.files.archive = null;
       this.showToast(`${f} archiviert`);
     },
@@ -5084,15 +5085,19 @@ function funkeykid() {
       return out;
     },
     // ══ Stimmen neu erzeugen + erstes Wort zum Anhören (FUNK-87) ══
-    async loadOutdated() {
+    async loadOutdated(wait = 2000) {
+      clearTimeout(this._outdatedTimer);
       const setId = this.activeSetId;
       if (!setId) return;
       const seq = ++this._outdatedSeq;
       try {
         const res = await fetch('/api/voices/outdated?set_id=' + encodeURIComponent(setId), { signal: AbortSignal.timeout(15000) });
         const d = await res.json();
+        if (!res.ok && res.status !== 404) throw new Error('Fehler ' + res.status);
         if (seq === this._outdatedSeq && res.ok) this.outdated = d;
-      } catch { /* the button just stays as it was */ }
+      } catch {                              // the button just stays as it was, until a read works (FUNK-142)
+        if (seq === this._outdatedSeq) this._outdatedTimer = setTimeout(() => this.loadOutdated(Math.min(wait * 2, 30000)), wait);
+      }
     },
     redoOfferInBar() {
       const o = this.outdated;
@@ -5224,16 +5229,18 @@ function funkeykid() {
     async loadFill() {
       try {
         const d = await this._getJson('/api/fill', x => this._isObj(x));
-        if (!d || typeof d.seq !== 'number' || d.seq < this._fillSeq) return;
+        if (!d || typeof d.seq !== 'number') return false;
+        if (d.seq < this._fillSeq) return true;
         if (!d.run && this.fill && this.fill.status === 'running') {   // a run only vanishes in a restart
           this._fillSeq = d.seq;
           this.fill = Object.assign({}, this.fill, { status: 'error', stopping: false, current: '', current_letter: '',
             error: 'Unterbrochen: funkeykid wurde neu gestartet. „Weiter“ erzeugt nur, was noch fehlt.' });
           this._refreshLists(); this._scheduleSetReload();
-          return;
+          return true;
         }
         this._fillInstall(d.run, d.seq);
-      } catch {}
+        return true;
+      } catch { return false; }              // not read (FUNK-142: a new connection tries again)
     },
     // queued behind the editor's writes: a word renamed a moment ago is on the server before the run reads it
     fillStart(mode) {
@@ -6208,12 +6215,21 @@ function funkeykid() {
       });
       this.showToast('Hintergrund entfernt (bleibt in der Bibliothek)', 'success', true);
     },
-    async _refreshLists() {
+    // what is in the library: a read that started earlier never replaces a later one's; the newest is tried again (FUNK-142)
+    _mediaReads: 0, _mediaShown: 0, _mediaTimer: null,
+    _mediaInstall(snd, img, n) {
+      if (n < this._mediaShown) return;
+      this._mediaShown = n;
+      this.sounds = snd;
+      this.images = img;
+    },
+    async _refreshLists(wait = 2000) {
+      clearTimeout(this._mediaTimer);
+      const n = ++this._mediaReads;
       try {
         const [snd, img] = await Promise.all([this._getJson('/api/sounds', Array.isArray), this._getJson('/api/images', Array.isArray)]);
-        this.sounds = snd;
-        this.images = img;
-      } catch {}
+        this._mediaInstall(snd, img, n);
+      } catch { if (n === this._mediaReads) this._mediaTimer = setTimeout(() => this._refreshLists(Math.min(wait * 2, 30000)), wait); }
     },
 
     // ── library + upload ──
@@ -6443,7 +6459,8 @@ function funkeykid() {
       try {
         this.vlangs = await this._getJson('/api/voice-languages', d => this._okVoices(d));
         this.vlangsError = '';
-      } catch (err) { this.vlangsError = this._netErr(err); }
+        return true;
+      } catch (err) { this.vlangsError = this._netErr(err); return false; }
     },
     voiceNameFor(kind) {
       const l = (this.vlangs.languages || []).find(x => x.kind === kind);
@@ -6709,6 +6726,8 @@ function funkeykid() {
         const boot = res.headers.get('X-FK-Boot') || '';
         const list = await res.json();
         if (!res.ok || !Array.isArray(list)) throw new Error('keine gültige Antwort');
+        if (asked < this._jobsRead) return;      // one that started later is shown already (FUNK-142)
+        this._jobsRead = asked;
         const restarted = !!(this._jobsBoot && boot && boot !== this._jobsBoot);
         if (boot) this._jobsBoot = boot;
         const ended = j => j && (j.status === 'done' || j.status === 'error');
@@ -6716,6 +6735,7 @@ function funkeykid() {
         for (const j of list || []) {
           if (!j || !j.id) continue;
           const had = merged[j.id];
+          if (had && this._jobTold[j.id] > asked) continue;      // an event told it meanwhile
           if (!had || ended(j) || !ended(had)) merged[j.id] = j;   // a job only moves toward its end
           const review = j.target && j.status === 'done' && j.applied === false;   // a replacement nobody reviewed
           if (initial && ended(j) && !had && !review) hidden[j.id] = true;        // finished before this page: not news
@@ -6826,8 +6846,8 @@ function funkeykid() {
     async init() {                            // Alpine calls this itself: never add x-init="init()" too (FUNK-96: it ran twice)
       this.$watch('ed?.sel', (n, o) => { if (n !== o) { this.plStop(); this._edPendingPlay = null; } });
       // Fallback poll every 10s (SSE handles real-time, poll is backup); it does not wait for the loading below
-      this.pollStatus();
-      setInterval(() => this.pollStatus(), 10000);
+      if (document.visibilityState === 'visible') this.pollStatus();
+      setInterval(() => { if (document.visibilityState === 'visible') this.pollStatus(); }, 10000);
       // FUNK-109: quiz and keyboard try again while their page waits (the library has its own retry)
       setInterval(() => { if (document.visibilityState === 'visible' && this.pageWait() && this.pageNeed() !== 'lib') this.pageRetry(); }, 5000);
       this._loadVersion();                   // not awaited: a version that hangs must not hold up the library (FUNK-109)
@@ -6836,7 +6856,7 @@ function funkeykid() {
       await this.kbEnsure();                 // key map + keyboard drawing (FUNK-62/63)
       this.loadQuiz();                       // FUNK-39: a quiz may already run
       this.loadProgress();                   // FUNK-40
-      this.connectSSE();
+      this._esStart();
       this.loadJobs(true);                   // FUNK-72: AI jobs still running after a reload
       window.addEventListener('beforeunload', (ev) => {       // FUNK-72: changes still on their way
         this._edFlushText();
@@ -6847,7 +6867,6 @@ function funkeykid() {
       this.loadOutdated();     // FUNK-87
       this.loadCosts();        // FUNK-52: the daily-limit warning in the navigation
       this._costsMidnight();
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.loadCosts(); });
       // FUNK-88: #/releases[/<version>] opens the Versionen page (links can be shared and bookmarked)
       const relHash = () => { if ((location.hash || '').startsWith('#/releases')) { if (this.tab !== 'releases') this.go('releases'); else this._relFromHash(); } };
       window.addEventListener('hashchange', relHash);
@@ -6859,28 +6878,86 @@ function funkeykid() {
       setInterval(() => { if (this.tab === 'files' && document.visibilityState === 'visible' && !this._fileUsageBusy) this.loadFileUsage(); }, 10000);
     },
 
+    // FUNK-142: the live connection. A browser has six per server for all its tabs together, so only a page somebody
+    // looks at holds one: it is closed the moment the page is hidden (a frozen tab could not do it later). The server
+    // pings every 15 s: silence means the connection is dead (asleep, another Wi-Fi), not that nothing happens.
+    // Every new connection reads what the page may have missed.
+    _es: null, _esAt: 0, _esTold: false, _esPinged: false, _esProbe: null, _esAgain: false, _esDropAt: 0,
+    _esStart() {
+      const look = () => this._esLook();
+      document.addEventListener('visibilitychange', look);
+      window.addEventListener('pageshow', look);
+      window.addEventListener('pagehide', () => this._esDrop());      // it may come back from the back/forward cache
+      setInterval(look, 1000);
+      if (document.visibilityState === 'visible') this.connectSSE();
+      else this._esAgain = true;             // opened in the background: much may change before it is looked at
+    },
+    _esLook() {
+      if (document.visibilityState !== 'visible') { this._esDrop(); return; }
+      if (this._esProbe) return;             // at it
+      const es = this._es;
+      // given up by the browser; not there yet, or open but without its first status; alive as long as it pings (an older server does not)
+      const wait = !es ? 0 : es.readyState === 2 ? 3000 : es.readyState === 0 || !this._esTold ? 20000 : this._esPinged ? 45000 : Infinity;
+      if (!es || Math.abs(Date.now() - this._esAt) > wait) this._esRenew();
+    },
+    _esDrop() {
+      if (this._es) { this._es.close(); this._esAgain = true; }      // also one that never opened: from here on events are missed
+      this._es = null;
+      if (this._esProbe) this._esProbe.abort();
+      this._esProbe = null;
+      this._kbWas = null;                    // whether the keyboard came or went meanwhile is not news any more
+      this._esDropAt = performance.now();
+    },
+    async _esRenew() {
+      this._esDrop();
+      // the browser's idle connections are probably as dead: short requests use them up, so the real ones need not wait for them
+      const probe = this._esProbe = new AbortController(), late = setTimeout(() => probe.abort(), 2500);
+      await Promise.allSettled([1, 2, 3, 4, 5, 6].map(n => fetch('/api/version?live=' + n, { cache: 'no-store', signal: probe.signal }).then(r => r.text())));
+      clearTimeout(late);
+      if (this._esProbe !== probe) return;   // hidden meanwhile
+      this._esProbe = null;
+      if (document.visibilityState === 'visible') this.connectSSE();
+    },
+
     connectSSE() {
-      const es = new EventSource('/api/events');
+      const es = this._es = new EventSource('/api/events');
+      this._esAt = Date.now();
+      this._esTold = this._esPinged = false;
+      es.addEventListener('ping', () => { this._esAt = Date.now(); this._esPinged = true; });
       let opened = performance.now();          // FUNK-101: kbApply: what this stream says is of the process it opened to
       // every (re)connect: quiz and progress events may have been missed, or the server restarted
       es.onopen = () => {
         opened = performance.now();
+        this._esAt = Date.now();
+        this._esTold = this._esPinged = false;      // whether this one tells its status, and whether its server pings
         this._favGen++;                      // FUNK-117: what was asked before may come from the server before a restart
-        this.loadQuiz(); this.loadProgress(); if (this.tab === 'overview') this.loadDashboard();
-        this.loadCosts();                    // FUNK-52: another page may have spent meanwhile
+        // FUNK-142: one that fails is tried again while this connection counts; the others below try again by themselves
+        const mine = opened;
+        const read = async (fn, wait = 2000) => {
+          let ok = false;
+          try { ok = await fn(wait > 2000); } catch {}
+          if (!ok) setTimeout(() => { if (this._es === es && opened === mine) read(fn, Math.min(wait * 2, 30000)); }, wait);
+        };
+        read(again => this.loadQuiz(again));
+        read(again => this.loadProgress(again));
+        read(async () => { if (this.tab === 'overview') await this.loadDashboard(); return this.tab !== 'overview' || !this.dashError; });
+        read(() => this.loadCosts());        // FUNK-52: another page may have spent meanwhile
         this.loadFavs();                     // FUNK-117
         this._kbFollowSoon();                // FUNK-128: a key or a keyboard may have changed meanwhile
         // FUNK-72: job ends and letter changes may have been missed while disconnected
         this.loadJobs().then(() => { for (const id of Object.keys(this.edJobs)) if (this.genJobs[id]) this._edJobEnded(this.genJobs[id]); });
-        if (this.ed && !this.ed.loading) this._edRefreshSoon();
-        if (this._favGen > 1) this._setMoved();        // reconnected: maybe another set, other settings by now (FUNK-117)
+        if (this.ed) this._edRefreshSoon();  // also one still loading: what it reads may be from before (FUNK-142)
+        if (this._esAgain) this._setMoved();           // reconnected: maybe another set, other settings by now (FUNK-117)
         else { this._scheduleSetReload(); this._setReload(); this._listSoon(); }      // what came between the load and now was not told (FUNK-120)
-        this.loadFill();                     // FUNK-75: a fill run's steps may have been missed, or the server restarted
-        this.loadVoiceLangs(); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
+        read(() => this.loadFill());         // FUNK-75: a fill run's steps may have been missed, or the server restarted
+        read(() => this.loadVoiceLangs()); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
         this._normAllRead();                 // FUNK-130: its end may have come while no event did
+        read(() => this.tab !== 'ailog' || this.loadAiLog());       // FUNK-142
+        this._esAgain = true;
       };
       es.addEventListener('status', (e) => {
+        this._esTold = true;
         const s = JSON.parse(e.data);
         this.kbApply(s, opened);
         this.updateAgo();
@@ -6963,6 +7040,7 @@ function funkeykid() {
       es.addEventListener('gen_update', (e) => {
         const d = JSON.parse(e.data);
         this.genJobs = Object.assign({}, this.genJobs, { [d.id]: d });
+        this._jobTold[d.id] = ++this._jobsTick;
         if (!this.jobSeen[d.id]) this.jobSeen[d.id] = Date.now();
         // FUNK-72: a job the entry editor started goes to its slot (by job id, never by word);
         // the activity list shows it, no toast
@@ -7001,7 +7079,10 @@ function funkeykid() {
       es.addEventListener('voices', () => { this.loadVoiceLangs(); this.loadOutdated(); });
       es.addEventListener('ai_costs', () => this._costsSoon());          // FUNK-52: every paid call, the limit or the rate
       es.addEventListener('ai_log', (e) => {
-        this._aiLogAdd(this.aiLogEntries, JSON.parse(e.data));
+        const d = JSON.parse(e.data);
+        if (this._aiLogNew) this._aiLogNew.push(d);       // a list is being read: maybe from before this one
+        if (this._aiLogHas(this.aiLogEntries, d)) return;       // it was in the list that was read (FUNK-142)
+        this._aiLogAdd(this.aiLogEntries, d);
         if (this.aiLogEntries.length > 200) this.aiLogEntries.pop();      // FUNK-90: as many as the server keeps
       });
       es.addEventListener('normalize_progress', (e) => {
@@ -7023,7 +7104,9 @@ function funkeykid() {
       es.addEventListener('progress', (e) => { this._progInstall(JSON.parse(e.data)); this.dashSchedule(); });
       es.onerror = () => {
         // SSE reconnects automatically, just update status
-        setTimeout(() => this.pollStatus(), 2000);
+        this._esAt = Date.now();               // it tries: the next look is at that try
+        this._esAgain = true;
+        setTimeout(() => { if (this._es === es) this.pollStatus(); }, 2000);
       };
     },
 
@@ -7092,7 +7175,7 @@ function funkeykid() {
     // again: the wait before this try, after one that failed (FUNK-111: what is shown may be old until a read works)
     async refresh(again = 0) {
       clearTimeout(this._refreshTimer);
-      const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev, listN = ++this._listReads;
+      const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev, listN = ++this._listReads, mediaN = ++this._mediaReads;
       try {
         const [s, sets, snd, img] = await Promise.all([
           this._getSettings(),
@@ -7111,13 +7194,13 @@ function funkeykid() {
         if (setRev === this._setRevN && !this.setSaving) this._setInstall(s, setN);
         else this._setReload();              // settings are or were written meanwhile: these may be from before
         this._listInstall(sets, listN);
-        this.sounds = snd;
-        this.images = img;
+        this._mediaInstall(snd, img, mediaN);
         const moved = setId !== this.activeSetId;       // from the set shown now, not from that of when it was asked
         // an open editor goes on with the order of its set as it was shown last (FUNK-126)
         if (moved && this.ed && this.ed.setId === this.activeSetId && this.activeSet) this._edOrderSet(JSON.parse(JSON.stringify(this.activeSet.track_order)), ++this._orderReads);
         this.activeSetId = setId;
         if (moved && this.ed && this.ed.setId !== setId) this._edOrderSoon(0);      // and reads it: what was shown may be from before
+        if (moved && this.libOk) this.loadOutdated();      // the count belongs to the set (FUNK-87): another page may have switched it
         if (!this._setsGoing) this.setPick = setId;
         if (setData && ((rev0 === this._setWriteRev && !this._orderSaving && read > this._setShown) || moved)) {
           this._setShown = Math.max(read, this._setShown);
@@ -7208,6 +7291,7 @@ function funkeykid() {
         const r = await fetch('/api/status', { signal: AbortSignal.timeout(5000) });
         if (!r.ok) throw new Error('Fehler ' + r.status);
         const st = await r.json();
+        if (asked < this._esDropAt) return;    // from before the page was hidden or cut off: no news either (FUNK-142)
         this.kbApply(st, asked);
         this.kbFails = 0;
         this.updateAgo();
@@ -7250,6 +7334,7 @@ function funkeykid() {
       this.kbFails = 0;
       const next = { ...s };
       if (!other && next.last_key_at < h.last_key_at) for (const k of ['last_key', 'last_raw_key', 'last_key_at']) delete next[k];   // a key event came meanwhile
+      if (next.last_key_at > h.last_key_at || (other && next.last_key !== h.last_key)) next.last_word = '';      // a key this page heard nothing of: so not its word (FUNK-142)
       Object.assign(h, next);
       if (h.settling) return;
       const was = this._kbWas;
@@ -7386,7 +7471,8 @@ function funkeykid() {
       try {
         const d = await this._getJson('/api/ai-costs', d => this._okCosts(d));
         if (seq === this._costsSeq) { this.costs = d; this.costsErr = ''; }
-      } catch (err) { if (seq === this._costsSeq) this.costsErr = this._netErr(err); }
+        return seq === this._costsSeq;       // one that was overtaken says nothing of the later one (FUNK-142)
+      } catch (err) { if (seq === this._costsSeq) this.costsErr = this._netErr(err); return false; }
     },
     // What counts, in its field. Not while it is being edited or saved; after a refusal even then.
     costShow(input, key, always = false) {
@@ -7477,17 +7563,26 @@ function funkeykid() {
     costMonth(m) {
       try { return new Date(m + '-01T00:00:00Z').toLocaleDateString('de-AT', { month: 'long', timeZone: 'UTC' }); } catch { return m; }
     },
+    _aiLogNew: null, _aiLogN: 0,
     async loadAiLog() {
+      const n = ++this._aiLogN, added = this._aiLogNew = [];      // what is told while it is being read (a later read has its own)
       try {
         const list = [];
         for (const e of await this._getJson('/api/ai-log', Array.isArray)) this._aiLogAdd(list, e);
+        if (n !== this._aiLogN) return false;  // a later one is on its way: not known whether it arrives
+        for (const e of added) if (!this._aiLogHas(list, e)) this._aiLogAdd(list, e);
+        if (list.length > 200) list.length = 200;
         this.aiLogEntries = list;
-      } catch {}
+        return true;
+      } catch { return false; }
+      finally { if (n === this._aiLogN) this._aiLogNew = null; }
     },
     // A request keeps its row (FUNK-125): its key is its time and what it says, not its place in the list. Requests
     // that are the same in all of it are only numbered: which is which makes no difference.
+    _aiLogHas(list, e) { const k = this._aiLogKey(e); return list.some(x => x.k.startsWith(k)); },
+    _aiLogKey(e) { return JSON.stringify([e.timestamp, e.action, e.status, e.model, e.prompt, e.response]); },
     _aiLogAdd(list, e) {
-      const base = JSON.stringify([e.timestamp, e.action, e.status, e.model, e.prompt, e.response]);
+      const base = this._aiLogKey(e);
       let k = base;
       for (let n = 2; list.some(x => x.k === k); n++) k = base + n;
       list.unshift({ ...e, k });

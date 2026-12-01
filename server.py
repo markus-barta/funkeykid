@@ -2336,16 +2336,38 @@ def _fav_remember(op, done):
 
 # ── SSE (Server-Sent Events) ──────────────────────────────────────────────────
 
+SSE_PING_SECONDS = 15      # a page that hears nothing for 45 s takes its connection for dead (FUNK-142)
+SSE_PING = "event: ping\ndata: {}\n\n"
+
+
+def _sse_put(msg):
+    """On the event loop only: pages come and go there, so the set never changes under this loop."""
+    for q in list(sse_clients):
+        q.put_nowait(msg)
+
+
 def sse_broadcast(event_type, data):
     """Broadcast an event to all connected SSE clients. Thread-safe."""
     if not _loop or not sse_clients:
         return
     msg = f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
-    for q in list(sse_clients):
-        try:
-            _loop.call_soon_threadsafe(q.put_nowait, msg)
-        except Exception:
-            pass
+    try:
+        _loop.call_soon_threadsafe(_sse_put, msg)
+    except RuntimeError:                     # the loop has ended
+        pass
+
+
+async def _sse_pings(app):
+    """Every open page hears from the server at least this often, so silence means its connection is dead (asleep,
+    another Wi-Fi), not that nothing happens. It also ends the handler of a page that is gone."""
+    async def run():
+        while True:
+            await asyncio.sleep(SSE_PING_SECONDS)
+            _sse_put(SSE_PING)
+    task = asyncio.create_task(run())
+    yield
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 async def api_sse(request):
@@ -2363,7 +2385,8 @@ async def api_sse(request):
     status = _keyboard_status()
     status["volume"] = current_volume
     status["mqtt_connected"] = display._mqtt_connected if display else False
-    await resp.write(f"event: status\ndata: {json.dumps(status)}\n\n".encode())
+    # the ping first: a page that has the status knows whether this server pings, whatever comes after it
+    await resp.write(f"{SSE_PING}event: status\ndata: {json.dumps(status)}\n\n".encode())
 
     try:
         while True:
@@ -7922,6 +7945,7 @@ def _reload_runtime():
 
 def create_app():
     app = web.Application(middlewares=[_note_changes, _save_errors])
+    app.cleanup_ctx.append(_sse_pings)
     # Status
     app.router.add_get("/api/events", api_sse)
     app.router.add_get("/api/status", api_get_status)

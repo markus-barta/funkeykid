@@ -5501,7 +5501,8 @@ function funkeykid() {
       this._edEnqueue({ type: 'gen', run: async () => {
         if (this._slotRev[key] !== rev) return 'drop';        // the parent chose something else meanwhile
         let r;
-        const start = (url, json) => this._call(url, { method: 'POST', json: { ...json, op } }, { ms: 30000, ok: d => d.ok === true && !!d.job_id });
+        // no time limit, like the editor's writes (_edPump): given up, it could still arrive, after a later choice for this slot
+        const start = (url, json) => this._call(url, { method: 'POST', json: { ...json, op } }, { ms: 0, ok: d => d.ok === true && !!d.job_id });
         try {
           if (k === 'IMG') {
             r = await start('/api/generate/image', { word, description: desc || word, filename: `${this.fileSlug(L)}_${this.fileSlug(word)}.png`, target });
@@ -6587,9 +6588,9 @@ function funkeykid() {
     },
     // FUNK-130: one action's answer, or why there is none. Never throws and always ends. answered: the server said no;
     // else (no connection, no answer in time, nothing the page can read) it may have been done all the same.
-    async _call(url, opts = {}, { ms = 15000, ok = null } = {}) {
+    async _call(url, opts = {}, { ms = 15000, ok = null } = {}) {      // ms 0: no limit
       try {
-        const res = await this._api(url, Object.assign({ signal: AbortSignal.timeout(ms) }, opts));
+        const res = await this._api(url, Object.assign(ms ? { signal: AbortSignal.timeout(ms) } : {}, opts));
         const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
         const obj = this._isObj(d);
         if (res.ok && obj && (!ok || ok(d))) return { ok: true, answered: true, status: res.status, d, error: '' };

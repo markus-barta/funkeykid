@@ -306,6 +306,7 @@ def test_every_request_of_the_page_ends():
                if "signal" not in args and not args.startswith("url, opts = {}")]
     assert sorted(a for _, a in without) == sorted(UNLIMITED), without
     assert "this.edSlow = true; }, 15000)" in text
+    assert text.count("ms: 0") == 1 and "start = (url, json) => this._call(" in text     # the same queue: a generation's start
 
 
 def test_no_raw_error_text_is_shown():

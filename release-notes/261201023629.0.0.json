@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201023629.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T02:36:29Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-131",
+      "pill_en": "German refusals",
+      "pill_de": "Klare Absagen",
+      "benefit_en": "When something cannot be done, the page says why in plain German.",
+      "benefit_de": "Wenn etwas nicht geht, steht der Grund verständlich auf Deutsch da.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

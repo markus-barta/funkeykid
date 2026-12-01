@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T00:49:41Z",
+  "generated_at": "2026-12-01T02:36:32Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201004938.0.0.json",
+        "source": "release-notes/261201023629.0.0.json",
+        "snapshot_sha256": "fae1b4576c7562fb83365c53f8acf66404b7aab0b1e6ff4717556f3acdb497c3",
+        "captured_at": "2026-12-01T02:36:29Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-131",
+            "pill_en": "German refusals",
+            "pill_de": "Klare Absagen",
+            "benefit_en": "When something cannot be done, the page says why in plain German.",
+            "benefit_de": "Wenn etwas nicht geht, steht der Grund verständlich auf Deutsch da.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "German refusals",
+        "intro": ""
+      },
+      "version": "261201023629.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 67,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T02:36:29Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "German refusals",
+      "tickets": [
+        "FUNK-131"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201004938.0.0:release-notes/261201004938.0.0.json",
         "snapshot_sha256": "94fd474b5f49bdd3d1b5f3a86c4bc18f3b087d02f88e645e59c63b7d8177d8cc",
         "captured_at": "2026-12-01T00:49:38Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201004938.0.0",
-      "tag": "",
+      "tag": "v261201004938.0.0",
       "release_channel": "stable",
       "release_sequence": 66,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T00:49:38Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T00:50:55Z",
       "published_at": null,
       "headline": "Honest buttons",
       "tickets": [
         "FUNK-130"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "b66edc1a4e8f023536b0391798c4fea7f7b43133",
+          "subject": "fix: the stop button really stops; every action says how it ended (FUNK-130) (#74)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-130"
+          ],
+          "at": "2026-12-01T01:50:48+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-130",
+              "pill_en": "Honest buttons",
+              "pill_de": "Ehrliche Knöpfe",
+              "benefit_en": "The stop button really stops, and every button says when something did not work.",
+              "benefit_de": "Der Stopp-Knopf stoppt wirklich, und jeder Knopf sagt, wenn etwas nicht ging.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "b66edc1a4e8f023536b0391798c4fea7f7b43133",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/b66edc1a4e8f023536b0391798c4fea7f7b43133",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -4853,7 +4925,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201004938.0.0",
+    "base_version": "261201023629.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

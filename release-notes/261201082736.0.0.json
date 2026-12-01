@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201082736.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T08:27:36Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-135",
+      "pill_en": "Sounds for keys",
+      "pill_de": "Töne für Tasten",
+      "benefit_en": "The scissors key gets its sound in a few clicks: from the library, uploaded or made by the AI.",
+      "benefit_de": "Die Scheren-Taste bekommt ihren Ton mit wenigen Klicks: aus der Bibliothek, hochgeladen oder von der KI.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

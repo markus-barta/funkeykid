@@ -3391,7 +3391,7 @@ function funkeykid() {
     genJobs: {},
     // ── FUNK-72: shell, entry editor, generation slots, activity ──
     ui: FK_UI,
-    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {}, _seqN: 0, _voiceUnsure: {},
+    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {}, _jobsTimer: null, _seqN: 0, _voiceUnsure: {},
     _edOps: [], _edRunning: false, _edPaused: false, _edFails: 0, _edDeb: {}, _edToken: 0, _edUndo: [],
     _slotRev: {}, _edRefreshTimer: null, _edReturnFocus: null, _edNeedRefresh: false, _libReturn: null,
     _edResumeTimer: null, _jobsBoot: '', _edPendingPlay: null, _undoUntil: 0, _toastNext: null,
@@ -3597,7 +3597,7 @@ function funkeykid() {
     },
     // false on any failure, also when the server cannot be reached: callers then recover
     async _progRequest(method, url, body) {
-      const r = await this._call(url, { method, json: body, headers: method === 'PUT' ? this._seq() : {} }, { ok: d => typeof d.rev === 'number' });
+      const r = await this._call(url, { method, json: body, headers: method === 'GET' ? {} : this._seq() }, { ok: d => typeof d.rev === 'number' });
       if (r.ok) { this._progInstall(r.d); return true; }
       this.showToast('Fortschritt' + (r.answered || method === 'GET' ? ': ' : ', nicht bestätigt: ') + r.error, 'error');
       return false;
@@ -5523,7 +5523,9 @@ function funkeykid() {
         else this._genLost[key] = { op, want, setId, L, entryId: e.id, kind: k, word, t0 };
         if (!r.ok) {                                           // never retried by itself: that is the parent's choice
           if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', lost: true, msg: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`), detail: '' });
-          if (!r.answered) this.loadJobs();                    // its job, if there is one, finds its place here (_edFound)
+          // its job, if there is one, takes the slot (_edFound): one that is known already, or that the jobs show
+          for (const j of Object.values(this.genJobs)) if (this._edFound(j)) { this._edJobDetached(j); this._edJobEnded(j); }
+          if (!r.answered) this.loadJobs();
           return 'drop';
         }
         r = r.d;
@@ -6215,12 +6217,14 @@ function funkeykid() {
       this.acHidden = h;
       if (!this.acJobs().length) this.ui.acOpen = false;
     },
-    async loadJobs(initial) {
+    async loadJobs(initial, wait = 2000) {
+      clearTimeout(this._jobsTimer);
       try {
         const knownBefore = new Set(Object.keys(this.genJobs));
         const res = await fetch('/api/jobs', { signal: AbortSignal.timeout(15000) });
         const boot = res.headers.get('X-FK-Boot') || '';
         const list = await res.json();
+        if (!res.ok || !Array.isArray(list)) throw new Error('keine gültige Antwort');
         const restarted = !!(this._jobsBoot && boot && boot !== this._jobsBoot);
         if (boot) this._jobsBoot = boot;
         const ended = j => j && (j.status === 'done' || j.status === 'error');
@@ -6247,7 +6251,10 @@ function funkeykid() {
         // after a reload: running jobs find their slots again, from the merged (newest) state;
         // finished ones are handled at once (a replacement becomes "current vs new" again)
         for (const j of Object.values(merged)) if (j && this._edAdopt(j) && ended(j)) this._edJobEnded(j);
-      } catch {}
+      } catch {                                 // FUNK-130: a job whose end was missed would run on here for ever
+        clearTimeout(this._jobsTimer);
+        this._jobsTimer = setTimeout(() => this.loadJobs(initial, Math.min(wait * 2, 30000)), wait);
+      }
     },
 
     // ── keys while the editor is open ──

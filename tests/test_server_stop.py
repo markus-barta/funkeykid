@@ -185,6 +185,10 @@ def test_the_voice_and_the_goal_keep_the_later_choice(server, monkeypatch):
         return asyncio.run(server.api_progress_config(Req({"mastery": n}, page_write("p", seq)))).status
     assert (goal(3, 1), goal(7, 3), goal(5, 2)) == (200, 200, 409)
     assert letter_goal(server) == 7
+    resets = []
+    monkeypatch.setattr(server.letter_progress, "reset", lambda: resets.append(1))
+    assert [asyncio.run(server.api_progress_reset(Req(headers=page_write("p", n)))).status for n in (4, 6, 5)] == [200, 200, 409]
+    assert len(resets) == 2
 
 
 def letter_goal(server):

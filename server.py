@@ -4015,6 +4015,8 @@ async def api_progress_config(request):
 
 
 async def api_progress_reset(request):
+    if _overtaken(request, "reset"):                # reset again meanwhile, and played since
+        return web.json_response(_OVERTAKEN, status=409)
     letter_progress.reset()
     print("[progress] reset by the parent page", flush=True)
     return await _progress_saved_snapshot()

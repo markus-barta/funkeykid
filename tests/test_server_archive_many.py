@@ -1,0 +1,303 @@
+"""Archiving everything unused in one step, and its undo (FUNK-137): what stays, and that nothing is lost."""
+import asyncio
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+import server  # noqa: E402
+
+OLD = time.time() - 7200
+
+
+@pytest.fixture
+def data(monkeypatch, tmp_path):
+    d = tmp_path / "data"
+    for sub in ("sounds", "images", "ai-generated/sounds"):
+        (d / sub).mkdir(parents=True)
+    (d / "settings.json").write_text("{}")
+    monkeypatch.setattr(server, "DATA_DIR", str(d))
+    monkeypatch.setattr(server, "SETTINGS_PATH", str(d / "settings.json"))
+    monkeypatch.setattr(server, "SOUNDS_DIR", str(d / "sounds"))
+    monkeypatch.setattr(server, "IMAGES_DIR", str(d / "images"))
+    monkeypatch.setattr(server, "SOUND_DIRS", (str(d / "sounds"), str(d / "ai-generated/sounds")))
+    monkeypatch.setattr(server, "IMAGE_DIRS", (str(d / "images"),))
+    monkeypatch.setattr(server, "settings", {"sets": {}})
+    monkeypatch.setattr(server, "gen_jobs", {})
+    monkeypatch.setattr(server, "_issued_media_names", set())
+    monkeypatch.setattr(server.set_backups, "names", lambda: set())
+    return d
+
+
+def call(*requests):
+    async def go():
+        out = []
+        async with TestClient(TestServer(server.create_app())) as c:
+            for path, body in requests:
+                r = await c.post(path, **({"data": body} if isinstance(body, (bytes, str)) else {"json": body}))
+                out.append((r.status, json.loads(await r.read())))
+        return out
+    return asyncio.run(go())
+
+
+def many(names, kind="sound", **kw):
+    return call(("/api/archive/many", {"type": kind, "filenames": names, **kw}))[0]
+
+
+def back(files, kind="sound"):
+    return call(("/api/archive/restore/many", {"type": kind, "files": files}))[0]
+
+
+def put(d, name, content=None, age=7200, folder="sounds"):
+    p = d / folder / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(content if content is not None else name.encode())
+    os.utime(p, (time.time() - age, time.time() - age))
+    return p
+
+
+def files(d, folder):
+    return sorted(os.listdir(d / folder)) if (d / folder).exists() else []
+
+
+def test_all_of_them_go_and_come_back(data):
+    for n in ("a.mp3", "b.wav", "c.ogg"):
+        put(data, n)
+    st, r = many(["a.mp3", "b.wav", "c.ogg", "a.mp3"])
+    assert (st, r["n"], r["kept"], r["error"]) == (200, 3, {}, "")
+    assert files(data, "sounds") == [] and files(data, "archive/sounds") == ["a.mp3", "b.wav", "c.ogg"]
+    assert [a["file"] for a in r["archived"]] == ["a.mp3", "b.wav", "c.ogg"]
+    st, u = back(r["archived"])
+    assert (st, u["n"], u["renamed"], u["failed"], u["error"]) == (200, 3, 0, 0, "")
+    assert files(data, "sounds") == ["a.mp3", "b.wav", "c.ogg"] and files(data, "archive/sounds") == []
+    assert (data / "sounds/b.wav").read_bytes() == b"b.wav"
+
+
+def test_dry_moves_nothing_and_counts_the_same(data):
+    put(data, "a.mp3"), put(data, "b.mp3", age=10)
+    st, r = many(["a.mp3", "b.mp3", "gone.mp3"], dry=True)
+    assert (st, r["n"], r["kept"], r["archived"]) == (200, 1, {"new": 1, "gone": 1}, [])
+    assert files(data, "sounds") == ["a.mp3", "b.mp3"] and files(data, "archive/sounds") == []
+    assert many(["a.mp3", "b.mp3", "gone.mp3"])[1]["kept"] == {"new": 1, "gone": 1}
+
+
+def test_only_a_real_true_is_dry(data):
+    put(data, "a.mp3")
+    assert many(["a.mp3"], dry="true")[1]["n"] == 1 and files(data, "archive/sounds") == ["a.mp3"]
+
+
+def test_pictures(data):
+    put(data, "a.png", folder="images"), put(data, "a.png", folder="sounds")
+    assert many(["a.png"], "image")[1]["n"] == 1
+    assert files(data, "images") == [] and files(data, "sounds") == ["a.png"] and files(data, "archive/images") == ["a.png"]
+
+
+def test_what_a_set_a_number_or_a_key_uses_stays(data):
+    server.settings["sets"] = {"s": {"letters": {"A": {"entries": [{"id": "1", "word": "Affe", "image": "", "tracks": {"DE": {"file": "word.mp3"}}}]}},
+                                     "numbers": {"1": {"tracks": {"FX": {"file": "num.mp3"}}}}}}
+    server.settings["keymaps"] = {"p": {"ESC": {"action": "sound", "file": "key.mp3"}}}
+    for n in ("word.mp3", "num.mp3", "key.mp3", "free.mp3"):
+        put(data, n)
+    st, r = many(["word.mp3", "num.mp3", "key.mp3", "free.mp3"])
+    assert (r["n"], r["kept"]) == (1, {"used": 3}) and files(data, "sounds") == ["key.mp3", "num.mp3", "word.mp3"]
+
+
+def test_what_an_earlier_state_needs_stays(data, monkeypatch):
+    monkeypatch.setattr(server.set_backups, "names", lambda: {"then.mp3"})
+    put(data, "then.mp3"), put(data, "a.mp3")
+    assert many(["then.mp3", "a.mp3"])[1]["kept"] == {"state": 1} and files(data, "sounds") == ["then.mp3"]
+
+
+def test_unreadable_earlier_states_refuse_all(data, monkeypatch):
+    monkeypatch.setattr(server.set_backups, "names", lambda: None)
+    put(data, "a.mp3")
+    st, r = many(["a.mp3"])
+    assert st == 409 and "früheren Stände" in r["error"] and files(data, "sounds") == ["a.mp3"]
+
+
+@pytest.mark.parametrize("age,stays", [(0, True), (3500, True), (3700, False), (-500, True)])
+def test_a_new_file_stays(data, age, stays):
+    put(data, "a.mp3", age=age)
+    assert many(["a.mp3"])[1]["kept"] == ({"new": 1} if stays else {})
+
+
+@pytest.mark.parametrize("job,stays", [
+    ({"status": "generating"}, True), ({"status": "queued"}, True),
+    ({"status": "done", "target": {"letter": "A"}}, True), ({"status": "done", "held_target": {"letter": "A"}}, True),
+    ({"status": "done", "target": {"letter": "A"}, "applied": True}, False), ({"status": "done", "target": None}, False), ({"status": "done"}, False)])
+def test_a_job_that_runs_or_waits_for_review_keeps_its_file(data, job, stays):
+    put(data, "a.mp3")
+    server.gen_jobs["j"] = {"id": "j", "filename": "a.mp3", **job}
+    assert many(["a.mp3"])[1]["kept"] == ({"job": 1} if stays else {})
+
+
+def test_not_while_a_set_is_imported(data, monkeypatch):
+    monkeypatch.setattr(server, "_committing", {"t": "x.zip"})
+    put(data, "a.mp3"), put(data, "a.png", folder="images")
+    assert many(["a.mp3"])[0] == 409 and many(["a.png"], "image")[0] == 409 and many(["a.mp3"], dry=True)[0] == 409
+    assert files(data, "sounds") == ["a.mp3"]
+
+
+def test_sounds_not_while_they_are_levelled_pictures_yes(data):
+    put(data, "a.mp3"), put(data, "a.png", folder="images")
+    assert server._normalize_all_lock.acquire(blocking=False)
+    try:
+        assert many(["a.mp3"])[0] == 409 and many(["a.png"], "image")[0] == 200
+    finally:
+        server._normalize_all_lock.release()
+
+
+def test_an_import_that_starts_meanwhile_stops_the_rest(data, monkeypatch):
+    names = [f"f{i:02}.mp3" for i in range(45)]
+    for n in names:
+        put(data, n)
+    real, seen = server._archive_not_now, []
+
+    def look(file_type):
+        seen.append(1)
+        if len(seen) == 2:
+            monkeypatch.setattr(server, "_committing", {"t": "x.zip"})
+        real(file_type)
+    monkeypatch.setattr(server, "_archive_not_now", look)
+    st, r = many(names)
+    assert st == 200 and r["n"] == 20 and r["kept"] == {"failed": 25} and "importiert" in r["error"]
+    assert len(files(data, "sounds")) == 25 and len(files(data, "archive/sounds")) == 20
+
+
+def test_a_file_that_gets_used_meanwhile_stays(data, monkeypatch):
+    """The sets are looked at again after every few files, with no pause in between."""
+    names = [f"f{i:02}.mp3" for i in range(25)]
+    for n in names:
+        put(data, n)
+    real = server._archive_one
+
+    def one(file_type, name):
+        if name == "f05.mp3":
+            server.settings["sets"] = {"s": {"letters": {"A": {"entries": [{"tracks": {"DE": {"file": "f22.mp3"}}}]}}}}
+        return real(file_type, name)
+    monkeypatch.setattr(server, "_archive_one", one)
+    r = many(names)[1]
+    assert r["n"] == 24 and r["kept"] == {"used": 1} and files(data, "sounds") == ["f22.mp3"]
+
+
+def test_a_full_disk_stops_and_is_told(data, monkeypatch):
+    for n in ("a.mp3", "b.mp3", "c.mp3"):
+        put(data, n)
+    real = server._archive_one
+
+    def one(file_type, name):
+        if name != "a.mp3":
+            raise server._ArchiveError(507, "Archivieren fehlgeschlagen")
+        return real(file_type, name)
+    monkeypatch.setattr(server, "_archive_one", one)
+    st, r = many(["a.mp3", "b.mp3", "c.mp3"])
+    assert (st, r["n"], r["kept"], r["error"]) == (200, 1, {"failed": 2}, "Archivieren fehlgeschlagen")
+    assert files(data, "sounds") == ["b.mp3", "c.mp3"]
+
+
+def test_a_bad_name_or_a_link_does_not_stop_the_others(data, tmp_path):
+    put(data, "a.mp3")
+    (tmp_path / "secret.mp3").write_text("SECRET-CANARY")
+    os.symlink(tmp_path / "secret.mp3", data / "sounds" / "link.mp3")
+    st, r = many(["../../secret.mp3", ".hidden.mp3", "x" * 300 + ".mp3", "link.mp3", "a\x00b.mp3", "a.mp3"])
+    assert st == 200 and r["n"] == 1 and [a["file"] for a in r["archived"]] == ["a.mp3"]
+    assert (tmp_path / "secret.mp3").read_text() == "SECRET-CANARY" and sum(r["kept"].values()) == 5
+
+
+def test_an_older_file_in_the_archive_is_not_lost_and_undo_takes_the_new_one(data):
+    put(data, "a.mp3", b"older", folder="archive/sounds")
+    put(data, "a.mp3", b"newer")
+    r = many(["a.mp3"])[1]
+    assert files(data, "archive/sounds") == ["a.mp3", "a~1.mp3"]
+    assert back(r["archived"])[1]["n"] == 1
+    assert (data / "sounds/a.mp3").read_bytes() == b"newer" and (data / "archive/sounds/a~1.mp3").read_bytes() == b"older"
+
+
+def test_undo_takes_only_the_file_it_archived(data):
+    put(data, "a.mp3", b"first")
+    r = many(["a.mp3"])[1]
+    put(data, "a.mp3", b"second")
+    many(["a.mp3"])                                  # the first one is a~1.mp3 now
+    st, u = back(r["archived"])
+    assert st == 404 and "noch im Archiv" in u["error"] and files(data, "sounds") == []
+    assert (data / "archive/sounds/a.mp3").read_bytes() == b"second"
+
+
+def test_undo_gives_another_name_if_that_one_is_taken(data):
+    put(data, "a.mp3", b"first"), put(data, "b.mp3")
+    r = many(["a.mp3", "b.mp3"])[1]
+    put(data, "a.mp3", b"second")
+    st, u = back(r["archived"])
+    assert (st, u["n"], u["renamed"], u["failed"]) == (200, 2, 1, 0)
+    assert (data / "sounds/a.mp3").read_bytes() == b"second" and (data / "sounds/a-2.mp3").read_bytes() == b"first"
+
+
+def test_undo_goes_on_after_a_file_that_is_gone(data):
+    put(data, "a.mp3"), put(data, "b.mp3")
+    r = many(["a.mp3", "b.mp3"])[1]
+    os.unlink(data / "archive/sounds/a.mp3")
+    st, u = back(r["archived"])
+    assert (st, u["n"], u["failed"]) == (200, 1, 1) and "a.mp3" in u["error"] and files(data, "sounds") == ["b.mp3"]
+
+
+def test_undo_not_while_a_set_is_imported(data, monkeypatch):
+    put(data, "a.mp3")
+    r = many(["a.mp3"])[1]
+    monkeypatch.setattr(server, "_committing", {"t": "x.zip"})
+    st, u = back(r["archived"])
+    assert st == 409 and "importiert" in u["error"] and files(data, "archive/sounds") == ["a.mp3"]
+
+
+def test_undone_files_can_be_archived_again_at_once(data):
+    put(data, "a.mp3")
+    back(many(["a.mp3"])[1]["archived"])
+    assert many(["a.mp3"])[1]["n"] == 1
+
+
+@pytest.mark.parametrize("body", [b"", b"{", b"null", b"[]", b"3", {}, {"type": "sound"}, {"type": "x", "filenames": ["a.mp3"]},
+                                  {"type": ["sound"], "filenames": ["a.mp3"]}, {"type": "sound", "filenames": []},
+                                  {"type": "sound", "filenames": "a.mp3"}, {"type": "sound", "filenames": [1]},
+                                  {"type": "sound", "filenames": [None, "a.mp3"]}, {"type": "sound", "filenames": {"a.mp3": 1}}])
+def test_an_unreadable_wish_moves_nothing(data, body):
+    put(data, "a.mp3")
+    ((st, r),) = call(("/api/archive/many", body))
+    assert st == 400 and r["error"] and files(data, "sounds") == ["a.mp3"] and files(data, "archive/sounds") == []
+
+
+def test_too_many(data):
+    assert many([f"{i}.mp3" for i in range(server.ARCHIVE_MANY_MAX + 1)])[0] == 400
+
+
+@pytest.mark.parametrize("body", [b"", b"null", {}, {"type": "sound", "files": []}, {"type": "sound", "files": ["a.mp3"]},
+                                  {"type": "sound", "files": [{"name": "a.mp3"}]}, {"type": "sound", "files": [{"name": "a.mp3", "id": 5}]},
+                                  {"type": "x", "files": [{"name": "a.mp3", "id": "5"}]}])
+def test_an_unreadable_undo_moves_nothing(data, body):
+    put(data, "a.mp3", folder="archive/sounds")
+    ((st, r),) = call(("/api/archive/restore/many", body))
+    assert st == 400 and r["error"] and files(data, "archive/sounds") == ["a.mp3"]
+
+
+@pytest.mark.parametrize("name", ["../settings.json", "..%2fsettings.json", ".hidden", "a/b.mp3", "x.txt"])
+def test_undo_reaches_nothing_outside(data, name):
+    ((st, r),) = call(("/api/archive/restore/many", {"type": "sound", "files": [{"name": name, "id": "1"}]}))
+    assert st in (404, 409) and r["error"] and (data / "settings.json").exists() and files(data, "sounds") == []
+
+
+def test_others_are_answered_meanwhile(data, monkeypatch):
+    names = [f"f{i:03}.mp3" for i in range(100)]
+    for n in names:
+        put(data, n)
+    pauses, real = [], asyncio.sleep
+
+    async def sleep(s, *a):
+        if s == 0:
+            pauses.append(1)
+        return await real(s, *a)
+    monkeypatch.setattr(server.asyncio, "sleep", sleep)
+    assert many(names)[1]["n"] == 100
+    assert len(pauses) >= 4

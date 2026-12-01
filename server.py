@@ -7118,6 +7118,46 @@ def _unarchive(file_type, filename, dst):
         print(f"[archive] could not restore {filename}: {e}", flush=True)
 
 
+def _archive_not_now(file_type):
+    """Raises _ArchiveError while others write library files by their names."""
+    if _committing:         # an import that fails takes the files away that it wrote; one that works needs those it found
+        raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
+    if file_type == "sound" and _normalize_all_lock.locked():       # it writes over the files it read
+        raise _ArchiveError(409, "Die Töne werden gerade angeglichen. Versuch es danach nochmal.")
+
+
+ARCHIVE_NEW_S = 3600        # a file younger than this may be one that is not saved on a word or a key yet
+ARCHIVE_MANY_MAX = 5000
+ARCHIVE_STEP = 20           # files between two looks at what is used (other requests are answered in between)
+
+
+def _archive_stays(file_type):
+    """Archiving many at once (FUNK-137): a function that says why a file stays ("" if it can go), as things are now.
+    "used": a set or a key has it; "job": a job that runs or waits for review; "state": an earlier state of a set that
+    may be brought back; "new": just added; "gone": not in the library. Raises _ArchiveError if that cannot be told."""
+    _archive_not_now(file_type)
+    used, kept = _referenced_names(), set_backups.names()
+    if kept is None:
+        raise _ArchiveError(409, "Die früheren Stände der Sets lassen sich gerade nicht ganz lesen. Einzeln archivieren geht.")
+    busy = {j.get("filename") for j in gen_jobs.values()
+            if j.get("status") in ("queued", "generating") or ((j.get("target") or j.get("held_target")) and not j.get("applied"))}
+    folder, now = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, time.time()
+
+    def why(name):
+        if name in used:
+            return "used"
+        if name in busy:
+            return "job"
+        if name in kept:
+            return "state"
+        try:
+            age = now - os.lstat(os.path.join(folder, name)).st_mtime
+        except (OSError, ValueError):
+            return "gone"
+        return "new" if age < ARCHIVE_NEW_S else ""
+    return why
+
+
 def _restore_name(file_type, filename):
     """The library name for an archived file: its own (as it is in the archive, see _archive_one), or a free one if
     that is taken: by a file, or by a running job."""
@@ -7130,8 +7170,8 @@ def _restore_name(file_type, filename):
     return _free_media_name(stem, ext, folders)
 
 
-def _restore_one(file_type, filename):
-    """Put an archived file back into the library; returns its name there (FUNK-134).
+def _restore_one(file_type, filename, ino=None):
+    """Put an archived file back into the library; returns its name there (FUNK-134). ino: only if it is that one.
 
     Never over another file and never through a link. It is published first and leaves the archive then: whatever
     fails in between, it is in one of the two places. Raises _ArchiveError(status, message).
@@ -7146,12 +7186,9 @@ def _restore_one(file_type, filename):
         st = os.lstat(src)
     except (OSError, ValueError):
         st = None
-    if st is None or not stat.S_ISREG(st.st_mode):
+    if st is None or not stat.S_ISREG(st.st_mode) or (ino is not None and str(st.st_ino) != ino):
         raise _ArchiveError(404, f"Im Archiv gibt es diese Datei nicht mehr: {filename}")
-    if _committing:         # an import that fails takes the files away that it wrote, by their names: never this one
-        raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
-    if file_type == "sound" and _normalize_all_lock.locked():       # it writes over the files it read, by their names
-        raise _ArchiveError(409, "Die Töne werden gerade angeglichen. Versuch es danach nochmal.")
+    _archive_not_now(file_type)
     folder = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR
     name = None
     try:
@@ -7263,6 +7300,106 @@ async def api_archive_file(request):
     except _ArchiveError as e:
         return web.json_response({"error": e.msg}, status=e.status)
     return web.json_response({"ok": True, "archived": filename, "to": dst})
+
+
+def _file_type_of(data):
+    return data.get("type") if data.get("type") in ("sound", "image") else None
+
+
+def _archived_as(dst):
+    try:
+        ino = str(os.lstat(dst).st_ino)
+    except OSError:         # gone again: nothing to undo
+        ino = ""
+    return {"name": os.path.basename(dst), "id": ino}
+
+
+async def api_archive_many(request):
+    """Archive every one of these files that nothing needs (FUNK-137). Body: {"type", "filenames", "dry"?}.
+
+    Each file is looked at again right before it goes (see _archive_stays). Answers {"n": how many went, or would
+    with dry, "archived": [{"file", "name", "id"}], "kept": {reason: how many}, "error": why some failed, or ""}.
+    name and id: the file in the archive, as /api/archive/restore/many takes them.
+    """
+    try:
+        data = await _json_object(request)
+    except ValueError as e:
+        return _refused(e)
+    file_type, names, dry = _file_type_of(data), data.get("filenames"), data.get("dry") is True
+    if not file_type or not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        return _bad_request("type and filenames expected")
+    names = list(dict.fromkeys(names))
+    if len(names) > ARCHIVE_MANY_MAX:
+        return web.json_response({"error": f"Höchstens {ARCHIVE_MANY_MAX} Dateien auf einmal"}, status=400)
+    await asyncio.get_running_loop().run_in_executor(None, set_backups.names)      # read off the event loop; remembered
+    n, archived, kept, error = 0, [], {}, ""
+    for i, name in enumerate(names):
+        if i % ARCHIVE_STEP == 0:
+            if i:
+                await asyncio.sleep(0)
+            try:
+                why = _archive_stays(file_type)
+            except _ArchiveError as e:
+                if not n:
+                    return web.json_response({"error": e.msg}, status=e.status)
+                error = e.msg
+                kept["failed"] = kept.get("failed", 0) + len(names) - i
+                break
+        reason = why(name)
+        if not reason and not dry:
+            try:
+                archived.append({"file": name, **_archived_as(_archive_one(file_type, name))})
+            except _ArchiveError as e:
+                reason = "gone" if e.status == 404 else "failed"
+                if reason == "failed":
+                    error = error or e.msg
+                if e.status == 507:             # the disk: the others stay where they are
+                    kept["failed"] = kept.get("failed", 0) + len(names) - i
+                    break
+        if reason:
+            kept[reason] = kept.get(reason, 0) + 1
+        else:
+            n += 1
+    if archived:
+        print(f"[archive] {len(archived)} {file_type}s archived, stayed: {kept}", flush=True)
+    return web.json_response({"ok": True, "n": n, "archived": archived, "kept": kept, "error": error})
+
+
+async def api_restore_many(request):
+    """Undo of api_archive_many: bring exactly these archived files back (FUNK-137).
+
+    Body: {"type", "files": [{"name", "id", "file"?}]}, as that answered. Answers {"n", "renamed": how many have another name now,
+    "failed": how many are not back, "error": why, or ""}."""
+    try:
+        data = await _json_object(request)
+    except ValueError as e:
+        return _refused(e)
+    file_type, files = _file_type_of(data), data.get("files")
+    if (not file_type or not isinstance(files, list) or not files or len(files) > ARCHIVE_MANY_MAX
+            or not all(isinstance(f, dict) and isinstance(f.get("name"), str) and isinstance(f.get("id"), str) for f in files)):
+        return _bad_request("type and files expected")
+    n, renamed, failed, gone, error = 0, 0, 0, 0, ""
+    for i, f in enumerate(files):
+        if i and i % ARCHIVE_STEP == 0:
+            await asyncio.sleep(0)
+        try:
+            name = _restore_one(file_type, f["name"], f["id"])
+        except _ArchiveError as e:
+            error = error or e.msg
+            if e.status in (409, 507):          # not now, or the disk: that is so for the others, too
+                failed += len(files) - i
+                break
+            failed += 1
+            gone += e.status == 404
+            continue
+        n += 1
+        renamed += name != f.get("file", f["name"])
+    if gone == len(files):
+        return web.json_response({"error": "Keine davon ist noch im Archiv"}, status=404)
+    if not n:
+        return web.json_response({"error": error}, status=409)
+    print(f"[archive] {n} {file_type}s brought back, not: {failed}", flush=True)
+    return web.json_response({"ok": True, "n": n, "renamed": renamed, "failed": failed, "error": error})
 
 
 async def api_restore_file(request):
@@ -7534,6 +7671,8 @@ def create_app():
     app.router.add_post("/api/archive", api_archive_file)
     app.router.add_get("/api/archive", api_list_archive)
     app.router.add_post("/api/archive/restore", api_restore_file)
+    app.router.add_post("/api/archive/many", api_archive_many)
+    app.router.add_post("/api/archive/restore/many", api_restore_many)
     app.router.add_get("/archive/{kind}/{filename}", serve_archive_file)
     app.router.add_get("/api/files/usage", api_file_usage)
     app.router.add_get("/ai/{path:.+}", serve_ai_file)

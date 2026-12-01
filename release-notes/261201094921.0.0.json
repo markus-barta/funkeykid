@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201094921.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T09:49:21Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-136",
+      "pill_en": "Five small fixes",
+      "pill_de": "Fünf kleine Verbesserungen",
+      "benefit_en": "The day chart follows the finger, the library shows everything, and the phone uses its width.",
+      "benefit_de": "Das Tages-Diagramm folgt dem Finger, die Bibliothek zeigt alles, und das Handy nutzt seine Breite.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

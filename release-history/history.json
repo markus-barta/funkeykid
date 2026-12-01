@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T08:27:39Z",
+  "generated_at": "2026-12-01T09:49:24Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201082736.0.0.json",
+        "source": "release-notes/261201094921.0.0.json",
+        "snapshot_sha256": "2624460219a51ea988d83cc34d5d81c2108ff7ce4c7923130633e7300bb4b04c",
+        "captured_at": "2026-12-01T09:49:21Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-136",
+            "pill_en": "Five small fixes",
+            "pill_de": "Fünf kleine Verbesserungen",
+            "benefit_en": "The day chart follows the finger, the library shows everything, and the phone uses its width.",
+            "benefit_de": "Das Tages-Diagramm folgt dem Finger, die Bibliothek zeigt alles, und das Handy nutzt seine Breite.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Five small fixes",
+        "intro": ""
+      },
+      "version": "261201094921.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 72,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T09:49:21Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Five small fixes",
+      "tickets": [
+        "FUNK-136"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201082736.0.0:release-notes/261201082736.0.0.json",
         "snapshot_sha256": "c62f9bd01190914957f7ec0e596247af4169b9ed058a4487c99ded3d51ab52ef",
         "captured_at": "2026-12-01T08:27:36Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201082736.0.0",
-      "tag": "",
+      "tag": "v261201082736.0.0",
       "release_channel": "stable",
       "release_sequence": 71,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T08:27:36Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T08:28:37Z",
       "published_at": null,
       "headline": "Sounds for keys",
       "tickets": [
         "FUNK-135"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "2a98d61080bc54e750e688dc322566cf23e49e84",
+          "subject": "feat: a key gets its sound in the panel: listen, search, upload or let the AI make one (FUNK-135) (#79)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-135"
+          ],
+          "at": "2026-12-01T09:28:33+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-135",
+              "pill_en": "Sounds for keys",
+              "pill_de": "Töne für Tasten",
+              "benefit_en": "The scissors key gets its sound in a few clicks: from the library, uploaded or made by the AI.",
+              "benefit_de": "Die Scheren-Taste bekommt ihren Ton mit wenigen Klicks: aus der Bibliothek, hochgeladen oder von der KI.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "2a98d61080bc54e750e688dc322566cf23e49e84",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/2a98d61080bc54e750e688dc322566cf23e49e84",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5213,7 +5285,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201082736.0.0",
+    "base_version": "261201094921.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

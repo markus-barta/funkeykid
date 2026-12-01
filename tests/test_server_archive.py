@@ -111,8 +111,8 @@ def test_the_last_file_of_a_name_is_the_one_a_kept_state_means(data, monkeypatch
     names = {}
     for which in (first, "b_ball.mp3" if first == "b_ball~1.mp3" else "b_ball~1.mp3"):      # in either order
         names[which] = back(which)[1]["file"]
-    assert names == {"b_ball.mp3": "b_ball.mp3", "b_ball~1.mp3": "b_ball-2.mp3"}
-    assert (data / "sounds/b_ball.mp3").read_bytes() == b"newer" and (data / "sounds/b_ball-2.mp3").read_bytes() == b"older"
+    assert names == {"b_ball.mp3": "b_ball.mp3", "b_ball~1.mp3": "b_ball~1.mp3"}
+    assert (data / "sounds/b_ball.mp3").read_bytes() == b"newer" and (data / "sounds/b_ball~1.mp3").read_bytes() == b"older"
 
 
 def test_three_of_a_name(data):
@@ -121,9 +121,31 @@ def test_three_of_a_name(data):
         assert away("b_ball.mp3")[0] == 200
     arch = data / "archive/sounds"
     assert {n: (arch / n).read_bytes() for n in os.listdir(arch)} == {"b_ball.mp3": b"3", "b_ball~2.mp3": b"2", "b_ball~1.mp3": b"1"}
-    assert back("b_ball~1.mp3")[1]["file"] == "b_ball.mp3"             # nobody refers to the name, and it is free
-    assert back("b_ball.mp3")[1]["file"] == "b_ball-2.mp3" and back("b_ball~2.mp3")[1]["file"] == "b_ball-3.mp3"
-    assert os.listdir(arch) == [] and {(data / "sounds" / n).read_bytes() for n in os.listdir(data / "sounds")} == {b"1", b"2", b"3"}
+    for name in ("b_ball~1.mp3", "b_ball.mp3", "b_ball~2.mp3"):
+        assert back(name) == (200, {"ok": True, "file": name, "renamed": False})
+    assert os.listdir(arch) == [] and {n: (data / "sounds" / n).read_bytes() for n in os.listdir(data / "sounds")} == {
+        "b_ball.mp3": b"3", "b_ball~2.mp3": b"2", "b_ball~1.mp3": b"1"}
+
+
+def test_an_older_one_never_steps_on_the_name_of_a_library_file(data):
+    put(data / "sounds/b_ball~1.mp3", b"came back")                  # an older one that is in the library again
+    for content in (b"2", b"3"):
+        put(data / "sounds/b_ball.mp3", content)
+        assert away("b_ball.mp3")[0] == 200
+    assert {n: (data / "archive/sounds" / n).read_bytes() for n in os.listdir(data / "archive/sounds")} == {"b_ball.mp3": b"3", "b_ball~2.mp3": b"2"}
+    assert away("b_ball~1.mp3")[0] == 200 and (data / "archive/sounds/b_ball~1.mp3").read_bytes() == b"came back"
+
+
+def test_what_is_remembered_by_name_is_not_shown_for_another_file(data):
+    """A thumbnail (and an AI original) is found by name and kept while it is newer than the picture."""
+    put(data / "archive/images/b_ball.png")
+    os.utime(data / "archive/images/b_ball.png", (1_700_000_000, 1_700_000_000))
+    put(data / "archive/images/c.png")
+    os.utime(data / "archive/images/c.png", (1_700_000_000, 1_700_000_000))
+    put(data / "images/b_ball.png", b"another")
+    assert back("b_ball.png", "image")[1]["file"] == "b_ball-2.png" and back("c.png", "image")[1]["file"] == "c.png"
+    assert os.path.getmtime(data / "images/b_ball-2.png") > 1_790_000_000         # newer than any thumbnail of that name
+    assert os.path.getmtime(data / "images/c.png") == 1_700_000_000               # its own thumbnail and original still belong to it
 
 
 def test_what_is_no_file_keeps_its_place_in_the_archive(data, tmp_path):
@@ -158,6 +180,17 @@ def test_not_while_a_set_import_may_still_take_its_files_away(data, monkeypatch)
     assert back("b_ball.mp3") == (409, {"error": "Gerade wird ein Set importiert. Versuch es gleich nochmal."})
     assert (data / "archive/sounds/b_ball.mp3").read_bytes() == b"old" and os.listdir(data / "sounds") == []
     monkeypatch.setattr(server, "_committing", {})
+    assert back("b_ball.mp3")[0] == 200
+
+
+def test_not_while_the_sounds_are_normalized(data, monkeypatch):
+    """The batch writes over each file it read, by its name: a sound brought back under that name meanwhile would be lost (gate round 2)."""
+    put(data / "archive/sounds/b_ball.mp3")
+    put(data / "archive/images/b_ball.png")
+    with server._normalize_all_lock:
+        assert back("b_ball.mp3") == (409, {"error": "Die Töne werden gerade angeglichen. Versuch es danach nochmal."})
+        assert back("b_ball.png", "image")[0] == 200
+    assert (data / "archive/sounds/b_ball.mp3").read_bytes() == b"old" and os.listdir(data / "sounds") == []
     assert back("b_ball.mp3")[0] == 200
 
 

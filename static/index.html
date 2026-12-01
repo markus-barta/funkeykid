@@ -2282,7 +2282,8 @@
       <p class="ui-faint ui-fnote" x-text="filesNote()"></p>
 
       <!-- archive (FUNK-134): hear, see, bring back -->
-      <section class="ui-card ui-farch" id="ui-farch" x-show="files.archiveOpen" x-transition.opacity aria-labelledby="farch-h">
+      <section class="ui-card ui-farch" id="ui-farch" x-show="files.archiveOpen" x-transition.opacity aria-labelledby="farch-h"
+               x-effect="if (String(pl.f || '').startsWith('archiv/') && !(files.archiveOpen && archList().includes(pl.f.slice(7)))) plStop()">
         <div class="ui-farch-h">
           <h2 class="ui-ctitle" id="farch-h" x-text="'Archiv' + (files.archive ? ': ' + archCount() : '')"></h2>
           <p class="ui-hint">„Zurückholen“ legt eine Datei wieder in die Bibliothek. Gelöscht wird hier nie etwas.</p>
@@ -4644,7 +4645,7 @@ function funkeykid() {
     },
     filesArchiveToggle() {
       this.files.archiveOpen = !this.files.archiveOpen;
-      if (this.files.archiveOpen) { this.files.archLimit = 100; this._loadArchive(); } else if (String(this.pl.f || '').startsWith('archiv/')) this.plStop();
+      if (this.files.archiveOpen) { this.files.archLimit = 100; this._loadArchive(); }
     },
     _archSeq: 0,
     _okArchive(d) { return this._isObj(d) && Array.isArray(d.sounds) && Array.isArray(d.images); },

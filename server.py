@@ -7083,7 +7083,10 @@ def _archive_one(file_type, filename):
                 break
             except FileExistsError:
                 pass
-            aside = os.path.join(archive_dir, f"{stem}~{n}.{ext}" if dot and stem else f"{filename}~{n}")
+            older = f"{stem}~{n}.{ext}" if dot and stem else f"{filename}~{n}"
+            if os.path.lexists(os.path.join(os.path.dirname(src), older)):
+                continue                                    # a library file's name (one that came back): not another file's
+            aside = os.path.join(archive_dir, older)
             if not stat.S_ISREG(os.lstat(cand).st_mode):    # not one of ours: it stays
                 cand = aside
                 continue
@@ -7115,16 +7118,15 @@ def _unarchive(file_type, filename, dst):
 
 
 def _restore_name(file_type, filename):
-    """The library name for an archived file: its own, or a free one if that is taken (a file, a running job) or if a
-    later file had it, too ("x~1.mp3", see _archive_one): a set or a kept state that refers to x.mp3 means that one."""
+    """The library name for an archived file: its own (as it is in the archive, see _archive_one), or a free one if
+    that is taken: by a file, or by a running job."""
     stem, _, ext = filename.rpartition(".")
-    older = re.fullmatch(r"(.+)~[0-9]+", stem)
     folder, folders = (SOUNDS_DIR, SOUND_DIRS) if file_type == "sound" else (IMAGES_DIR, IMAGE_DIRS)
     taken = os.path.lexists(os.path.join(folder, filename)) or any(
         j.get("filename") == filename and j.get("status") in ("queued", "generating") for j in gen_jobs.values())
-    if not taken and not older and len(filename) <= MEDIA_NAME_MAX:
+    if not taken and len(filename) <= MEDIA_NAME_MAX:
         return filename
-    return _free_media_name(older[1] if older else stem, ext, folders)
+    return _free_media_name(stem, ext, folders)
 
 
 def _restore_one(file_type, filename):
@@ -7147,6 +7149,8 @@ def _restore_one(file_type, filename):
         raise _ArchiveError(404, f"Im Archiv gibt es diese Datei nicht mehr: {filename}")
     if _committing:         # an import that fails takes the files away that it wrote, by their names: never this one
         raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
+    if file_type == "sound" and _normalize_all_lock.locked():       # it writes over the files it read, by their names
+        raise _ArchiveError(409, "Die Töne werden gerade angeglichen. Versuch es danach nochmal.")
     folder = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR
     name = None
     try:
@@ -7161,6 +7165,8 @@ def _restore_one(file_type, filename):
         print(f"[archive] {filename} not brought back: {e}", flush=True)
         raise _ArchiveError(507, "Zurückholen fehlgeschlagen; die Datei ist noch im Archiv") from e
     try:
+        if name != filename:            # what is remembered by name (thumbnail, AI original) is another file's: this one is newer
+            os.utime(os.path.join(folder, name))
         os.unlink(src)
     except OSError as e:
         print(f"[archive] {filename} is back as {name} and still in the archive: {e}", flush=True)

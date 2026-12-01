@@ -334,6 +334,31 @@ def test_an_unreadable_wish_moves_nothing(data, body):
     assert st == 400 and r["error"] and files(data, "sounds") == ["a.mp3"] and files(data, "archive/sounds") == []
 
 
+def test_a_file_that_came_in_without_a_request_is_noted_when_it_leaves(data, monkeypatch):
+    """A fill run put it on the word (no request), the page takes it off: its undo may want it back."""
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    server.settings["sets"] = entry("")
+    put(data, "fill.mp3")
+    many(["x.mp3"])
+    server.settings["sets"]["s"]["letters"]["A"]["entries"][0]["tracks"]["DE"]["file"] = "fill.mp3"
+
+    async def go():
+        async with TestClient(TestServer(server.create_app())) as c:
+            return (await c.delete("/api/sets/s/letters/A/entries/id/e1")).status
+    assert asyncio.run(go()) == 200
+    assert many(["fill.mp3"])[1]["kept"] == {"left": 1}
+
+
+def test_the_largest_batch_can_be_undone(data):
+    names = [f"{i:04}" + "ä" * 120 + ".mp3" for i in range(server.ARCHIVE_MANY_MAX)]       # 248 bytes: a name may have 255
+    for n in names:
+        put(data, n)
+    st, r = many(names)
+    assert (st, r["n"]) == (200, len(names))
+    st, u = call(("/api/archive/restore/many", json.dumps({"type": "sound", "files": r["archived"]}, ensure_ascii=False).encode()))[0]
+    assert (st, u["n"]) == (200, len(names)) and len(files(data, "sounds")) == len(names)
+
+
 def test_too_many(data):
     assert many([f"{i}.mp3" for i in range(server.ARCHIVE_MANY_MAX + 1)])[0] == 400
 

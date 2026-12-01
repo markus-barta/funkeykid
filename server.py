@@ -818,7 +818,7 @@ async def _save_errors(request, handler):
         return _refused(e)
 
 
-_refs_seen = None       # what the sets and key maps referred to when a page last changed something (FUNK-137)
+_refs_seen = None       # what the sets and key maps referred to at the last look (FUNK-137)
 _refs_left = {}         # name → when it was seen to be referred to no more (time.monotonic)
 
 
@@ -837,8 +837,7 @@ def _note_refs():
 async def _note_changes(request, handler):
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return await handler(request)
-    if _refs_seen is None:
-        _note_refs()
+    _note_refs()            # also what came in without a request: a file a job or a fill run put on a word
     try:
         return await handler(request)
     finally:
@@ -7157,7 +7156,7 @@ def _archive_not_now(file_type):
 
 ARCHIVE_NEW_S = 3600        # a file younger than this may be one that is not saved on a word or a key yet
 ARCHIVE_LEFT_S = 600        # one that was in use until now may come back with a page's "Rückgängig"
-ARCHIVE_MANY_MAX = 5000
+ARCHIVE_MANY_MAX = 1000     # its undo, with the names, stays below the 1 MiB a request may have
 ARCHIVE_STEP = 20           # files between two looks at what is used (other requests are answered in between)
 
 

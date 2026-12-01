@@ -4863,7 +4863,7 @@ function funkeykid() {
     _okMany(d) { return Number.isInteger(d.n) && Array.isArray(d.archived) && this._isObj(d.kept); },
     async fileArchiveMany() {
       if (this.files.manyBusy || !this.fileManyN()) return;
-      const kind = this.files.kind, type = kind === 'sounds' ? 'sound' : 'image', filenames = this.fileListAll().slice(0, 5000), q = this.files.q.trim();
+      const kind = this.files.kind, type = kind === 'sounds' ? 'sound' : 'image', filenames = this.fileListAll().slice(0, 1000), q = this.files.q.trim();
       const ok = { ok: d => this._okMany(d) }, where = () => [this.tab, this.files.kind, this.files.use, this.files.q.trim()].join('|'), here = where();
       this.files.manyBusy = 'archive';
       try {
@@ -4891,7 +4891,7 @@ function funkeykid() {
       if (this.files.manyBusy || !u) return;
       this.files.manyBusy = 'undo';
       try {
-        const r = await this._call('/api/archive/restore/many', { method: 'POST', json: { type: u.kind === 'sounds' ? 'sound' : 'image', files: u.files } },
+        const r = await this._call('/api/archive/restore/many', { method: 'POST', json: { type: u.kind === 'sounds' ? 'sound' : 'image', files: u.files.map(f => f.file === f.name ? { name: f.name, id: f.id } : f) } },
           { ms: 60000, ok: d => Number.isInteger(d.n) && Number.isInteger(d.renamed) && Number.isInteger(d.failed) });
         if (!r.ok) {
           this.showToast(this._callErr('Nicht zurückgeholt', r), 'error');

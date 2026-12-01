@@ -163,13 +163,15 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "set_imports", {})
     monkeypatch.setattr(server, "gen_jobs", {})
     monkeypatch.setattr(server, "keyboard", None)
+    monkeypatch.setattr(server, "fill_run", None)
     monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     for busy in ("stop_all_sounds", "handle_key"):
         monkeypatch.setattr(server, busy, lambda *a, **kw: None)
     settings = {"active_set": "s", "sets": {"s": {"name": "S", "letters": {"B": {"entries": [
         {"id": "ballid01", "word": "Ball", "image": "", "enabled": True, "tracks": {}}]}}, "numbers": {}},
-        "t": {"name": "T", "letters": {}, "numbers": {}}}}
+        "t": {"name": "T", "letters": {}, "numbers": {}}},
+        "voice_languages": {"de": {"voice_id": "v" * 20, "voice_name": "V", "model": next(iter(server.TTS_MODELS))}}}
     monkeypatch.setattr(server, "settings", settings)
     return settings
 
@@ -201,12 +203,19 @@ def body_routes():
 
 @pytest.mark.parametrize("method,path", sorted(set(body_routes())))
 @pytest.mark.parametrize("body", [b"{", b"[]", b'"x"', b"\xff"])
-def test_a_body_nobody_can_read_is_refused_in_german(st, method, path, body):
+def test_a_body_nobody_can_read_is_refused_in_german(st, monkeypatch, method, path, body):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "lab")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "lab")
+    paid = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: paid.append(a) or (_ for _ in ()).throw(OSError("lab")))
+    monkeypatch.setattr(server, "_job_start", lambda *a: paid.append(a))
     for part, value in PARTS.items():
         path = re.sub(r"\{%s(:[^}]*)?\}" % part, value, path)
     assert "{" not in path
     status, out = ask(method, path, data=body, headers={"Content-Type": "application/json"})
-    assert status < 500 or "Schlüssel" in out["error"], (method, path, status, out)
+    assert status < 500 and not paid and not server.gen_jobs and server.fill_run is None, (method, path, status, out)
+    if path.startswith(("/api/generate", "/api/suggest", "/api/voices/test")) or path.endswith("/fill-voices"):
+        assert (status, out["error"]) == (400, server._BAD_REQUEST)
     if status >= 400:
         assert wrong(out["error"]) is None, (method, path, out)
 

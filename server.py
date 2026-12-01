@@ -6147,10 +6147,9 @@ async def api_voice_test(request):
     """Body {lang, voice_id?, voice_name?, model?}: a few hard words ("Bär. Eis. Ball.") in that voice, so the
     parent hears it before anything is made in bulk. Cached per voice, model and language: free again."""
     try:
-        data = await request.json()
-    except Exception:
-        data = {}
-    data = data if isinstance(data, dict) else {}
+        data = await _json_object(request)
+    except ValueError as e:
+        return _refused(e)                              # never a paid test for a request nobody can read
     lang = str(data.get("lang") or "de").lower()
     if lang not in (settings.get("voice_languages") or {}):
         return web.json_response({"error": "Unbekannte Sprache"}, status=404)
@@ -6651,13 +6650,13 @@ async def api_fill_start(request):
     global fill_run
     set_id = request.match_info["set_id"]
     try:
-        data = await request.json()
-    except Exception:
-        data = {}
-    kind = str((data if isinstance(data, dict) else {}).get("kind") or "DE").upper()
+        data = await _json_object(request, optional=True)
+    except ValueError as e:
+        return _refused(e)                              # never a paid run for a request nobody can read
+    kind = str(data.get("kind") or "DE").upper()
     if kind not in FILL_KINDS:
         return web.json_response({"error": f"Nur diese Stimmen: {', '.join(FILL_KINDS)}"}, status=400)
-    mode = str((data if isinstance(data, dict) else {}).get("mode") or "missing")
+    mode = str(data.get("mode") or "missing")
     if mode not in FILL_MODES:
         return web.json_response({"error": "Unbekannte Art"}, status=400)
     sets = settings.get("sets", {})

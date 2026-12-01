@@ -35,6 +35,7 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_refs_left", {})
     monkeypatch.setattr(server, "_forgotten_open", set())
     monkeypatch.setattr(server, "_heard", None)
+    monkeypatch.setattr(server, "_pressed_at", float("-inf"))
     monkeypatch.setattr(server, "_sequences", {})
     return d
 
@@ -159,6 +160,19 @@ def test_not_while_a_set_is_uploaded_or_a_quiz_runs(data, monkeypatch):
     monkeypatch.setattr(server, "quiz_engine", Quiz())
     st, r = many(["a.mp3"])
     assert st == 409 and "Quiz" in r["error"] and files(data, "sounds") == ["a.mp3"]
+
+
+def test_not_right_after_a_key(data, monkeypatch):
+    monkeypatch.setattr(server, "startup_time", 0)
+    monkeypatch.setattr(server, "_run_keymap_action", lambda *a: None)
+    monkeypatch.setattr(server, "_handle_builtin", lambda *a: None)
+    put(data, "a.mp3")
+    server.handle_key("F9", virtual=True)
+    st, r = many(["a.mp3"])
+    assert st == 409 and "gespielt" in r["error"] and files(data, "sounds") == ["a.mp3"]
+    now = time.monotonic()
+    monkeypatch.setattr(server.time, "monotonic", lambda: now + server.PLAYING_S + 1)
+    assert many(["a.mp3"])[1]["n"] == 1
 
 
 def test_what_a_previewed_import_needs_stays(data, monkeypatch):
@@ -440,7 +454,8 @@ def test_what_a_sequence_still_has_to_play_stays(data, monkeypatch):
 
         def terminate(self):
             pass
-    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: None)
+    starting = []
+    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: starting.extend(server._sequences.values()))
     monkeypatch.setattr(server.subprocess, "Popen", lambda *a, **k: Proc())
     put(data, "one.mp3"), put(data, "two.mp3"), put(data, "three.mp3")
     server.play_sound_sequence([(str(data / "sounds/one.mp3"), 100), str(data / "sounds/two.mp3")], gap_ms=0, on_done=ended.set)
@@ -450,7 +465,25 @@ def test_what_a_sequence_still_has_to_play_stays(data, monkeypatch):
     finally:
         go.set()
     assert ended.wait(5) and server._sequences == {}
+    assert [os.path.basename(p) for p in starting[0]] == ["one.mp3", "two.mp3"]         # while it starts, too
     assert many(["one.mp3", "two.mp3"])[1]["n"] == 2
+
+
+def test_a_sequence_that_does_not_start_holds_nothing(data, monkeypatch):
+    server.play_sound_sequence([])
+    assert server._sequences == {}
+
+    class NoThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(server.threading, "Thread", NoThread)
+    with pytest.raises(RuntimeError):
+        server.play_sound_sequence(["x.mp3"])
+    assert server._sequences == {}
 
 
 @pytest.mark.parametrize("kind,folders", [("sound", "SOUND_DIRS"), ("image", "IMAGE_DIRS")])

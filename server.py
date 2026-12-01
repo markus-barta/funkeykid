@@ -1072,7 +1072,7 @@ def stop_all_sounds():
     return gen
 
 
-_sequences = {}         # generation → the files of a sequence that still plays: the next ones are opened later (FUNK-137)
+_sequences = {}         # a sequence that starts or plays → its files: some are opened later (FUNK-137)
 
 
 def play_sound_sequence(paths, gap_ms=120, on_done=None):
@@ -1087,8 +1087,6 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
     `on_done()` (FUNK-39) is called once when the sequence has ended, however it
     ended: played through, failed, or cut short by stop_all_sounds or a newer sound.
     """
-    # the generation comes with the stop, atomically: two sequences started at once never share one
-    gen = stop_all_sounds()
     # Normalize to list of (path, vol_pct) tuples
     norm = []
     for p in paths or ():
@@ -1096,7 +1094,20 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
             norm.append((p[0], int(p[1]) if len(p) > 1 else 100))
         else:
             norm.append((p, 100))
+    me = object()
+    _sequences[me] = [str(p) for p, _ in norm]          # from now on, until it has ended or could not start
+    try:
+        _start_sequence(me, norm, gap_ms, on_done)
+    except BaseException:
+        _sequences.pop(me, None)
+        raise
+
+
+def _start_sequence(me, norm, gap_ms, on_done):
+    # the generation comes with the stop, atomically: two sequences started at once never share one
+    gen = stop_all_sounds()
     if not norm:
+        _sequences.pop(me, None)
         if on_done:
             threading.Thread(target=on_done, daemon=True).start()
         return
@@ -1143,14 +1154,13 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
                 if i < len(file_list) - 1 and gap_ms > 0:
                     time.sleep(gap_ms / 1000.0)
         finally:
-            _sequences.pop(gen, None)
+            _sequences.pop(me, None)
             if on_done:
                 try:
                     on_done()
                 except Exception as e:
                     print(f"[sound] on_done error: {e}", flush=True)
 
-    _sequences[gen] = [str(p) for p, _ in norm]
     threading.Thread(target=_runner, args=(norm,), daemon=True).start()
 
 
@@ -1385,15 +1395,20 @@ def _resolve_press(key_name, raw_key, mods=(), without=None, pid=None):
     return kid, matched, action, aliases.get(kid)
 
 
+_pressed_at = float("-inf")     # the last press (time.monotonic): for a moment it holds the files it found (FUNK-137)
+
+
 def handle_key(key_name, raw_key=None, mods=(), virtual=False):
     """Handle a key press: a key-map entry wins (FUNK-62), else the built-in behaviour.
 
     ``virtual`` presses (test keyboard, /api/press) behave the same, but never
     confirm a guessed key code: only the real keyboard can do that (FUNK-63).
     """
+    global _pressed_at
     raw_key = raw_key or key_name
     if time.time() - startup_time < STARTUP_GRACE_SECONDS:
         return
+    _pressed_at = time.monotonic()
     pid = _keymap_profile()                # the profile this press belongs to
     kid, matched, action, code = _resolve_press(key_name, raw_key, mods, pid=pid)
     has_content = bool(get_enabled_entries(key_name)) if action is None and len(key_name) <= 2 else False
@@ -7210,6 +7225,7 @@ def _archive_not_now(file_type):
 
 ARCHIVE_NEW_S = 3600        # a file younger than this may be one that is not saved on a word or a key yet
 ARCHIVE_LEFT_S = 600        # one that was in use until now may come back with a page's "Rückgängig"
+PLAYING_S = 15
 ARCHIVE_MANY_MAX = 1000     # its undo, with the names, stays below the 1 MiB a request may have
 ARCHIVE_STEP = 20           # files between two looks at what is used (other requests are answered in between)
 
@@ -7223,6 +7239,8 @@ def _archive_stays(file_type):
     _archive_not_now(file_type)
     if _uploading:          # what that set needs is being looked up
         raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
+    if time.monotonic() - _pressed_at < PLAYING_S:
+        raise _ArchiveError(409, "Gerade wird gespielt. Versuch es gleich nochmal.")
     if quiz_engine.active:  # its question keeps the files it began with
         raise _ArchiveError(409, "Gerade läuft ein Quiz. Versuch es danach nochmal.")
     _note_refs()

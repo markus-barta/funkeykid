@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T16:21:47Z",
+  "generated_at": "2026-12-01T17:44:48Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201162143.0.0.json",
+        "source": "release-notes/261201174445.0.0.json",
+        "snapshot_sha256": "1019574a7bbb668c2103b3cbba65a1bce35928aaaeaa9c3cf81ba578501e1482",
+        "captured_at": "2026-12-01T17:44:45Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-140",
+            "pill_en": "Words where needed",
+            "pill_de": "Wörter wo nötig",
+            "benefit_en": "Parents see which often pressed letters have few words and open them with one tap.",
+            "benefit_de": "Eltern sehen, welche oft gedrückten Buchstaben wenige Wörter haben, und öffnen sie mit einem Tipp.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Words where needed",
+        "intro": ""
+      },
+      "version": "261201174445.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 76,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T17:44:45Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Words where needed",
+      "tickets": [
+        "FUNK-140"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201162143.0.0:release-notes/261201162143.0.0.json",
         "snapshot_sha256": "fa6ea6acb5f38c0aecf7a676bbc2b53c2375e68b77c143400c5a05c778a4fb8c",
         "captured_at": "2026-12-01T16:21:43Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201162143.0.0",
-      "tag": "",
+      "tag": "v261201162143.0.0",
       "release_channel": "stable",
       "release_sequence": 75,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T16:21:43Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T16:23:32Z",
       "published_at": null,
-      "headline": "Place kept",
+      "headline": "FUNK-139 place kept across a restart",
       "tickets": [
         "FUNK-139"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "670799eb23a287d1daa9dfdc6a82127d4584e818",
+          "subject": "FUNK-139: after a restart the keys go on where they were, and Nochmal still repeats (#83)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-139"
+          ],
+          "at": "2026-12-01T17:23:22+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-139",
+              "pill_en": "Place kept",
+              "pill_de": "Stand bleibt erhalten",
+              "benefit_en": "After an update Enter repeats the word heard last, and each letter goes on where it was",
+              "benefit_de": "Nach einem Update wiederholt Enter das zuletzt Gehörte, und jeder Buchstabe macht dort weiter, wo er war",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "670799eb23a287d1daa9dfdc6a82127d4584e818",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/670799eb23a287d1daa9dfdc6a82127d4584e818",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5595,7 +5667,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201162143.0.0",
+    "base_version": "261201174445.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

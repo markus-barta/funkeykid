@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T06:27:32Z",
+  "generated_at": "2026-12-01T08:27:39Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201062729.0.0.json",
+        "source": "release-notes/261201082736.0.0.json",
+        "snapshot_sha256": "c62f9bd01190914957f7ec0e596247af4169b9ed058a4487c99ded3d51ab52ef",
+        "captured_at": "2026-12-01T08:27:36Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-135",
+            "pill_en": "Sounds for keys",
+            "pill_de": "Töne für Tasten",
+            "benefit_en": "The scissors key gets its sound in a few clicks: from the library, uploaded or made by the AI.",
+            "benefit_de": "Die Scheren-Taste bekommt ihren Ton mit wenigen Klicks: aus der Bibliothek, hochgeladen oder von der KI.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Sounds for keys",
+        "intro": ""
+      },
+      "version": "261201082736.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 71,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T08:27:36Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Sounds for keys",
+      "tickets": [
+        "FUNK-135"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201062729.0.0:release-notes/261201062729.0.0.json",
         "snapshot_sha256": "f4663217e9f110f7c0e62484fe88611b6f434dde1f5aa66eae630209308b0b66",
         "captured_at": "2026-12-01T06:27:29Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201062729.0.0",
-      "tag": "",
+      "tag": "v261201062729.0.0",
       "release_channel": "stable",
       "release_sequence": 70,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T06:27:29Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T06:28:43Z",
       "published_at": null,
       "headline": "Back from archive",
       "tickets": [
         "FUNK-134"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "8d0b3b9fa731446604604db0ed91f9b98178f665",
+          "subject": "feat: archived files can be heard, seen and brought back (FUNK-134) (#78)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-134"
+          ],
+          "at": "2026-12-01T07:28:38+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-134",
+              "pill_en": "Back from archive",
+              "pill_de": "Archiv mit Rückweg",
+              "benefit_en": "Archived sounds and pictures can be heard, seen and brought back.",
+              "benefit_de": "Archivierte Töne und Bilder lassen sich anhören, ansehen und zurückholen.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "8d0b3b9fa731446604604db0ed91f9b98178f665",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/8d0b3b9fa731446604604db0ed91f9b98178f665",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5141,7 +5213,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201062729.0.0",
+    "base_version": "261201082736.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

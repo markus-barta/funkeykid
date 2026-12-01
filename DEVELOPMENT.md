@@ -223,6 +223,11 @@ Every key of the kids' keyboard can do something. The pure logic is in `keymap.p
 - **Virtual press:** `POST /api/press/{id}` presses a key by id, exactly like the keyboard. `?dry=1` only resolves it, so you can check a mapping without a sound; `&without=<id>` then leaves one entry out (what a reset would leave). The virtual test keyboard (`/api/test/{letter}`) goes through the same path, via the inverse layout.
 - **Shift** cannot be mapped (`LEFTSHIFT`, `RIGHTSHIFT`): Shift + digit is the favourite shortcut.
 
+- **A key's sound (FUNK-135).** The panel of the chosen key takes a file from the library sheet (`lib.key`), an upload, or a sound made by the AI (`kmGenStart`: `/api/generate/track`
+  kind FX without a target, 3 s, `taste_<name>_fx.mp3`; the special keys have a prepared sentence, `kmGenIdeas`). `kmGens` holds one per keyboard and key; a start has an id (FUNK-130), its job
+  is found by it (`_kmGenSee`: events and the job list). The result is taken into the panel and heard if the key is still the chosen one and starting it was the newest act there (`_kmRev`); else it waits there
+  ("Neu: …", "Nehmen") and lies in the library. Nothing is assigned before "Speichern".
+
 ### Keyboard profiles (FUNK-63)
 
 A profile describes what a keyboard looks like and what each key sends. The UI draws the keyboard from it, so a custom keyboard is a key list, not a picture. The pure logic is in `profiles.py`, with tests in `tests/test_profiles.py`.

@@ -33,6 +33,9 @@
       .fk-kbcols > aside { grid-column: 2; grid-row: 1 / span 2; }
     }
     .fk-try { padding: 28px 32px 32px; }
+    .fk-kmmedia { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .fk-kmfile { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13.5px; } .fk-kmfile > .ui-trunc { flex: 1; min-width: 0; }
+    .fk-kmgen { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--ui-line2); border-radius: 14px; }
     @media (max-width: 639px) { .fk-try, .fk-kbpage .ui-card > .card-body { padding: 16px; } }
     @media (max-width: 639px) { .kbd.fk-wide-only { display: none; } }   /* keyboard hints: not on phones */
     .fk-testkb .kbd-key { background: #2a323c; border: 1px solid #3a4452; }
@@ -1494,7 +1497,7 @@
                 </table>
               </div>
               <div class="text-sm opacity-60 py-3 text-center" x-show="dash && !dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch ' + (dashR()?.keys ? 'kein Buchstabe und keine Ziffer gezählt.' : 'keine Taste gedrückt.')"></div>
-              <p class="ui-hint" x-show="kmSilent().length">Gedrückt, aber ohne eigene Wirkung: <span x-text="kmSilentLine()"></span>. <button type="button" class="ui-link" @click="go('test')">Funktion vergeben</button></p>
+              <p class="ui-hint" x-show="kmSilent().length">Gedrückt, aber ohne eigene Wirkung: <span x-text="kmSilentLine()"></span>. <button type="button" class="ui-link" @click="kmSilentGo()">Funktion vergeben</button></p>
             </div>
           </div>
 
@@ -1755,7 +1758,8 @@
           </div>
 
           <!-- Selected key -->
-          <aside id="kb-panel" class="ui-card" :class="!kmSel && !kbSelSlot && 'is-empty'" aria-label="Ausgewählte Taste">
+          <aside id="kb-panel" class="ui-card" :class="!kmSel && !kbSelSlot && 'is-empty'" aria-label="Ausgewählte Taste"
+                 x-effect="if (String(pl.f || '').startsWith('taste/') && !kmPlShown()) plStop()">
             <div class="card-body p-4 gap-3">
               <p class="text-sm opacity-70" x-show="!kmSel && !kbSelSlot">Noch keine Taste ausgewählt. Tipp eine Taste im Bild an oder drück sie im Lernmodus.</p>
               <div class="flex gap-3 items-center" x-show="kmSel || kbSelSlot">
@@ -1800,26 +1804,54 @@
                     <template x-for="fid in Object.keys(km.functions || {})" :key="fid"><option :value="fid" x-text="km.functions[fid]"></option></template>
                   </select>
                 </label>
-                <div class="flex flex-wrap gap-3 items-end" x-show="kmEdit.action === 'sound' || kmEdit.action === 'imgsound'">
-                  <label class="form-control">
-                    <span class="label-text">Geräusch (aus »Dateien«)</span>
-                    <select class="ui-inp sm max-w-xs" x-model="kmEdit.file">
-                      <template x-for="f in sounds" :key="f"><option :value="f" x-text="f"></option></template>
-                    </select>
-                  </label>
+                <!-- FUNK-135: the key's sound: listen, search, upload, or made by the AI -->
+                <div class="fk-kmmedia" x-show="kmEdit.action === 'sound' || kmEdit.action === 'imgsound'">
+                  <div class="fk-kmfile">
+                    <button type="button" class="ui-pbtn" :disabled="!kmEdit.file" :class="kmEdit.file && pl.f === 'taste/' + kmEdit.file && 'on'" @click="kmPlay(kmEdit.file)"
+                            :aria-label="(pl.f === 'taste/' + kmEdit.file ? 'Stopp: ' : 'Anhören: ') + (kmEdit.file || 'kein Ton gewählt')"><span x-html="kmEdit.file && pl.f === 'taste/' + kmEdit.file ? ui.ic.pause : ui.ic.play"></span></button>
+                    <span class="ui-trunc" :class="!kmEdit.file && 'ui-faint'" x-text="kmEdit.file || 'Noch kein Ton gewählt'" :title="kmEdit.file"></span>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" class="ui-btn sm ui-btn-line" @click="kmLib('FX')"><span x-html="ui.ic.folder" aria-hidden="true"></span>Bibliothek</button>
+                    <label class="ui-btn sm ui-btn-line" style="cursor:pointer"><span x-html="ui.ic.upload" aria-hidden="true"></span>Hochladen
+                      <input type="file" class="ui-sr" accept=".mp3,.wav,.ogg" @click="_kmUpFor = { id: kmSel, profile: kmSelProfile }" @change="kmUpload($event, 'file')" aria-label="Ton für diese Taste hochladen"></label>
+                    <button type="button" class="ui-btn sm ui-btn-line" @click="kmGenOpen = !kmGenOpen" :aria-expanded="kmGenOpen ? 'true' : 'false'" aria-controls="km-gen"><span x-html="ui.ic.sparkle" aria-hidden="true"></span>Erzeugen</button>
+                  </div>
+                  <div id="km-gen" class="fk-kmgen" x-show="kmGenOpen || kmGen()">
+                    <div x-show="kmGenOpen">
+                      <label for="km-gen-text" class="label-text">Was soll man hören?</label>
+                      <textarea id="km-gen-text" class="ui-inp" rows="2" maxlength="300" x-model="kmGenText" placeholder="z. B. eine Fahrradklingel, zweimal" :disabled="kmGenBusy()"></textarea>
+                      <div class="flex flex-wrap items-center gap-2 mt-2">
+                        <button type="button" class="ui-btn sm ui-btn-pri" @click="kmGenStart()" :disabled="kmGenBusy() || !kmGenText.trim()" x-text="kmGen()?.err || kmGen()?.file ? 'Nochmal erzeugen' : 'Geräusch erzeugen'"></button>
+                        <span class="text-xs opacity-60">mit ElevenLabs, 3 Sekunden</span>
+                      </div>
+                    </div>
+                    <div role="status" aria-live="polite">
+                      <div class="fk-kmfile" x-show="kmGenBusy()"><span class="ui-ring sm" aria-hidden="true"></span><span class="text-sm" x-text="'Geräusch wird erzeugt … ' + (kmGen() ? Math.max(0, Math.floor((clockNow - kmGen().t0) / 1000)) + ' s' : '')"></span></div>
+                      <div class="text-sm text-error" x-show="!kmGenBusy() && kmGen()?.err" x-text="'Nicht erzeugt: ' + (kmGen()?.err || '')"></div>
+                    </div>
+                    <div class="fk-kmfile" x-show="!kmGenBusy() && kmGen()?.file">
+                      <button type="button" class="ui-pbtn" :class="kmGen()?.file && pl.f === 'taste/' + kmGen().file && 'on'" @click="kmPlay(kmGen()?.file)" :aria-label="(pl.f === 'taste/' + kmGen()?.file ? 'Stopp: ' : 'Anhören: ') + (kmGen()?.file || '')"><span x-html="kmGen()?.file && pl.f === 'taste/' + kmGen().file ? ui.ic.pause : ui.ic.play"></span></button>
+                      <span class="ui-trunc" x-text="'Neu: ' + (kmGen()?.file || '')" :title="kmGen()?.file"></span>
+                      <button type="button" class="ui-btn xs ui-btn-soft" @click="kmGenTake()">Nehmen</button>
+                    </div>
+                  </div>
                   <label class="form-control w-40">
                     <span class="label-text">Lautstärke <span x-text="kmEdit.volume + '%'"></span></span>
                     <input type="range" class="range range-xs range-primary" min="10" max="200" step="10" x-model.number="kmEdit.volume">
                   </label>
                 </div>
-                <div class="flex flex-wrap gap-3 items-end" x-show="kmEdit.action === 'imgsound'">
-                  <label class="form-control">
-                    <span class="label-text">Bild auf dem Pixoo</span>
-                    <select class="ui-inp sm max-w-xs" x-model="kmEdit.image">
-                      <template x-for="f in images" :key="f"><option :value="f" x-text="f"></option></template>
-                    </select>
-                  </label>
-                  <img :src="kmEdit.image ? '/images/' + kmEdit.image : ''" x-show="kmEdit.image" class="img-preview" style="width:64px;height:64px" alt="">
+                <div class="fk-kmmedia" x-show="kmEdit.action === 'imgsound'">
+                  <span class="label-text">Bild auf dem Pixoo</span>
+                  <div class="fk-kmfile">
+                    <img :src="kmEdit.image ? thumb(kmEdit.image, 160) : ''" x-show="kmEdit.image" class="img-preview" style="width:64px;height:64px;flex:none" alt="">
+                    <span class="ui-trunc" :class="!kmEdit.image && 'ui-faint'" x-text="kmEdit.image || 'Noch kein Bild gewählt'" :title="kmEdit.image"></span>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" class="ui-btn sm ui-btn-line" @click="kmLib('IMG')"><span x-html="ui.ic.folder" aria-hidden="true"></span>Bibliothek</button>
+                    <label class="ui-btn sm ui-btn-line" style="cursor:pointer"><span x-html="ui.ic.upload" aria-hidden="true"></span>Hochladen
+                      <input type="file" class="ui-sr" accept=".png,.jpg,.jpeg,.gif" @click="_kmUpFor = { id: kmSel, profile: kmSelProfile }" @change="kmUpload($event, 'image')" aria-label="Bild für diese Taste hochladen"></label>
+                  </div>
                   <label class="form-control">
                     <span class="label-text">Wort (optional)</span>
                     <input type="text" maxlength="24" class="input input-bordered input-sm w-40" x-model="kmEdit.word">
@@ -1828,6 +1860,7 @@
                 <div class="flex flex-wrap gap-2">
                   <button type="button" class="ui-btn sm ui-btn-pri" @click="kmSave()">Speichern</button>
                   <button type="button" class="ui-btn sm ui-btn-line" @click="kmTry()">Ausprobieren</button>
+                  <span class="text-xs self-center" style="color:var(--ui-warn)" x-show="kmSel && _kmEdited()" x-text="_kmSaving[kmSel] > 0 ? 'Speichert …' : 'Noch nicht gespeichert'"></span>
                 </div>
                 <p class="text-xs opacity-60" x-text="'Gilt für »' + (km.profile_name || '') + '« in allen Sets.'"></p>
               </div>
@@ -3221,7 +3254,7 @@
     <template x-if="lib">
       <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="libTitle">
         <div class="ui-sheet-h">
-          <h2 id="libTitle" x-text="(lib.kind === 'IMG' ? 'Bild' : kindName(lib.kind)) + ' aus der Bibliothek'"></h2>
+          <h2 id="libTitle" x-text="(lib.kind === 'IMG' ? 'Bild' : lib.key ? 'Ton' : kindName(lib.kind)) + ' aus der Bibliothek'"></h2>
           <button type="button" class="ui-ibtn" @click="libClose()" aria-label="Schließen"><span x-html="ui.ic.x"></span></button>
         </div>
         <div style="padding:12px 18px 0"><input class="ui-inp" x-model="lib.q" placeholder="Suchen …" aria-label="Suchen" x-init="$nextTick(() => $el.focus())"></div>
@@ -3963,6 +3996,12 @@ function funkeykid() {
       this.kmSel = id;
       const prof = this.kmSelProfile = this.km.profile;
       this.kmEdit = this._kmForm(id);
+      this._kmAct('file'); this._kmAct('image');
+      if (this._kmGenFor !== prof + '|' + id) {                // another key: its own sentence
+        this._kmGenFor = prof + '|' + id;
+        this.kmGenText = this.kmGen()?.text || this.kmGenIdeas[this.kbFindKey(id)?.icon] || '';
+        this.kmGenOpen = !!this.kmGen();
+      }
       this._kmBase = JSON.stringify(this._kmBody(this.kmEdit));
       this.kmSelDefault = '';
       const n = this._probeN = (this._probeN || 0) + 1;    // only the newest probe shows its answer
@@ -3978,7 +4017,7 @@ function funkeykid() {
     _kmForm(id) {
       const a = (this.km.map || {})[id];
       return Object.assign(
-        { action: 'default', letter: 'A', func: 'volup', file: (this.sounds || [])[0] || '', image: (this.images || [])[0] || '', word: '', volume: 100 },
+        { action: 'default', letter: 'A', func: 'volup', file: '', image: '', word: '', volume: 100 },
         a ? JSON.parse(JSON.stringify(a)) : {});
     },
     _kmBody(e) {                             // what an edit saves; null: no assignment of its own
@@ -4028,6 +4067,8 @@ function funkeykid() {
       const id = this.kmSel;
       if (!id || !this.kmSelValid()) return;
       const e = JSON.parse(JSON.stringify(this.kmEdit)), profile = this.km.profile;
+      const lacks = (e.action === 'sound' || e.action === 'imgsound') && !e.file ? 'einen Ton' : e.action === 'imgsound' && !e.image ? 'ein Bild' : '';
+      if (lacks) { this.showToast('Wähle zuerst ' + lacks, 'error'); return; }
       const body = this._kmBody(e), opts = body ? { method: 'PUT', json: body } : { method: 'DELETE' };
       const sent = this._kmBase = JSON.stringify(body), key = this.kbSelKey(), n = ++this._kmSendN;
       this._kmSaving[id] = (this._kmSaving[id] || 0) + 1;
@@ -4042,6 +4083,116 @@ function funkeykid() {
         }
         if (data) this.showToast('Taste ' + id + ': ' + (e.action === 'default' ? 'wieder Standard' : (data.describe || {})[id]));
       });
+    },
+    // ── FUNK-135: a key's sound ──
+    kmGenOpen: false, kmGenText: '', kmGens: {}, _kmGenFor: '', _jobsTick: 0, _kmUpFor: null,
+    kmGenIdeas: { cut: 'Eine Schere schneidet Papier: schnipp, schnapp', copy: 'Ein Kopierer summt und wirft ein Blatt aus',
+                  paste: 'Klebeband wird von der Rolle abgezogen', globe: 'Zauberhaftes Glitzern, wie ein Flug um die Welt',
+                  search: 'Eine Lupe sucht: geheimnisvolles Huschen, dann ein helles Ping', screen: 'Ein alter Fernseher geht an: plopp und Rauschen' },
+    kmPlay(f) { this.plToggle('taste/' + f, this.kmEdit.volume, '/sounds/' + encodeURIComponent(f)); },
+    kmLib(k) {
+      if (!this.kmSel || !this.kmSelValid()) return;
+      this.plStop();
+      this._libReturn = document.activeElement;
+      this.lib = { kind: k, q: '', key: { id: this.kmSel, profile: this.kmSelProfile } };
+      this._refreshLists();
+    },
+    // the newest act counts: choosing, starting an upload or a generation, selecting the key again (another page's map, too)
+    _kmRev: { file: 0, image: 0 },
+    _kmAct(field) { return ++this._kmRev[field]; },
+    _kmHere(g) { return this.kmSel === g.id && this.kmSelProfile === g.profile && this.km.profile === g.profile; },
+    async kmUpload(ev, field) {
+      const file = ev.target.files && ev.target.files[0], g = this._kmUpFor || { id: this.kmSel, profile: this.kmSelProfile };
+      ev.target.value = '';
+      this._kmUpFor = null;
+      if (!file || !g.id) return;
+      g.rev = this._kmHere(g) ? this._kmAct(field) : 0;        // another key by now (learn mode): the file goes to the library
+      const form = new FormData();
+      form.append('file', file);
+      this.showToast('Lädt hoch …');
+      const a = await this._uploadCall(field === 'image' ? 'images' : 'sounds', form);
+      if (!a.ok) return;
+      this._refreshLists();
+      if (!g.rev || !this._kmHere(g) || this._kmRev[field] !== g.rev) { this.showToast(`Hochgeladen als ${a.d.file}: liegt in der Bibliothek`); return; }   // a newer choice wins
+      this.kmEdit[field] = a.d.file;
+      this.showToast('Hochgeladen: noch speichern');
+    },
+    // a sound made for a key, by keyboard and key: {op, want, text, name, t0, had, job, sending, lost, err, file}
+    kmGen() { return this.kmGens[this.kmSelProfile + '|' + this.kmSel] || null; },
+    kmGenBusy() {
+      const g = this.kmGen();
+      return !!g && (g.sending || (!!g.job && !g.err && !g.done));
+    },
+    _kmGenSet(g, change) { const k = g.profile + '|' + g.id; if (this.kmGens[k]?.op === g.op) this.kmGens = Object.assign({}, this.kmGens, { [k]: Object.assign({}, this.kmGens[k], change) }); },
+    async kmGenStart() {
+      const id = this.kmSel, text = this.kmGenText.trim();
+      if (!id || !text || !this.kmSelValid() || this.kmGenBusy()) return;
+      const profile = this.kmSelProfile, k = profile + '|' + id, was = this.kmGens[k], name = this.kbFindKey(id)?.name || 'Taste ' + id;
+      const body = { kind: 'FX', word: name.replace(/\(.*?\)/g, ' ').replace(/[^\p{L}\p{N} -]+/gu, ' ').replace(/ +/g, ' ').trim() || 'Taste', slug_prefix: 'taste', prompt: text, duration: 3 };
+      // FUNK-130: one id, one paid job, however often the start arrives: the same sentence again after a lost answer has the same id
+      const op = was && was.lost && was.text === text ? was.op : this._newId();
+      const g = { op, id, profile, name, text, t0: Date.now(), rev: this._kmAct('file'), job: null, jobAt: 0, wanted: '', sending: true, lost: false, err: '', file: '' };
+      this.kmGens = Object.assign({}, this.kmGens, { [k]: g });
+      const r = await this._call('/api/generate/track', { method: 'POST', json: Object.assign(body, { op }) }, { ms: 60000, ok: d => d.ok === true && !!d.job_id });
+      const now = this.kmGens[k];
+      if (!now || now.op !== op) return;                       // asked again meanwhile
+      if (r.ok) {
+        this._kmGenSet(g, { sending: false, lost: false, job: r.d.job_id, jobAt: now.jobAt || ++this._jobsTick, wanted: String(r.d.filename || '') });
+        if (!this.jobSeen[r.d.job_id]) this.jobSeen[r.d.job_id] = g.t0;
+        // it may have ended before this answer, or before this start: whoever says so is right
+        // (a job taken for lost with a restart is no such end: the library knows, _kmGenGone)
+        const told = this.genJobs[r.d.job_id], over = j => !!j && !j.lost && (j.status === 'done' || j.status === 'error');
+        if (this._isObj(r.d.job) && !over(told)) this.genJobs = Object.assign({}, this.genJobs, { [r.d.job_id]: r.d.job });
+        if (this.genJobs[r.d.job_id]) this._kmGenSee(this.genJobs[r.d.job_id]);
+        if (!over(this.genJobs[r.d.job_id])) this.loadJobs();   // a late answer: is it still there?
+      } else if (!now.job) {                                   // (its event was faster than a lost answer)
+        this._kmGenSet(g, { sending: false, lost: !r.answered, err: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`) });
+        if (!r.answered) this.loadJobs();
+      } else { this._kmGenSet(g, { sending: false }); this.loadJobs(); }      // its job is known: is it still there?
+    },
+    // an event or a listed job: true if it was made here for a key
+    _kmGenSee(j) {
+      const g = Object.values(this.kmGens).find(x => (x.job && x.job === j?.id) || ((j && j.ops) || []).includes(x.op));
+      if (!g) return false;
+      if (!g.job) this._kmGenSet(g, { job: j.id, jobAt: ++this._jobsTick, wanted: j.filename || '', lost: false, err: '' });
+      if (g.file || g.done || j.lost) return true;
+      if (j.status === 'error') this._kmGenSet(g, { sending: false, err: j.error || 'Unbekannter Fehler' });
+      if (j.status === 'done') {
+        this._refreshLists();
+        const here = this._kmHere(g), free = here && this._kmRev.file === g.rev && (this.kmEdit.action === 'sound' || this.kmEdit.action === 'imgsound');
+        this._kmGenSet(g, { sending: false, err: '', done: true, file: free ? '' : j.filename });
+        if (free) {                                            // nothing else was chosen meanwhile: it is heard and taken
+          this.kmEdit.file = j.filename;
+          if (this.tab === 'test' && !this.ed && !this.lib) this.plPlay('taste/' + j.filename, this.kmEdit.volume, undefined, undefined, '/sounds/' + encodeURIComponent(j.filename));
+        }
+        this.showToast(free ? 'Das Geräusch ist da: noch speichern' : `Das Geräusch für „${g.name}“ ist da: es wartet bei der Taste und liegt in der Bibliothek`);
+      }
+      return true;
+    },
+    // a job that was known before the list was asked for and is not in it: ended long ago, or lost with a restart. Its file says which.
+    async _kmGenGone(listed, asked) {
+      const gone = Object.values(this.kmGens).filter(g => g.job && !g.sending && !g.done && !g.err && g.jobAt < asked && !listed.has(g.job));
+      if (!gone.length) return;
+      let files;
+      try { files = await this._getJson('/api/sounds', Array.isArray); } catch { clearTimeout(this._jobsTimer); this._jobsTimer = setTimeout(() => this.loadJobs(), 5000); return; }   // not known now: asked again
+      for (const g of gone) {
+        const now = this.kmGens[g.profile + '|' + g.id];
+        if (!now || now.op !== g.op || now.done || now.err) continue;                      // told meanwhile
+        if (now.wanted && files.includes(now.wanted)) this._kmGenSee({ id: now.job, status: 'done', filename: now.wanted });
+        else this._kmGenSet(now, { err: 'Der Auftrag ging verloren (Neustart?). Bitte nochmal erzeugen.' });
+      }
+    },
+    kmPlShown() {                            // the button of the sound that plays for a key is there
+      const f = this.pl.f, g = this.kmGen();
+      return this.tab === 'test' && !!this.kmSel && (this.kmEdit.action === 'sound' || this.kmEdit.action === 'imgsound')
+        && (f === 'taste/' + this.kmEdit.file || (!!g?.file && f === 'taste/' + g.file));
+    },
+    kmGenTake() {
+      const g = this.kmGen();
+      if (!g || !g.file) return;
+      this._kmAct('file');
+      this.kmEdit.file = g.file;
+      this._kmGenSet(g, { file: '' });
     },
     kmReset(id) {
       const profile = this.km.profile;
@@ -4255,6 +4406,11 @@ function funkeykid() {
     kmSilent() { return (this.km.seen_unassigned || []).filter(u => u.n); },
     kmSilentTitle(u) {
       return (u.n ? 'Zuletzt gedrückt: ' : 'Auf dieser Seite gedrückt: ') + new Date(u.at * 1000).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' });
+    },
+    kmSilentGo() {                            // to the key that was pressed most without effect
+      const top = this.kmSilent()[0];
+      this.go('test');
+      if (top) this.kbSelectId(top.id);
     },
     kmSilentLine() {
       const list = this.kmSilent(), top = list.slice(0, 3).map(u => (this.kbFindKey(u.id)?.name || u.id) + ' ' + u.n + '×');
@@ -5840,7 +5996,7 @@ function funkeykid() {
       if (!this.lib) return [];
       const list = this.lib.kind === 'IMG' || this.lib.kind === 'BG' ? this.images : this.sounds;
       const q = (this.lib.q || '').toLowerCase().trim();
-      const pre = this.ed ? this.fileSlug(this.ed.L) + '_' : '';
+      const pre = this.lib.key ? 'taste_' : this.ed ? this.fileSlug(this.ed.L) + '_' : '';
       return list.filter(f => !q || f.toLowerCase().includes(q))
         .sort((a, b) => (b.toLowerCase().startsWith(pre) - a.toLowerCase().startsWith(pre)) || a.localeCompare(b))
         .slice(0, 400);
@@ -5848,6 +6004,12 @@ function funkeykid() {
     libPick(f) {
       const l = this.lib;
       this.libClose();
+      if (l && l.key) {                                        // FUNK-135: for a key, if it is still the selected one
+        if (this.kmSel !== l.key.id || this.kmSelProfile !== l.key.profile) return;
+        this._kmAct(l.kind === 'IMG' ? 'image' : 'file');
+        this.kmEdit[l.kind === 'IMG' ? 'image' : 'file'] = f;
+        return;
+      }
       if (!l || !this.ed || this.ed.loading || this.ed.token !== l.token) return;
       const e = this.ed.entries.find(x => x.id === l.entryId);
       if (!e) return;
@@ -6297,6 +6459,7 @@ function funkeykid() {
     },
     async loadJobs(initial, wait = 2000) {
       clearTimeout(this._jobsTimer);
+      const asked = ++this._jobsTick;
       try {
         const knownBefore = new Set(Object.keys(this.genJobs));
         const res = await fetch('/api/jobs', { signal: AbortSignal.timeout(15000) });
@@ -6319,11 +6482,13 @@ function funkeykid() {
         const listed = new Set((list || []).filter(j => j && j.id).map(j => j.id));
         for (const [jid, j] of Object.entries(merged)) {
           if (restarted && knownBefore.has(jid) && !listed.has(jid) && j && !ended(j)) {
-            merged[jid] = Object.assign({}, j, { status: 'error', error: 'Unterbrochen: funkeykid wurde neu gestartet. Bitte nochmal erzeugen.', error_detail: '' });
+            merged[jid] = Object.assign({}, j, { status: 'error', lost: true, error: 'Unterbrochen: funkeykid wurde neu gestartet. Bitte nochmal erzeugen.', error_detail: '' });
           }
         }
         this.genJobs = merged;
         this.acHidden = hidden;
+        for (const id of listed) this._kmGenSee(merged[id]);
+        this._kmGenGone(listed, asked);
         for (const j of Object.values(merged)) this._edFound(j);
         for (const j of Object.values(merged)) if (j && this.edJobs[j.id]) { this._edJobDetached(j); this._edJobEnded(j); }
         // after a reload: running jobs find their slots again, from the merged (newest) state;
@@ -6346,8 +6511,8 @@ function funkeykid() {
         if (ev.key === 'Escape' && !this.setImportBusy) { ev.preventDefault(); this.setImportCancel(); }
         return;
       }
+      if (this.lib) { if (ev.key === 'Escape') { this.libClose(); ev.preventDefault(); } return; }      // also outside the editor (FUNK-135)
       if (!this.ed) return;
-      if (this.lib) { if (ev.key === 'Escape') { this.libClose(); ev.preventDefault(); } return; }
       const t = ev.target || {};
       const tag = (t.tagName || '').toUpperCase();
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || t.isContentEditable;
@@ -6558,6 +6723,7 @@ function funkeykid() {
         if (!this.jobSeen[d.id]) this.jobSeen[d.id] = Date.now();
         // FUNK-72: a job the entry editor started goes to its slot (by job id, never by word);
         // the activity list shows it, no toast
+        if (this._kmGenSee(d)) return;                         // made for a key here (FUNK-135)
         if (!this.edJobs[d.id] && !this._edFound(d)) this._edAdopt(d);          // started on another page
         if (this.edJobs[d.id]) { this._edJobDetached(d); this._edJobEnded(d); return; }
         if (d.batch) return;                                // a fill run's word: its banner reports it (FUNK-75)

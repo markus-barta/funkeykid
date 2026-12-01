@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T14:49:21Z",
+  "generated_at": "2026-12-01T16:21:47Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201144918.0.0.json",
+        "source": "release-notes/261201162143.0.0.json",
+        "snapshot_sha256": "fa6ea6acb5f38c0aecf7a676bbc2b53c2375e68b77c143400c5a05c778a4fb8c",
+        "captured_at": "2026-12-01T16:21:43Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-139",
+            "pill_en": "Place kept",
+            "pill_de": "Stand bleibt erhalten",
+            "benefit_en": "After an update Enter repeats the word heard last, and each letter goes on where it was",
+            "benefit_de": "Nach einem Update wiederholt Enter das zuletzt Gehörte, und jeder Buchstabe macht dort weiter, wo er war",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Place kept",
+        "intro": ""
+      },
+      "version": "261201162143.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 75,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T16:21:43Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Place kept",
+      "tickets": [
+        "FUNK-139"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201144918.0.0:release-notes/261201144918.0.0.json",
         "snapshot_sha256": "f378bf526c22f2bb05c72969e1bbd65e92476eb6cba9e7d74ad1bc912126c955",
         "captured_at": "2026-12-01T14:49:18Z",
         "release_revision": 0,
@@ -31,30 +83,144 @@
         "intro": ""
       },
       "version": "261201144918.0.0",
-      "tag": "",
+      "tag": "v261201144918.0.0",
       "release_channel": "stable",
       "release_sequence": 74,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T14:49:18Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T14:49:28Z",
       "published_at": null,
       "headline": "Undo archived words",
       "tickets": [
         "FUNK-138"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "70374fcef5bc76950d2a5c19b553633ef42ca766",
+          "subject": "release: reserve 261201144918.0.0 (stable #74) for FUNK-138",
+          "type": "release",
+          "scope": "",
+          "tickets": [
+            "FUNK-138"
+          ],
+          "at": "2026-12-01T15:49:23+01:00"
+        },
+        {
+          "commit": "db0a10555c7e2b494d9e41ff3503cefc76d61fa6",
+          "subject": "fix: half an answer is asked again; a done add is told before anything else (FUNK-138 gate round 4)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-138"
+          ],
+          "at": "2026-12-01T15:40:32+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-138",
+              "pill_en": "Undo archived words",
+              "pill_de": "Archivieren rückgängig",
+              "benefit_en": "A word archived or rejected by mistake is back with one click, with all its files; before it had to be made again.",
+              "benefit_de": "Ein versehentlich archiviertes oder abgelehntes Wort ist mit einem Klick wieder da, samt Dateien; bisher musste man es neu anlegen.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "cb4443d3ce7b7960a4156e8a01f51bfb3dd7248f",
+          "subject": "fix: an add or undo that was done is not done again; ownership with an uncertain save (FUNK-138 gate round 3)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-138"
+          ],
+          "at": "2026-12-01T15:31:34+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-138",
+              "pill_en": "Undo archived words",
+              "pill_de": "Archivieren rückgängig",
+              "benefit_en": "A word archived or rejected by mistake is back with one click, with all its files; before it had to be made again.",
+              "benefit_de": "Ein versehentlich archiviertes oder abgelehntes Wort ist mit einem Klick wieder da, samt Dateien; bisher musste man es neu anlegen.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "b411f32a01dce90ad142bd148991ed0a60ad430c",
+          "subject": "fix: an undo takes back only its own rejection, once; the list follows the device (FUNK-138 gate round 2)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-138"
+          ],
+          "at": "2026-12-01T15:22:02+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-138",
+              "pill_en": "Undo archived words",
+              "pill_de": "Archivieren rückgängig",
+              "benefit_en": "A word archived or rejected by mistake is back with one click, with all its files; before it had to be made again.",
+              "benefit_de": "Ein versehentlich archiviertes oder abgelehntes Wort ist mit einem Klick wieder da, samt Dateien; bisher musste man es neu anlegen.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "0056c456d4dcedff36593a0ed1372d1b44ae4096",
+          "subject": "fix: the undo of a rejection takes back only its own (FUNK-138 gate round 1)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-138"
+          ],
+          "at": "2026-12-01T15:13:19+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-138",
+              "pill_en": "Undo archived words",
+              "pill_de": "Archivieren rückgängig",
+              "benefit_en": "A word archived or rejected by mistake is back with one click, with all its files; before it had to be made again.",
+              "benefit_de": "Ein versehentlich archiviertes oder abgelehntes Wort ist mit einem Klick wieder da, samt Dateien; bisher musste man es neu anlegen.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "498fa0b5a8fb30dcb9ade55ba71261a5652dc448",
+          "subject": "feat: undo for archiving and rejecting a word; focus after Weitere zeigen (FUNK-138)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-138"
+          ],
+          "at": "2026-12-01T15:01:08+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-138",
+              "pill_en": "Undo archived words",
+              "pill_de": "Archivieren rückgängig",
+              "benefit_en": "A word archived or rejected by mistake is back with one click, with all its files; before it had to be made again.",
+              "benefit_de": "Ein versehentlich archiviertes oder abgelehntes Wort ist mit einem Klick wieder da, samt Dateien; bisher musste man es neu anlegen.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "70374fcef5bc76950d2a5c19b553633ef42ca766",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/70374fcef5bc76950d2a5c19b553633ef42ca766",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5429,7 +5595,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201144918.0.0",
+    "base_version": "261201162143.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

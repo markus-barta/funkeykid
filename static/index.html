@@ -4943,6 +4943,7 @@ function funkeykid() {
         return;
       }
       if (kind === 'sounds') this.sounds = this.sounds.filter(x => x !== f); else this.images = this.images.filter(x => x !== f);
+      this._refreshLists();                  // a list asked for before still has it (FUNK-142)
       if (this.files.archiveOpen) this._loadArchive(); else this.files.archive = null;
       this.showToast(`${f} archiviert`);
     },
@@ -6214,12 +6215,21 @@ function funkeykid() {
       });
       this.showToast('Hintergrund entfernt (bleibt in der Bibliothek)', 'success', true);
     },
-    async _refreshLists() {
+    // what is in the library: a read that started earlier never replaces a later one's; the newest is tried again (FUNK-142)
+    _mediaReads: 0, _mediaShown: 0, _mediaTimer: null,
+    _mediaInstall(snd, img, n) {
+      if (n < this._mediaShown) return;
+      this._mediaShown = n;
+      this.sounds = snd;
+      this.images = img;
+    },
+    async _refreshLists(wait = 2000) {
+      clearTimeout(this._mediaTimer);
+      const n = ++this._mediaReads;
       try {
         const [snd, img] = await Promise.all([this._getJson('/api/sounds', Array.isArray), this._getJson('/api/images', Array.isArray)]);
-        this.sounds = snd;
-        this.images = img;
-      } catch {}
+        this._mediaInstall(snd, img, n);
+      } catch { if (n === this._mediaReads) this._mediaTimer = setTimeout(() => this._refreshLists(Math.min(wait * 2, 30000)), wait); }
     },
 
     // ── library + upload ──
@@ -7164,7 +7174,7 @@ function funkeykid() {
     // again: the wait before this try, after one that failed (FUNK-111: what is shown may be old until a read works)
     async refresh(again = 0) {
       clearTimeout(this._refreshTimer);
-      const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev, listN = ++this._listReads;
+      const setRev = this._setRevN, setN = ++this._setLoads, activeRev = this._activeRev, listN = ++this._listReads, mediaN = ++this._mediaReads;
       try {
         const [s, sets, snd, img] = await Promise.all([
           this._getSettings(),
@@ -7183,8 +7193,7 @@ function funkeykid() {
         if (setRev === this._setRevN && !this.setSaving) this._setInstall(s, setN);
         else this._setReload();              // settings are or were written meanwhile: these may be from before
         this._listInstall(sets, listN);
-        this.sounds = snd;
-        this.images = img;
+        this._mediaInstall(snd, img, mediaN);
         const moved = setId !== this.activeSetId;       // from the set shown now, not from that of when it was asked
         // an open editor goes on with the order of its set as it was shown last (FUNK-126)
         if (moved && this.ed && this.ed.setId === this.activeSetId && this.activeSet) this._edOrderSet(JSON.parse(JSON.stringify(this.activeSet.track_order)), ++this._orderReads);

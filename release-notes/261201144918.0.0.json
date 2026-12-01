@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201144918.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T14:49:18Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-138",
+      "pill_en": "Undo archived words",
+      "pill_de": "Archivieren rückgängig",
+      "benefit_en": "A word archived or rejected by mistake is back with one click, with all its files; before it had to be made again.",
+      "benefit_de": "Ein versehentlich archiviertes oder abgelehntes Wort ist mit einem Klick wieder da, samt Dateien; bisher musste man es neu anlegen.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

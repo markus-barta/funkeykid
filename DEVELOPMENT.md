@@ -517,6 +517,10 @@ The page has one design system: CSS tokens (`--ui-*`) and `ui-` classes in the `
 
 The page fits a 360 px screen: nothing is wider than the viewport (checked headless at 360, 390 and 768 px on every tab and with the editors open). The navbar wraps, the status group goes below the set selector. The tab bar is a row of `role="tab"` buttons that scrolls sideways (`.fk-tabs`): it is centred when it fits, starts at the first tab when it does not, and scrolls the active tab into view. The drawn keyboard and the test keyboard (`.fk-testkb`) scroll inside their own boxes. Keyboard hints (`Esc`) are hidden below 640 px (`.kbd.fk-wide-only`: DaisyUI's `.kbd` display beats Tailwind's `hidden`). Don't hide overflow on `html`/`body`: it would clip content instead of fixing it.
 
+**Tastatur page (FUNK-133).** Order of the page: picture, panel of the chosen key, legend and lists; from 1316 px the panel stands beside the picture. A chosen key and its panel come
+into view (`kbReveal`: tap, "Bearbeiten", suggestion, learn mode; not for a test key in learn mode); nothing moves when both are. The picture is at least 560 px wide and scrolls sideways
+on a phone: `kbEdges` says on which side it goes on (faded edge and a line). The test keys (`.fk-testkb`) are a grid of eleven to a row that fits 320 px.
+
 ### Real-Time Updates (SSE)
 
 The UI uses Server-Sent Events (`/api/events`) for instant updates:

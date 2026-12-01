@@ -1758,7 +1758,8 @@
           </div>
 
           <!-- Selected key -->
-          <aside id="kb-panel" class="ui-card" :class="!kmSel && !kbSelSlot && 'is-empty'" aria-label="Ausgewählte Taste">
+          <aside id="kb-panel" class="ui-card" :class="!kmSel && !kbSelSlot && 'is-empty'" aria-label="Ausgewählte Taste"
+                 x-effect="if (String(pl.f || '').startsWith('taste/') && !kmPlShown()) plStop()">
             <div class="card-body p-4 gap-3">
               <p class="text-sm opacity-70" x-show="!kmSel && !kbSelSlot">Noch keine Taste ausgewählt. Tipp eine Taste im Bild an oder drück sie im Lernmodus.</p>
               <div class="flex gap-3 items-center" x-show="kmSel || kbSelSlot">
@@ -4125,16 +4126,18 @@ function funkeykid() {
       const body = { kind: 'FX', word: name.replace(/\(.*?\)/g, ' ').replace(/[^\p{L}\p{N} -]+/gu, ' ').replace(/ +/g, ' ').trim() || 'Taste', slug_prefix: 'taste', prompt: text, duration: 3 };
       // FUNK-130: one id, one paid job, however often the start arrives: the same sentence again after a lost answer has the same id
       const op = was && was.lost && was.text === text ? was.op : this._newId();
-      const g = { op, id, profile, name, text, t0: Date.now(), had: this.kmEdit.file, job: null, sending: true, lost: false, err: '', file: '' };
+      const g = { op, id, profile, name, text, t0: Date.now(), had: this.kmEdit.file, job: null, jobAt: 0, wanted: '', sending: true, lost: false, err: '', file: '' };
       this.kmGens = Object.assign({}, this.kmGens, { [k]: g });
       const r = await this._call('/api/generate/track', { method: 'POST', json: Object.assign(body, { op }) }, { ms: 60000, ok: d => d.ok === true && !!d.job_id });
       const now = this.kmGens[k];
       if (!now || now.op !== op) return;                       // asked again meanwhile
       if (r.ok) {
-        this._kmGenSet(g, { sending: false, lost: false, job: r.d.job_id });
+        this._kmGenSet(g, { sending: false, lost: false, job: r.d.job_id, jobAt: now.jobAt || Date.now(), wanted: String(r.d.filename || '') });
         if (!this.jobSeen[r.d.job_id]) this.jobSeen[r.d.job_id] = g.t0;
-        const known = this.genJobs[r.d.job_id] || r.d.job;     // it may have ended before this answer
-        if (known) this._kmGenSee(known);
+        // it may have ended before this answer, or before this start: whoever says so is right
+        const told = this.genJobs[r.d.job_id], over = j => !!j && (j.status === 'done' || j.status === 'error');
+        if (this._isObj(r.d.job) && !over(told)) this.genJobs = Object.assign({}, this.genJobs, { [r.d.job_id]: r.d.job });
+        if (this.genJobs[r.d.job_id]) this._kmGenSee(this.genJobs[r.d.job_id]);
       } else if (!now.job) {                                   // (its event was faster than a lost answer)
         this._kmGenSet(g, { sending: false, lost: !r.answered, err: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`) });
         if (!r.answered) this.loadJobs();
@@ -4144,7 +4147,7 @@ function funkeykid() {
     _kmGenSee(j) {
       const g = Object.values(this.kmGens).find(x => (x.job && x.job === j?.id) || ((j && j.ops) || []).includes(x.op));
       if (!g) return false;
-      if (!g.job) this._kmGenSet(g, { job: j.id, lost: false, err: '' });
+      if (!g.job) this._kmGenSet(g, { job: j.id, jobAt: Date.now(), wanted: j.filename || '', lost: false, err: '' });
       if (g.file || g.done) return true;
       if (j.status === 'error') this._kmGenSet(g, { sending: false, err: j.error || 'Unbekannter Fehler' });
       if (j.status === 'done') {
@@ -4158,6 +4161,24 @@ function funkeykid() {
         this.showToast(free ? 'Das Geräusch ist da: noch speichern' : `Das Geräusch für „${g.name}“ ist da: es wartet bei der Taste und liegt in der Bibliothek`);
       }
       return true;
+    },
+    // a job that was known before the list was asked for and is not in it: ended long ago, or lost with a restart. Its file says which.
+    async _kmGenGone(listed, asked) {
+      const gone = Object.values(this.kmGens).filter(g => g.job && !g.sending && !g.done && !g.err && g.jobAt < asked && !listed.has(g.job));
+      if (!gone.length) return;
+      let files;
+      try { files = await this._getJson('/api/sounds', Array.isArray); } catch { clearTimeout(this._jobsTimer); this._jobsTimer = setTimeout(() => this.loadJobs(), 5000); return; }   // not known now: asked again
+      for (const g of gone) {
+        const now = this.kmGens[g.profile + '|' + g.id];
+        if (!now || now.op !== g.op || now.done || now.err) continue;                      // told meanwhile
+        if (now.wanted && files.includes(now.wanted)) this._kmGenSee({ id: now.job, status: 'done', filename: now.wanted });
+        else this._kmGenSet(now, { err: 'Der Auftrag ging verloren (Neustart?). Bitte nochmal erzeugen.' });
+      }
+    },
+    kmPlShown() {                            // the button of the sound that plays for a key is there
+      const f = this.pl.f, g = this.kmGen();
+      return this.tab === 'test' && !!this.kmSel && (this.kmEdit.action === 'sound' || this.kmEdit.action === 'imgsound')
+        && (f === 'taste/' + this.kmEdit.file || (!!g?.file && f === 'taste/' + g.file));
     },
     kmGenTake() {
       const g = this.kmGen();
@@ -6429,6 +6450,7 @@ function funkeykid() {
     },
     async loadJobs(initial, wait = 2000) {
       clearTimeout(this._jobsTimer);
+      const asked = Date.now();
       try {
         const knownBefore = new Set(Object.keys(this.genJobs));
         const res = await fetch('/api/jobs', { signal: AbortSignal.timeout(15000) });
@@ -6456,10 +6478,9 @@ function funkeykid() {
         }
         this.genJobs = merged;
         this.acHidden = hidden;
-        for (const j of Object.values(merged)) { this._kmGenSee(j); this._edFound(j); }
-        // a key's sound whose job nobody knows any more (its events were missed, then the server restarted)
-        for (const g of Object.values(this.kmGens)) if (g.job && !g.sending && !g.done && !g.err && !merged[g.job] && Date.now() - g.t0 > 5000)
-          this._kmGenSet(g, { err: 'Unterbrochen: funkeykid wurde neu gestartet. Bitte nochmal erzeugen.' });
+        for (const id of listed) this._kmGenSee(merged[id]);
+        this._kmGenGone(listed, asked);
+        for (const j of Object.values(merged)) this._edFound(j);
         for (const j of Object.values(merged)) if (j && this.edJobs[j.id]) { this._edJobDetached(j); this._edJobEnded(j); }
         // after a reload: running jobs find their slots again, from the merged (newest) state;
         // finished ones are handled at once (a replacement becomes "current vs new" again)

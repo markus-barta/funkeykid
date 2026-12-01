@@ -508,6 +508,9 @@ The tab fetches `GET /api/dashboard` (`Progress.dashboard()`: days, periods with
 
 API: `GET /api/dashboard`, `GET /api/progress/sessions.csv`, `GET /api/progress/letters.csv`.
 
+- **The day chart is one control (FUNK-136):** `role="slider"`, one tab stop (arrows, Page keys, Home, End, Escape); mouse and finger choose the nearest day by position, a finger can slide
+  (`touch-action: pan-y`: up and down scrolls the page, which takes the choice back), a tap on the chosen day goes back to the range.
+
 ### UI libraries (FUNK-69)
 
 Tailwind 2.2.19, DaisyUI 4.12.24 and Alpine 3.17.5 are vendored under `static/vendor/ui/<name>-<version>/` with their licenses. Before, they came from jsDelivr on every page load (DaisyUI and Alpine unpinned), so the page broke without internet and changed with upstream releases. Each file has a `.gz` sibling that aiohttp serves when the browser accepts gzip (the CSS shrinks from ~2.9 MB to ~0.2–0.3 MB). `tests/test_vendor_ui.py` pins the sha256 of every file, checks the `.gz` siblings and licenses, and fails if `index.html` loads a script or stylesheet from another host. To update a library, follow the steps in that test's docstring.

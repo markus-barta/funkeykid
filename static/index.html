@@ -36,7 +36,7 @@
     .fk-kmmedia { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .fk-kmfile { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13.5px; } .fk-kmfile > .ui-trunc { flex: 1; min-width: 0; }
     .fk-kmgen { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--ui-line2); border-radius: 14px; }
-    @media (max-width: 639px) { .fk-try, .fk-kbpage .ui-card > .card-body { padding: 16px; } }
+    @media (max-width: 639px) { .fk-try, .ui-card > .card-body { padding: 16px; } }      /* a phone has no room for two margins */
     @media (max-width: 639px) { .kbd.fk-wide-only { display: none; } }   /* keyboard hints: not on phones */
     .fk-testkb .kbd-key { background: #2a323c; border: 1px solid #3a4452; }
     .fk-testkb .kbd-key:active, .fk-testkb .kbd-key.pressed { background: oklch(var(--p)); color: oklch(var(--pc)); }
@@ -186,9 +186,9 @@
     .dash-plot { position: relative; height: 12.5rem; margin-left: 2.4rem; }
     .dash-gl { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255,255,255,.08); pointer-events: none; }
     .dash-gl > span { position: absolute; right: calc(100% + 0.4rem); top: -0.55rem; font-size: 0.7rem; opacity: .5; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .dash-bars { position: absolute; inset: 0; display: flex; align-items: stretch; gap: 3px; border-bottom: 1px solid rgba(255,255,255,.14); }
-    .dash-bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0; border: 0;
-      background: none; cursor: pointer; border-radius: 4px 4px 0 0; }
+    .dash-bars { position: absolute; inset: 0; display: flex; align-items: stretch; gap: 3px; border-bottom: 1px solid rgba(255,255,255,.14); cursor: pointer; touch-action: pan-y; border-radius: 4px 4px 0 0; }
+    .dash-bars:focus-visible { outline: 2px solid oklch(var(--p)); outline-offset: 3px; }
+    .dash-bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
     .dash-bar > i { display: flex; flex-direction: column; justify-content: flex-end; width: 100%; border-radius: 5px 5px 1px 1px;
       background: #3a4452; min-height: 2px; overflow: hidden; transition: height .45s cubic-bezier(.2,.8,.2,1), filter .15s; }
     .dash-bar.is-zero > i { background: rgba(255,255,255,.07); }
@@ -196,8 +196,7 @@
     .dash-bar.is-in > i { background: linear-gradient(180deg, var(--c1), var(--c2)); }
     .dash-bar.is-in > i > b { background: var(--c3); }
     .dash-bar.is-today > i { box-shadow: 0 0 0 2px var(--c1); }
-    .dash-bar.is-hover > i, .dash-bar:focus-visible > i { filter: brightness(1.25); }
-    .dash-bar:focus-visible { outline: 2px solid oklch(var(--p)); outline-offset: 1px; }
+    .dash-bar.is-hover > i { filter: brightness(1.25); } .dash-bar.is-hover { background: rgba(255,255,255,.05); border-radius: 4px 4px 0 0; }
     .dash-x { display: flex; gap: 3px; margin-left: 2.4rem; margin-top: 0.35rem; font-size: 0.7rem; opacity: .55; }
     .dash-x > span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; overflow: visible; }
     .dash-kb { container-type: inline-size; padding: 0.75rem 0.8rem 0.65rem; border-radius: 1rem; background: linear-gradient(180deg, #12161b, #0c0f12);
@@ -1297,7 +1296,7 @@
           </div>
           <div class="ui-field">
             <label for="qz-n">Fragen pro Quiz</label>
-            <select id="qz-n" class="ui-inp" style="max-width:200px" @change="quizSet({ questions: Number($event.target.value) })">
+            <select id="qz-n" class="ui-inp" @change="quizSet({ questions: Number($event.target.value) })">
               <template x-for="n in quiz.options.questions" :key="n">
                 <option :value="n" :selected="quiz.config.questions === n" x-text="n ? n : 'endlos'"></option>
               </template>
@@ -1421,18 +1420,19 @@
                   </template>
                 </div>
               </div>
-              <div class="text-sm font-semibold" style="min-height: 1.25rem" aria-live="polite" x-text="dashReadout()"></div>
-              <div class="dash-plot mt-1" @mouseleave="dashHover = -1" :style="dashMetricVars()">
+              <div class="text-sm font-semibold" style="min-height: 1.25rem" :aria-live="dashHover >= 0 ? 'off' : 'polite'" x-text="dashReadout()"></div>
+              <div class="dash-plot mt-1" :style="dashMetricVars()">
                 <template x-for="g in dashGrid()" :key="g.pct">
                   <div class="dash-gl" :style="'bottom:' + g.pct + '%'"><span x-text="g.label"></span></div>
                 </template>
-                <div class="dash-bars">
+                <div class="dash-bars" role="slider" tabindex="0" aria-label="Tag auswählen" aria-valuemin="1" :aria-valuemax="dash ? dash.days.length : 1"
+                     :aria-valuenow="dashHover >= 0 ? dashHover + 1 : (dash ? dash.days.length : 1)" :aria-valuetext="dashHover >= 0 ? dashReadout() : 'kein Tag gewählt'"
+                     @pointerdown="dashDown($event)" @pointermove="dashMove($event)" @pointerup="dashUp($event)" @pointercancel="dashCancel($event)"
+                     @pointerleave="if ($event.pointerType === 'mouse') dashHover = -1" @keydown="dashKeys($event)">
                   <template x-for="(b, i) in dashBars()" :key="b.day">
-                    <button type="button" class="dash-bar" :aria-label="b.title"
-                            :class="{ 'is-in': b.inRange, 'is-today': b.today, 'is-zero': !b.value, 'is-hover': dashHover === i }"
-                            @mouseenter="dashHover = i" @focus="dashHover = i" @click="dashHover = i">
+                    <div class="dash-bar" :class="{ 'is-in': b.inRange, 'is-today': b.today, 'is-zero': !b.value, 'is-hover': dashHover === i }">
                       <i :style="'height:' + b.h + '%'"><b :style="'height:' + b.part + '%'"></b></i>
-                    </button>
+                    </div>
                   </template>
                 </div>
               </div>
@@ -3257,18 +3257,18 @@
           <h2 id="libTitle" x-text="(lib.kind === 'IMG' ? 'Bild' : lib.key ? 'Ton' : kindName(lib.kind)) + ' aus der Bibliothek'"></h2>
           <button type="button" class="ui-ibtn" @click="libClose()" aria-label="Schließen"><span x-html="ui.ic.x"></span></button>
         </div>
-        <div style="padding:12px 18px 0"><input class="ui-inp" x-model="lib.q" placeholder="Suchen …" aria-label="Suchen" x-init="$nextTick(() => $el.focus())"></div>
+        <div style="padding:12px 18px 0"><input class="ui-inp" x-model="lib.q" @input="lib.limit = 100" placeholder="Suchen …" aria-label="Suchen" x-init="$nextTick(() => $el.focus())"></div>
         <div class="ui-sheet-b">
           <template x-if="lib.kind === 'IMG' || lib.kind === 'BG'">
             <div class="ui-libgrid">
-              <template x-for="f in libItems()" :key="f">
+              <template x-for="f in libShown()" :key="f">
                 <button type="button" class="ui-libimg" @click="libPick(f)" :title="f" :aria-label="'Bild wählen: ' + f"><img :src="thumb(f, 160)" alt="" loading="lazy"><span x-text="f"></span></button>
               </template>
             </div>
           </template>
           <template x-if="lib.kind !== 'IMG' && lib.kind !== 'BG'">
             <div>
-              <template x-for="f in libItems()" :key="f">
+              <template x-for="f in libShown()" :key="f">
                 <div class="ui-librow">
                   <button type="button" class="ui-pbtn" style="width:32px;height:32px" :class="pl.f === f && 'on'" @click="plToggle(f, 100)" :aria-label="f + ' abspielen'"><span x-html="pl.f === f ? ui.ic.pause : ui.ic.play"></span></button>
                   <span class="ui-fname" x-text="f"></span>
@@ -3277,6 +3277,9 @@
               </template>
             </div>
           </template>
+          <div style="text-align:center;margin-top:14px" x-show="libItems().length > libShown().length">
+            <button type="button" class="ui-btn sm ui-btn-line" @click="libMore()" x-text="'Weitere zeigen (' + (libItems().length - libShown().length) + ')'"></button>
+          </div>
           <p class="ui-faint" style="text-align:center;margin:20px 0 0" x-show="!libItems().length">Nichts gefunden.</p>
         </div>
       </div>
@@ -3722,6 +3725,7 @@ function funkeykid() {
       d._at = performance.now();                           // when it arrived: "idle" counts on from here
       this.dashNow = d._at;
       this.dash = d;
+      if (this.dashHover >= d.days.length) this.dashHover = -1;
     },
     async _dashFetch() {
       let res, data = null;
@@ -3829,6 +3833,37 @@ function funkeykid() {
       const parts = [this.dashNum(x.presses) + ' Buchstaben & Ziffern', this.dashDur(x.seconds) + ' Spielzeit'];
       if (x.asked) parts.push('Quiz ' + x.first + '/' + x.asked + ' beim 1. Versuch');
       return this.dashDay(x.day) + ': ' + parts.join(' · ');
+    },
+    // the day chart is one control (FUNK-136): the nearest day by position; a finger slides, up and down still scrolls the page
+    _dashWas: -1, _dashFrom: -1, _dashPtr: null,
+    dashAt(ev) {
+      const b = ev.currentTarget.getBoundingClientRect(), n = this.dash ? this.dash.days.length : 0;
+      return n && b.width ? Math.max(0, Math.min(n - 1, Math.floor((ev.clientX - b.left) / b.width * n))) : -1;
+    },
+    dashDown(ev) {
+      if (ev.pointerType === 'mouse') { this.dashHover = this.dashAt(ev); return; }      // it hovers; a click takes the day back from the keyboard
+      if (!ev.isPrimary) return;                               // a second finger
+      this._dashPtr = ev.pointerId;
+      this._dashWas = this.dashHover;
+      this._dashFrom = this.dashHover = this.dashAt(ev);
+    },
+    dashMove(ev) { if (ev.pointerType === 'mouse' || ev.pointerId === this._dashPtr) { const i = this.dashAt(ev); if (i !== this._dashFrom) this._dashFrom = -1; this.dashHover = i; } },
+    dashUp(ev) {                              // a tap on the chosen day again: back to the range
+      if (ev.pointerId !== this._dashPtr) return;
+      this._dashPtr = null;
+      if (this._dashFrom >= 0 && this._dashFrom === this._dashWas) this.dashHover = -1;
+    },
+    dashCancel(ev) {                          // it was a scroll
+      if (ev.pointerId !== this._dashPtr) return;
+      this._dashPtr = null;
+      this.dashHover = this._dashWas;
+    },
+    dashKeys(ev) {
+      const n = this.dash ? this.dash.days.length : 0, at = this.dashHover < 0 ? n : this.dashHover;
+      const to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: n - 1, PageDown: at - 7, PageUp: at + 7, Escape: -1 }[ev.key];
+      if (to === undefined || !n || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      ev.preventDefault();
+      this.dashHover = ev.key === 'Escape' ? -1 : Math.max(0, Math.min(n - 1, to));
     },
     dashReadout() {
       const d = this.dash, r = this.dashR();
@@ -4504,7 +4539,9 @@ function funkeykid() {
     kbSelBadge() {
       const k = this.kbSelKey();
       if (!k || !k.guess) return '';
-      return this.kbSelSeen() ? 'bestätigt: wurde so gedrückt' : 'vermutet: im Lernmodus drücken bestätigt';
+      if (this.kbSelSeen()) return 'bestätigt: wurde so gedrückt';
+      const n = this.kmSilent().find(u => u.id === k.code)?.n;         // counted before this start (FUNK-113); on which keyboard nobody knows (FUNK-136)
+      return n ? `vermutet; kam schon ${n}× so an` : 'vermutet: im Lernmodus drücken bestätigt';
     },
     kbSuggest() {
       const k = this.kbSelKey();
@@ -5998,9 +6035,14 @@ function funkeykid() {
       const q = (this.lib.q || '').toLowerCase().trim();
       const pre = this.lib.key ? 'taste_' : this.ed ? this.fileSlug(this.ed.L) + '_' : '';
       return list.filter(f => !q || f.toLowerCase().includes(q))
-        .sort((a, b) => (b.toLowerCase().startsWith(pre) - a.toLowerCase().startsWith(pre)) || a.localeCompare(b))
-        .slice(0, 400);
+        .sort((a, b) => (b.toLowerCase().startsWith(pre) - a.toLowerCase().startsWith(pre)) || a.localeCompare(b));
     },
+    libMore() {                               // the first of the new ones has the focus: none is skipped
+      const n = this.libShown().length;
+      this.lib.limit = (this.lib.limit || 100) + 200;
+      this.$nextTick(() => document.querySelectorAll('.ui-sheet .ui-librow > .ui-btn, .ui-sheet .ui-libimg')[n]?.focus());
+    },
+    libShown() { return this.libItems().slice(0, (this.lib && this.lib.limit) || 100); },
     libPick(f) {
       const l = this.lib;
       this.libClose();

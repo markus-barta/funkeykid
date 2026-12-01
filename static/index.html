@@ -215,6 +215,8 @@
       border-radius: 50%; background: #34d399; box-shadow: 0 0 0 2px rgba(0,0,0,.35); }
     @container (max-width: 26rem) { .dash-k > small { display: none; } }
     .dash-kline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; min-height: 2.5rem; font-size: 0.875rem; line-height: 1.25rem; }
+    .dash-heard-row { display: flex; align-items: center; gap: 1rem; }
+    .dash-heard-row > div { flex: 1 1 0; max-width: 34rem; }
     .dash-few .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
     .dash-few .ui-btn { max-width: 100%; height: auto; min-height: 34px; white-space: normal; text-align: left; }
     .dash-legend { width: 5.5rem; height: 0.45rem; border-radius: 1rem; background: linear-gradient(90deg, #232a33, #f97316); }
@@ -1414,6 +1416,27 @@
           </template>
         </div>
 
+        <!-- FUNK-141: the next key stops what plays, so a word that comes after the noise is often not heard -->
+        <section class="ui-card min-w-0" id="dash-heard" aria-labelledby="dash-heard-h" x-show="dashHeard() || _dashHeardHold">
+          <div class="card-body p-4 sm:p-5 gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="font-bold mr-auto" id="dash-heard-h">Wort gehört</h2>
+              <span class="text-xs opacity-60" x-text="dashRangeLabel()"></span>
+            </div>
+            <div class="dash-heard-row">
+              <span class="dash-val" style="margin:0" x-text="(dashHeard()?.pct ?? 0) + ' %'"></span>
+              <div class="min-w-0">
+                <div class="text-sm" x-text="dashHeard()?.text || 'Noch kein Wort gezählt.'"></div>
+                <div class="dash-meter" style="--tone:#2dd4bf"><i :style="'width:' + (dashHeard()?.pct ?? 0) + '%'"></i></div>
+              </div>
+            </div>
+            <p class="ui-hint" x-show="dashHeard()?.low || _dashHeardHold">
+              <span x-text="dashHeardWhy()"></span>
+              <button type="button" class="ui-link" id="dash-heard-go" x-show="dashVoiceLater() || _dashHeardHold" @focus="_dashHeardHold = true" @blur="_dashHeardHold = false" @click="dashOrderGo()">Reihenfolge ansehen</button>
+            </p>
+          </div>
+        </section>
+
         <div class="grid gap-4 lg:grid-cols-2" x-show="dash">
           <div class="ui-card min-w-0">
             <div class="card-body p-4 sm:p-5 gap-2">
@@ -1589,8 +1612,8 @@
 
             <!-- how the active set plays (the _saveTrackOrder queue, FUNK-72) -->
             <template x-if="sid === activeSetId && activeSet && activeSet.track_order">
-              <div class="ui-order">
-                <div class="ui-order-h"><b>So spielt dieses Set</b><span class="ui-faint" x-text="_orderSaving ? 'speichert …' : 'von oben nach unten'"></span></div>
+              <div class="ui-order" id="set-order" role="group" aria-labelledby="set-order-h" tabindex="-1">
+                <div class="ui-order-h"><b id="set-order-h">So spielt dieses Set</b><span class="ui-faint" x-text="_orderSaving ? 'speichert …' : 'von oben nach unten'"></span></div>
                 <template x-for="(row, ri) in (activeSet.track_order || [])" :key="row.kind">
                   <div class="ui-order-row" :class="!row.enabled && 'off'">
                     <span class="ui-kind ui-kind-code" :class="row.kind.toLowerCase()" x-text="row.kind" aria-hidden="true"></span>
@@ -3690,7 +3713,7 @@ function funkeykid() {
     },
     async progReset() {
       const yes = await this.ask({ title: 'Fortschritt zurücksetzen?', danger: true, ok: 'Zurücksetzen',
-        text: 'Tastendrücke, Quiz-Antworten und „gelernt“ aller Buchstaben und Ziffern fangen wieder bei null an, auch die gezählten Tasten ohne eigene Wirkung.' });
+        text: 'Tastendrücke, Quiz-Antworten und „gelernt“ aller Buchstaben und Ziffern fangen wieder bei null an, auch die gezählten Tasten ohne eigene Wirkung und wie oft ein Wort gehört wurde.' });
       if (!yes) return;
       this.progBusy = true;
       return this.progQueue(async () => {
@@ -3949,6 +3972,36 @@ function funkeykid() {
       const n = this.dashWords(k);
       if (n !== null) parts.push(this.dashWordsText(k, n) + (n ? ' im Set' : ''));
       return parts.join(' · ');
+    },
+    // FUNK-141: of the words the real keyboard played, those whose spoken track was heard to its end. The hint stays
+    // while its button has the focus: nothing goes away under it.
+    _dashHeardHold: false,
+    dashHeard() {
+      const d = this.dash, r = this.dashR();
+      if (!d || !r || !r.words) return null;
+      const first = d.days[d.days.length - Number(this.dashRange)]?.day, since = d.heard_since;
+      return { pct: Math.round(100 * r.heard / r.words), low: r.words >= 10 && r.heard / r.words < 0.6,
+               text: this.dashNum(r.heard) + ' von ' + this.dashNum(r.words) + (r.words === 1 ? ' Wort' : ' Wörtern') + ' bis zum Ende gehört'
+                 + (since && first && since > first && since > d.since ? ', gezählt seit ' + this.progDate(since) : '') };
+    },
+    dashVoiceLater() {                        // the active set plays a noise before the voice
+      if (!this.libOk || !this.activeSet) return false;
+      return (this.activeSet.track_order || []).filter(x => x.enabled !== false).findIndex(x => x.kind !== 'FX') > 0;
+    },
+    dashHeardWhy() {
+      const early = 'Sonst kam die nächste Taste, bevor das Wort zu Ende war.';
+      return this.dashVoiceLater() ? early + ' Im Set „' + (this.activeSet.name || '') + '“ spielt zuerst das Geräusch und erst danach das Wort.' : early;
+    },
+    dashOrderGo() {
+      const from = document.activeElement;
+      this.go('sets');
+      const at = (frames) => {                // the page is shown a frame or two later
+        const el = document.getElementById('set-order'), now = document.activeElement;
+        if (this.tab !== 'sets' || (now && now !== document.body && now !== from)) return;     // gone on meanwhile
+        if (el?.getClientRects().length) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }
+        else if (frames) requestAnimationFrame(() => at(frames - 1));
+      };
+      this.$nextTick(() => at(20));
     },
     // FUNK-140: the words a press of this letter goes through (null: a digit, or the set is not loaded)
     dashWords(k) { return !this.libOk || !this.activeSet || this._isNumKey(k) ? null : this.getEntries(k).filter(e => e.enabled !== false).length; },

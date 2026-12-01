@@ -419,6 +419,11 @@ def _voice_for_kind(kind):
 
 def _collect_playable_files(entry, order=None):
     """Resolve entry + track_order (None: the active set's) into a list of (path, volume_pct)."""
+    return [(path, vol) for _, path, vol in _playable_tracks(entry, order)]
+
+
+def _playable_tracks(entry, order=None):
+    """The same with the kind of each track: a list of (kind, path, volume_pct)."""
     if order is None:
         order = _get_active_track_order()
     tracks = entry.get("tracks") or {}
@@ -438,8 +443,10 @@ def _collect_playable_files(entry, order=None):
                 vol = int(t.get("volume", 100))
             except (TypeError, ValueError):
                 vol = 100
-            files.append((path, max(0, min(200, vol))))
+            files.append((cfg["kind"], path, max(0, min(200, vol))))
     return files
+
+
 # AI generation jobs tracking
 gen_jobs = {}  # {job_id: {type, kind, word, status, filename, started, finished, error, error_code, error_detail}}
 BOOT_ID = uuid.uuid4().hex[:12]   # this server process: a page sees from it that the server restarted (jobs are in memory)
@@ -1204,7 +1211,7 @@ def stop_all_sounds():
 _sequences = {}         # a sequence that starts or plays → its files: some are opened later (FUNK-137)
 
 
-def play_sound_sequence(paths, gap_ms=120, on_done=None):
+def play_sound_sequence(paths, gap_ms=120, on_done=None, voice=None, on_voice=None):
     """Play sound files back-to-back in a daemon thread. Stops when a newer sound starts.
 
     `paths` accepts either raw path strings (uses global volume) or
@@ -1215,6 +1222,10 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
 
     `on_done()` (FUNK-39) is called once when the sequence has ended, however it
     ended: played through, failed, or cut short by stop_all_sounds or a newer sound.
+
+    `voice` is the index of the spoken track (FUNK-141). `on_voice(heard)` is called once when it is known
+    whether it was heard: True when it has ended, False when the sequence was cut short before that. Not
+    called if the spoken track failed or was muted, or no player could be started: then nothing is known.
     """
     # Normalize to list of (path, vol_pct) tuples
     norm = []
@@ -1226,13 +1237,13 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
     me = object()
     _sequences[me] = [str(p) for p, _ in norm]          # from now on, until it has ended or could not start
     try:
-        _start_sequence(me, norm, gap_ms, on_done)
+        _start_sequence(me, norm, gap_ms, on_done, voice, on_voice)
     except BaseException:
         _sequences.pop(me, None)
         raise
 
 
-def _start_sequence(me, norm, gap_ms, on_done):
+def _start_sequence(me, norm, gap_ms, on_done, voice=None, on_voice=None):
     # the generation comes with the stop, atomically: two sequences started at once never share one
     gen = stop_all_sounds()
     if not norm:
@@ -1250,6 +1261,18 @@ def _start_sequence(me, norm, gap_ms, on_done):
         pass
 
     def _runner(file_list):
+        waiting = on_voice is not None and voice is not None         # for the end of the spoken track
+        # what the spoken track is started with: a later change is not heard in it. Until then the volume at the start
+        voice_vol = current_volume * file_list[voice][1] if waiting else 0
+
+        def said(heard):
+            nonlocal waiting
+            waiting = False
+            try:
+                on_voice(heard)
+            except Exception as e:
+                print(f"[sound] on_voice error: {e}", flush=True)
+
         try:
             for i, (p, vol_pct) in enumerate(file_list):
                 if _play_gen != gen:
@@ -1265,7 +1288,10 @@ def _start_sequence(me, norm, gap_ms, on_done):
                     )
                 except Exception as e:
                     print(f"[sound] sequence error on {p}: {e}", flush=True)
+                    waiting = False
                     return
+                if i == voice:
+                    voice_vol = pa_vol
                 with _play_lock:
                     current = _play_gen == gen
                     if current:
@@ -1273,17 +1299,26 @@ def _start_sequence(me, norm, gap_ms, on_done):
                 if not current:          # stopped between start and registration
                     proc.terminate()
                     return
-                proc.wait()
+                failed = proc.wait()
                 try:
                     active_processes.remove(proc)
                 except ValueError:
                     pass
-                if _play_gen != gen:
+                if _play_gen != gen:     # cut short: what paplay answers to a stop says nothing about the sound
                     return
+                if failed:
+                    print(f"[sound] {os.path.basename(str(p))}: paplay ended with {failed}", flush=True)
+                if waiting and i == voice:
+                    if failed or voice_vol <= 0:
+                        waiting = False
+                    else:
+                        said(True)
                 if i < len(file_list) - 1 and gap_ms > 0:
                     time.sleep(gap_ms / 1000.0)
         finally:
             _sequences.pop(me, None)
+            if waiting and _play_gen != gen and voice_vol > 0:       # cut short before the spoken track had ended
+                said(False)
             if on_done:
                 try:
                     on_done()
@@ -1365,7 +1400,7 @@ def _play_entry(key_name, entry, entry_index, order):
     word = entry.get("word", key_name)
     image = entry.get("image", "")
 
-    files = _collect_playable_files(entry, order)
+    files, voice = _playable_word(entry, order)
     first_sound = os.path.basename(files[0][0]) if files else ""
     print(f"[key] {key_name} → {word} ({len(files)} tracks, image={image})", flush=True)
 
@@ -1378,9 +1413,17 @@ def _play_entry(key_name, entry, entry_index, order):
         print(f"[sse] broadcast error: {e}", flush=True)
 
     if files:
-        play_sound_sequence(files)
+        play_sound_sequence(files, voice=voice, on_voice=_word_counter())
     if display:
         display.publish_letter(key_name, word, image)
+
+
+def _playable_word(entry, order):
+    """A word's files in the order they play, and the index of the first spoken one (None: it has none)."""
+    tracks = _playable_tracks(entry, order)
+    voice = next((i for i, (kind, _, _) in enumerate(tracks)
+                  if TRACK_KIND_META.get(kind, {}).get("generator") == "tts"), None)
+    return [(path, vol) for _, path, vol in tracks], voice
 
 
 def _replay_last():
@@ -1424,7 +1467,7 @@ def _play_number(digit):
 def _show_number(digit, num, idx, image, order):
     _normalize_number_entry(num)
     word = num.get("word", digit)
-    files = _collect_playable_files(num, order)
+    files, voice = _playable_word(num, order)
     first_sound = os.path.basename(files[0][0]) if files else ""
     print(f"[num] {digit} → {word} ({len(files)} tracks, image={image})", flush=True)
     try:
@@ -1435,7 +1478,7 @@ def _show_number(digit, num, idx, image, order):
     except Exception as e:
         print(f"[sse] broadcast error: {e}", flush=True)
     if files:
-        play_sound_sequence(files)
+        play_sound_sequence(files, voice=voice, on_voice=_word_counter())
     if display:
         display.publish_letter(digit, word, image)
 
@@ -1570,12 +1613,17 @@ def handle_key(key_name, raw_key=None, mods=(), virtual=False):
         else:
             _quiz_key(key_name, action, virtual)
         return
-    if not virtual and not stand_in:    # FUNK-40: the child's presses; test keys and the scissors do not count
+    counts = not virtual and not stand_in       # FUNK-40: the child's presses; test keys and the scissors do not count
+    if counts:
         _progress_press(key_name, action)
-    if action is not None:
-        _run_keymap_action(matched, action)
-        return
-    _handle_builtin(key_name)
+    _counted_press.on = counts
+    try:
+        if action is not None:
+            _run_keymap_action(matched, action)
+        else:
+            _handle_builtin(key_name)
+    finally:
+        _counted_press.on = False
 
 
 def _handle_builtin(key_name):
@@ -1803,6 +1851,21 @@ def _progress_press(key_name, action):
         print(f"[progress] press not counted: {e}", flush=True)
 
 
+_counted_press = threading.local()      # .on while this thread does what a counted press does (handle_key)
+
+
+def _word_counter():
+    """What counts whether the word that plays now is heard (FUNK-141); None if no counted press plays it."""
+    return _progress_word if getattr(_counted_press, "on", False) else None
+
+
+def _progress_word(heard):
+    try:
+        letter_progress.word(heard)
+    except Exception as e:          # counting must never break what plays
+        print(f"[progress] word not counted: {e}", flush=True)
+
+
 def _progress_quiz_result(letter, right, first_try, origin):
     """quiz.Quiz result hook: a question ended. Only answers from the real keyboard count."""
     if origin != "keyboard":
@@ -1824,7 +1887,7 @@ def _progress_save():
         rev, data = letter_progress.export()
         if rev == _progress_saved_rev:
             return False
-        settings["progress"] = data
+        settings["progress"], settings["heard"] = data, letter_progress.export_heard()
         save_settings()
         _progress_saved_rev = rev
         return True
@@ -1865,8 +1928,9 @@ def _progress_loop():
 
 def _progress_start():
     """At start: take over the saved counters and start the loop."""
-    letter_progress.load(settings.get("progress"))
-    settings["progress"] = letter_progress.export()[1]     # the key exists from now on (only replaced, never added)
+    letter_progress.load(settings.get("progress"), settings.get("heard"))
+    settings["progress"] = letter_progress.export()[1]     # the keys exist from now on (only replaced, never added)
+    settings["heard"] = letter_progress.export_heard()
     threading.Thread(target=_progress_loop, daemon=True, name="progress").start()
 
 

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201192623.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T19:26:23Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-141",
+      "pill_en": "Word heard",
+      "pill_de": "Wort gehört",
+      "benefit_en": "Parents see how often the spoken word is cut off by the next key, and where to put the voice first.",
+      "benefit_de": "Eltern sehen, wie oft die nächste Taste das gesprochene Wort abschneidet, und wo sie die Stimme nach vorn stellen.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

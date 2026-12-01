@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import threading
+import time
 import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -251,3 +252,299 @@ def test_csv_downloads(lp, handler, name, head):
     text = resp.body.decode("utf-8")
     assert text.startswith("\ufeff" + head) and text.endswith("\r\n")
     assert len(text.split("\r\n")) == (3 if name == "sitzungen" else len(keymap.LETTER_TARGETS) + 2)
+
+
+# ── was the spoken word heard (FUNK-141) ─────────────────────────────────────
+
+class Paplay:
+    """Plays until it ends by itself (end) or is stopped (terminate). Like the real one it answers 0 to both."""
+    def __init__(self, path, code=0):
+        self.path, self.code, self.over = path, code, threading.Event()
+
+    def wait(self):
+        assert self.over.wait(5)
+        return self.code
+
+    def poll(self):
+        return self.code if self.over.is_set() else None
+
+    def end(self):
+        self.over.set()
+
+    terminate = end
+
+
+@pytest.fixture
+def play(lp, monkeypatch, tmp_path):
+    """The real playback up to paplay: ``play.until(n)`` waits until n sounds were started."""
+    monkeypatch.undo()                                  # lp's stand-ins for what plays
+    sounds = tmp_path / "sounds"
+    sounds.mkdir()
+    tracks = lambda *kinds: {k: {"file": f"{k}.mp3", "enabled": True, "volume": 100} for k in kinds}
+    for k in ("FX", "DE", "EN"):
+        (sounds / f"{k}.mp3").write_bytes(b"x")
+    entry = lambda word, *kinds: {"id": word, "word": word, "image": "", "enabled": True, "tracks": tracks(*kinds)}
+    cfg = {"name": "S", "track_order": [{"kind": "FX", "enabled": True}, {"kind": "DE", "enabled": True},
+                                        {"kind": "EN", "enabled": True}],
+           "letters": {"A": {"entries": [entry("Affe", "FX", "DE", "EN")]}, "B": {"entries": [entry("Bach", "FX")]},
+                       "X": {"entries": [entry("Xylophon", "FX", "DE")]}},
+           "numbers": {"1": {"word": "Eins", "backgrounds": [], "tracks": tracks("DE")}}}
+    p = progress.Progress(keymap.LETTER_TARGETS, today=lambda: "2026-11-27")
+    for name, value in {"letter_progress": p, "settings": {"active_set": "s", "sets": {"s": cfg}, "favorites": []},
+                        "SETTINGS_PATH": str(tmp_path / "settings.json"), "startup_time": 0, "SOUNDS_DIR": str(sounds),
+                        "current_volume": 50, "display": None, "active_processes": [], "letter_place": {},
+                        "last_letter": None, "last_number": None, "number_cycle_index": {}, "_place_set": None,
+                        "_heard": None, "_progress_saved_rev": 0, "sse_broadcast": lambda *a, **k: None,
+                        "_active_keymap": lambda pid=None: {}}.items():
+        monkeypatch.setattr(server, name, value)
+    procs = []
+
+    def popen(cmd, **kw):
+        procs.append(Paplay(os.path.basename(cmd[-1]), getattr(play, "code", 0)))
+        return procs[-1]
+    play = types.SimpleNamespace(procs=procs, p=p, cfg=cfg)
+
+    def until(n):
+        for _ in range(500):
+            if len(procs) >= n:
+                return procs[n - 1]
+            time.sleep(0.01)
+        raise AssertionError([x.path for x in procs])
+
+    def counted(n, h):
+        for _ in range(300):
+            row = p.export_heard()["days"].get("2026-11-27", {"n": 0, "h": 0})
+            if (row["n"], row["h"]) == (n, h):
+                break
+            time.sleep(0.01)
+        time.sleep(0.05)                                # and no more
+        row = p.export_heard()["days"].get("2026-11-27", {"n": 0, "h": 0})
+        assert (row["n"], row["h"]) == (n, h)
+    play.until, play.counted = until, counted
+    monkeypatch.setattr(server.subprocess, "Popen", popen)
+    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: None)
+    yield play
+    server.stop_all_sounds()
+    for x in procs:
+        x.end()
+
+
+def test_a_word_is_heard_once_its_spoken_track_ended(play):
+    server.handle_key("A", "A")
+    play.until(1).end()                                 # the noise
+    play.counted(0, 0)                                  # not known yet
+    assert play.until(2).path == "DE.mp3"
+    play.until(2).end()
+    play.counted(1, 1)
+    play.until(3).end()                                 # the second voice changes nothing
+    play.counted(1, 1)
+
+
+@pytest.mark.parametrize("ended", [0, 1])
+def test_the_next_key_or_a_stop_cuts_a_word_off(play, ended):
+    server.handle_key("A", "A")
+    if ended:
+        play.until(1).end()
+    play.until(1 + ended)
+    server.handle_key("A", "A")                         # in the noise, or in the spoken word
+    play.counted(1, 0)
+    play.until(2 + ended).end()
+    play.until(3 + ended)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(2, 0)
+
+
+def test_a_cut_after_the_spoken_track_counts_as_heard(play):
+    server.handle_key("A", "A")
+    for n in (1, 2):
+        play.until(n).end()
+    play.until(3)                                       # the second voice plays
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 1)
+
+
+def test_numbers_and_again_count_like_letters(play):
+    server.handle_key("1", "1")
+    play.until(1).end()
+    play.counted(1, 1)
+    server.handle_key("ENTER", "ENTER")
+    play.until(2)
+    server.handle_key("ENTER", "ENTER")
+    play.counted(2, 1)
+    play.until(3).end()
+    play.counted(3, 2)
+
+
+def test_what_says_nothing_about_the_child_is_not_counted(play, monkeypatch):
+    server.handle_key("A", "A", virtual=True)           # a test key
+    play.until(1)
+    server.handle_key("X", "X", ("LEFTMETA",))          # the scissors play X's word
+    play.until(2)
+    server.handle_key("B", "B")                         # a noise without a word, cuts those two
+    play.until(3)
+    server.play_sound_sequence([("jingle", 100)])
+    play.until(4)
+    play.counted(0, 0)
+    monkeypatch.setattr(server, "current_volume", 0)    # muted: cut in the noise, or through to the end
+    server.handle_key("A", "A")
+    play.until(5)
+    server.handle_key("A", "A")
+    for n in (6, 7, 8):
+        play.until(n).end()
+    play.counted(0, 0)
+    monkeypatch.setattr(server, "current_volume", 50)
+    play.cfg["letters"]["A"]["entries"][0]["tracks"]["DE"]["volume"] = 0
+    server.handle_key("A", "A")
+    play.until(9)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(0, 0)
+
+
+def test_a_sound_that_failed_is_not_counted(play, monkeypatch, capsys):
+    play.code = 1                                       # paplay found no device
+    server.handle_key("A", "A")
+    for n in (1, 2, 3):
+        play.until(n).end()
+    play.counted(0, 0)
+    assert [l for l in capsys.readouterr().out.splitlines() if "paplay" in l] == [
+        f"[sound] {k}.mp3: paplay ended with 1" for k in ("FX", "DE", "EN")]
+    server.handle_key("B", "B")
+    play.until(4)
+    play.counted(0, 0)
+
+    def none(*a, **k):
+        raise FileNotFoundError("paplay")
+    monkeypatch.setattr(server.subprocess, "Popen", none)
+    server.handle_key("A", "A")
+    play.counted(0, 0)
+
+
+def test_a_noise_that_failed_does_not_matter(play):
+    play.code = 1
+    server.handle_key("A", "A")
+    play.until(1)                                       # the noise fails
+    play.code = 0
+    play.until(1).end()
+    play.until(2).end()
+    play.counted(1, 1)
+
+
+def test_the_volume_a_spoken_track_was_started_with_decides(play, monkeypatch):
+    server.handle_key("1", "1")
+    play.until(1)                                       # heard: turned down in the middle, then cut off
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    server.handle_key("1", "1")
+    play.until(2)                                       # muted: turned up in the middle, it stays so
+    monkeypatch.setattr(server, "current_volume", 50)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("1", "1")
+    play.until(3)
+    monkeypatch.setattr(server, "current_volume", 50)
+    play.until(3).end()                                 # … also to its end
+    play.counted(1, 0)
+    server.handle_key("1", "1")
+    play.until(4)
+    monkeypatch.setattr(server, "current_volume", 0)
+    play.until(4).end()
+    play.counted(2, 1)
+
+
+def test_until_the_spoken_track_starts_the_volume_at_the_press_counts(play, monkeypatch):
+    server.handle_key("A", "A")
+    play.until(1)                                       # cut off in the noise, whatever the volume is by then
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    server.handle_key("A", "A")
+    play.until(2)                                       # pressed while muted, turned up, cut off in the noise
+    monkeypatch.setattr(server, "current_volume", 50)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("A", "A")
+    play.until(3)                                       # turned up in the noise: the word is heard
+    monkeypatch.setattr(server, "current_volume", 50)
+    for n in (3, 4, 5):
+        play.until(n).end()
+    play.counted(2, 1)
+
+
+def test_a_player_that_cannot_start_counts_nothing_whatever_comes_next(play, monkeypatch):
+    real = server._sequences.pop
+
+    class Sequences(dict):                              # a stop comes while the failed sequence ends
+        def pop(self, *a):
+            server.stop_all_sounds()
+            return real(*a)
+    monkeypatch.setattr(server, "_sequences", Sequences())
+
+    def none(*a, **k):
+        raise FileNotFoundError("paplay")
+    monkeypatch.setattr(server.subprocess, "Popen", none)
+    server.handle_key("A", "A")
+    play.counted(0, 0)
+
+
+def test_a_test_key_after_a_real_one_is_not_taken_for_one(play, monkeypatch):
+    def boom(key):
+        raise RuntimeError("boom")
+    with monkeypatch.context() as m:
+        m.setattr(server, "_handle_builtin", boom)
+        with pytest.raises(RuntimeError):
+            server.handle_key("A", "A")
+    assert server._word_counter() is None               # also after a press that failed
+    server.handle_key("A", "A")
+    play.until(1)
+    assert server._word_counter() is None
+    server.handle_key("A", "A", virtual=True)
+    play.counted(1, 0)
+    for n in (2, 3, 4):
+        play.until(n).end()
+    play.counted(1, 0)
+
+
+def test_a_counter_that_fails_stops_no_sound(play, monkeypatch):
+    def boom(heard):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(play.p, "word", boom)
+    server.handle_key("A", "A")
+    for n in (1, 2, 3):
+        play.until(n).end()
+    monkeypatch.setattr(server, "_progress_word", boom)
+    server.handle_key("A", "A")
+    for n in (4, 5, 6):
+        play.until(n).end()
+
+
+def test_heard_words_are_saved_loaded_and_reset_with_the_progress(play, tmp_path, monkeypatch):
+    play.p.word(True)
+    assert server._progress_save()
+    want = {"version": 1, "since": "2026-11-27", "days": {"2026-11-27": {"n": 1, "h": 1}}}
+    assert json.loads((tmp_path / "settings.json").read_text())["heard"] == want
+    play.p.word(False)
+    assert server.settings["heard"] == want             # the saved copy is never changed in place
+    server._progress_save()
+    started = []
+    q = progress.Progress(keymap.LETTER_TARGETS, today=lambda: "2026-11-27")
+    monkeypatch.setattr(server, "letter_progress", q)
+    monkeypatch.setattr(server.threading, "Thread", lambda **kw: type("T", (), {"start": lambda s: started.append(1)})())
+    server._progress_start()
+    assert q.export_heard()["days"] == {"2026-11-27": {"n": 2, "h": 1}} and started == [1]
+    monkeypatch.undo()
+
+
+def test_the_heard_words_exist_from_the_start(lp, monkeypatch):
+    monkeypatch.setattr(server.threading, "Thread", lambda **kw: type("T", (), {"start": lambda s: None})())
+    server._progress_start()
+    assert server.settings["heard"] == {"version": 1, "since": None, "days": {}}
+
+
+def test_a_reset_by_the_page_clears_the_heard_words(lp):
+    lp.word(True)
+    server._progress_save()
+    status, _ = call(server.api_progress_reset)
+    assert status == 200 and server.settings["heard"] == {"version": 1, "since": None, "days": {}}

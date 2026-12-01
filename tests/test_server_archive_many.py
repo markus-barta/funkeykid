@@ -34,6 +34,8 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_refs_seen", None)
     monkeypatch.setattr(server, "_refs_left", {})
     monkeypatch.setattr(server, "_forgotten_open", set())
+    monkeypatch.setattr(server, "_heard", None)
+    monkeypatch.setattr(server, "_sequences", {})
     return d
 
 
@@ -426,6 +428,29 @@ def test_what_nochmal_would_play_stays(data, monkeypatch, heard, kind, stays):
     name = "a.mp3" if kind == "sound" else "a.png"
     put(data, name, folder=kind + "s")
     assert many([name], kind)[1]["kept"] == ({"left": 1} if stays else {})
+
+
+def test_what_a_sequence_still_has_to_play_stays(data, monkeypatch):
+    import threading
+    go, ended = threading.Event(), threading.Event()
+
+    class Proc:
+        def wait(self):
+            go.wait(5)
+
+        def terminate(self):
+            pass
+    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(server.subprocess, "Popen", lambda *a, **k: Proc())
+    put(data, "one.mp3"), put(data, "two.mp3"), put(data, "three.mp3")
+    server.play_sound_sequence([(str(data / "sounds/one.mp3"), 100), str(data / "sounds/two.mp3")], gap_ms=0, on_done=ended.set)
+    try:
+        r = many(["one.mp3", "two.mp3", "three.mp3"])[1]
+        assert (r["n"], r["kept"]) == (1, {"left": 2}) and files(data, "sounds") == ["one.mp3", "two.mp3"]
+    finally:
+        go.set()
+    assert ended.wait(5) and server._sequences == {}
+    assert many(["one.mp3", "two.mp3"])[1]["n"] == 2
 
 
 @pytest.mark.parametrize("kind,folders", [("sound", "SOUND_DIRS"), ("image", "IMAGE_DIRS")])

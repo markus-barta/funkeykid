@@ -1072,6 +1072,9 @@ def stop_all_sounds():
     return gen
 
 
+_sequences = {}         # generation → the files of a sequence that still plays: the next ones are opened later (FUNK-137)
+
+
 def play_sound_sequence(paths, gap_ms=120, on_done=None):
     """Play sound files back-to-back in a daemon thread. Stops when a newer sound starts.
 
@@ -1140,12 +1143,14 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
                 if i < len(file_list) - 1 and gap_ms > 0:
                     time.sleep(gap_ms / 1000.0)
         finally:
+            _sequences.pop(gen, None)
             if on_done:
                 try:
                     on_done()
                 except Exception as e:
                     print(f"[sound] on_done error: {e}", flush=True)
 
+    _sequences[gen] = [str(p) for p, _ in norm]
     threading.Thread(target=_runner, args=(norm,), daemon=True).start()
 
 
@@ -7211,7 +7216,8 @@ ARCHIVE_STEP = 20           # files between two looks at what is used (other req
 
 def _archive_stays(file_type):
     """Archiving many at once (FUNK-137): a function that says why a file stays ("" if it can go), as things are now.
-    "used": a set or a key has it; "left": one, or a job, had it until a moment ago, or it was heard last; "job": a job that runs or waits for review;
+    "used": a set or a key has it; "left": one, or a job, had it until a moment ago, or it is being played or was heard last;
+    "job": a job that runs or waits for review;
     "state": an earlier state of a set that may be brought back; "import": a set that is being imported; "new": just
     added; "gone": not in the library. Raises _ArchiveError if it is not the time, or that cannot be told."""
     _archive_not_now(file_type)
@@ -7223,12 +7229,13 @@ def _archive_stays(file_type):
     used, jobs, kept = _referenced_names(), _open_job_names(), set_backups.names()
     if kept is None:
         raise _ArchiveError(409, "Die früheren Stände der Sets lassen sich gerade nicht ganz lesen. Einzeln archivieren geht.")
-    again = {os.path.basename(n) for n in _referenced_names(list(_heard or ()))}      # what "Nochmal" would play
+    plays = _referenced_names(list(_heard or ()), list(_sequences.values()))      # what "Nochmal" would play, and what plays
+    plays = {os.path.basename(n) for n in plays}
     coming = _referenced_names(*[imp["set"] for imp in set_imports.values()]) if set_imports else set()
     folder, now = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, time.time()
 
     def why(name):
-        for reason, names in (("used", used), ("left", _refs_left), ("left", again), ("job", jobs), ("state", kept), ("import", coming)):
+        for reason, names in (("used", used), ("left", _refs_left), ("left", plays), ("job", jobs), ("state", kept), ("import", coming)):
             if name in names:
                 return reason
         try:

@@ -4863,19 +4863,24 @@ function funkeykid() {
     _okMany(d) { return Number.isInteger(d.n) && Array.isArray(d.archived) && this._isObj(d.kept); },
     async fileArchiveMany() {
       if (this.files.manyBusy || !this.fileManyN()) return;
-      const kind = this.files.kind, type = kind === 'sounds' ? 'sound' : 'image', filenames = this.fileListAll().slice(0, 1000), q = this.files.q.trim();
+      const kind = this.files.kind, type = kind === 'sounds' ? 'sound' : 'image', all = this.fileListAll(), q = this.files.q.trim(), max = 1000;
       const ok = { ok: d => this._okMany(d) }, where = () => [this.tab, this.files.kind, this.files.use, this.files.q.trim()].join('|'), here = where();
       this.files.manyBusy = 'archive';
       try {
-        const look = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames, dry: true } }, { ok: d => this._okMany(d) && Array.isArray(d.would) });
-        if (where() !== here) return;        // another list is shown meanwhile: this is not asked about it
-        if (!look.ok) { this.showToast('Nichts archiviert: ' + look.error, 'error'); this._filesAgain(); return; }
-        const stays = this._fileStays(look.d.kept);
-        if (!look.d.n) { this.showToast('Jetzt kann nichts davon ins Archiv: ' + stays, 'error'); this._filesAgain(); return; }
-        const yes = await this.ask({ title: this._fileN(kind, look.d.n) + ' archivieren?', ok: 'Archivieren',
+        let filenames = [], kept = {};       // what would go: looked through in parts, until a batch is full
+        for (let i = 0; i < all.length && filenames.length < max; i += max) {
+          const look = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames: all.slice(i, i + max), dry: true } }, { ok: d => this._okMany(d) && Array.isArray(d.would) });
+          if (where() !== here) return;      // another list is shown meanwhile: this is not asked about it
+          if (!look.ok) { this.showToast('Nichts archiviert: ' + look.error, 'error'); this._filesAgain(); return; }
+          filenames = filenames.concat(look.d.would).slice(0, max);
+          for (const [k, n] of Object.entries(look.d.kept)) kept[k] = (kept[k] || 0) + n;
+        }
+        const stays = this._fileStays(kept);
+        if (!filenames.length) { this.showToast('Jetzt kann nichts davon ins Archiv: ' + stays, 'error'); this._filesAgain(); return; }
+        const yes = await this.ask({ title: this._fileN(kind, filenames.length) + ' archivieren?', ok: 'Archivieren',
           text: (q ? 'Alle mit „' + q + '“ im Namen. ' : '') + 'Gelöscht wird nichts: Was aus der Bibliothek verschwindet, liegt danach im Archiv.' + (stays ? ' Es bleiben: ' + stays + '.' : '') });
         if (!yes) return;
-        const r = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames: look.d.would } }, { ...ok, ms: 60000 });      // what the question was about, and no more
+        const r = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames } }, { ...ok, ms: 60000 });      // what the question was about, and no more
         if (!r.ok) { this.showToast(this._callErr('Nichts archiviert', r), 'error'); await this._filesAgain(); return; }
         const went = new Set(r.d.archived.map(a => a.file)), left = this._fileStays(r.d.kept);
         if (went.has(this.pl.f)) this.plStop();
@@ -4897,7 +4902,8 @@ function funkeykid() {
           this.showToast(this._callErr('Nicht zurückgeholt', r), 'error');
           if (r.status === 404) this.files.undo = null;      // none of them is in the archive any more
         } else {
-          this.files.undo = null;
+          const rest = Array.isArray(r.d.rest) ? r.d.rest : [];
+          this.files.undo = rest.length ? { kind: u.kind, files: rest, text: this._fileN(u.kind, rest.length) + ' noch im Archiv.' } : null;
           this.showToast(this._fileN(u.kind, r.d.n) + (r.d.n === 1 ? ' ist' : ' sind') + ' wieder in der Bibliothek' + (r.d.renamed ? ', ' + r.d.renamed + ' unter neuem Namen' : '')
             + (r.d.failed ? '; ' + r.d.failed + ' nicht: ' + r.d.error : ''), r.d.failed ? 'error' : 'success');
         }

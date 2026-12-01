@@ -832,6 +832,8 @@ async def _save_errors(request, handler):
         return web.json_response(_SAVE_UNCERTAIN, status=500)
     except _Refused as e:
         return _refused(e)
+    except _NotNow as e:
+        return web.json_response({"error": e.msg}, status=e.status)
 
 
 _refs_seen = None       # what the sets, key maps and open jobs referred to at the last look (FUNK-137)
@@ -3089,6 +3091,8 @@ async def api_patch_entry(request):
     _, entry = _find_entry(entries, entry_id)
     if entry is None:
         return web.json_response(_NO_WORD, status=404)
+    if restore:
+        _bring_back(_patch_files(patch))
     import copy as _copy
     snapshot = _copy.deepcopy(entries)
     try:
@@ -3267,6 +3271,8 @@ async def api_add_entry(request):
         if have is not None:                    # a repeat of an add whose answer got lost: nothing twice
             import copy as _copy
             return web.json_response({"ok": True, "id": eid, "index": i, "existed": True, "entry": _copy.deepcopy(have)})
+    if restore:
+        _bring_back(_patch_files(patch))
     entry = {"word": "", "image": "", "enabled": True, "tracks": {}}
     if isinstance(eid, str) and _ENTRY_ID.fullmatch(eid):
         entry["id"] = eid
@@ -3455,6 +3461,8 @@ async def api_patch_number(request):
         return _refused(e)
     if "image" in patch or "enabled" in patch:
         return _bad_request("a number has backgrounds, not one picture, and is always on")
+    if restore:
+        _bring_back(_patch_files(patch))
     nums, n, snapshot = _number_for_write(set_id, digit)
     if "word" in patch:
         n["word"] = patch["word"]
@@ -3505,6 +3513,8 @@ async def api_number_bg_add(request):
     enabled, index = data.get("enabled", True), data.get("index")
     if not image or not isinstance(enabled, bool) or (index is not None and (isinstance(index, bool) or not isinstance(index, int))):
         return _bad_request("image, enabled (true/false) and index (a number) please")
+    if restore:
+        _bring_back([("image", image)])
     nums, n, snapshot = _number_for_write(set_id, digit)
     if _bg_index(n, image) >= 0:
         return web.json_response(_bg_answer(op, {"ok": True, "existed": True}))
@@ -7163,6 +7173,27 @@ def _unarchive(file_type, filename, dst):
         print(f"[archive] could not restore {filename}: {e}", flush=True)
 
 
+class _NotNow(_ArchiveError):
+    """An undo that has to wait: 503, the page tries again."""
+
+
+def _bring_back(files):
+    """An undo names files as they were: one that was archived since comes back with it (FUNK-137). files: (type, name)."""
+    for file_type, name in files:
+        if not name or os.path.lexists(os.path.join(SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, name)):
+            continue
+        try:
+            _restore_one(file_type, name)
+            print(f"[archive] {name} brought back for an undo", flush=True)
+        except _ArchiveError as e:
+            if e.status not in (400, 404):          # it is there, and cannot come now
+                raise _NotNow(503, e.msg) from e
+
+
+def _patch_files(patch):
+    return [("image", patch.get("image"))] + [("sound", t.get("file")) for t in patch.get("tracks", {}).values()]
+
+
 def _archive_not_now(file_type):
     """Raises _ArchiveError while others write library files by their names."""
     if _committing:         # an import that fails takes the files away that it wrote; one that works needs those it found
@@ -7420,7 +7451,7 @@ async def api_restore_many(request):
     """Undo of api_archive_many: bring exactly these archived files back (FUNK-137).
 
     Body: {"type", "files": [{"name", "id", "file"?}]}, as that answered. Answers {"n", "renamed": how many have another name now,
-    "failed": how many are not back, "error": why, or ""}."""
+    "failed": how many are not back, "error": why, or "", "rest": those of them that can be tried again}."""
     try:
         data = await _json_object(request)
     except ValueError as e:
@@ -7429,7 +7460,7 @@ async def api_restore_many(request):
     if (not file_type or not isinstance(files, list) or not files or len(files) > ARCHIVE_MANY_MAX
             or not all(isinstance(f, dict) and isinstance(f.get("name"), str) and isinstance(f.get("id"), str) for f in files)):
         return _bad_request("type and files expected")
-    n, renamed, failed, gone, error = 0, 0, 0, 0, ""
+    n, renamed, failed, gone, error, rest = 0, 0, 0, 0, "", []
     for i, f in enumerate(files):
         if i and i % ARCHIVE_STEP == 0:
             await asyncio.sleep(0)
@@ -7438,7 +7469,8 @@ async def api_restore_many(request):
         except _ArchiveError as e:
             error = error or e.msg
             if e.status in (409, 507):          # not now, or the disk: that is so for the others, too
-                failed += len(files) - i
+                rest = files[i:]
+                failed += len(rest)
                 break
             failed += 1
             gone += e.status == 404
@@ -7450,7 +7482,7 @@ async def api_restore_many(request):
     if not n:
         return web.json_response({"error": error}, status=409)
     print(f"[archive] {n} {file_type}s brought back, not: {failed}", flush=True)
-    return web.json_response({"ok": True, "n": n, "renamed": renamed, "failed": failed, "error": error})
+    return web.json_response({"ok": True, "n": n, "renamed": renamed, "failed": failed, "error": error, "rest": rest})
 
 
 async def api_restore_file(request):

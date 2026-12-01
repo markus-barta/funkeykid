@@ -355,6 +355,82 @@ def test_a_forgotten_job_still_keeps_the_file_to_review(data, monkeypatch):
     assert (r["n"], r["kept"]) == (1, {"job": 1}) and files(data, "sounds") == ["cand.mp3"]
 
 
+def test_an_undo_can_be_tried_again_for_the_rest(data, monkeypatch):
+    names = [f"f{i:02}.mp3" for i in range(45)]
+    for n in names:
+        put(data, n)
+    r = many(names)[1]
+    real, seen = server._archive_not_now, []
+
+    def look(file_type):
+        seen.append(1)
+        if len(seen) == 21:
+            monkeypatch.setattr(server, "_committing", {"t": "x.zip"})
+        real(file_type)
+    monkeypatch.setattr(server, "_archive_not_now", look)
+    st, u = back(r["archived"])
+    assert (st, u["n"], u["failed"], len(u["rest"])) == (200, 20, 25, 25) and "importiert" in u["error"]
+    monkeypatch.setattr(server, "_committing", {})
+    st, u = back(u["rest"])
+    assert (st, u["n"], u["failed"], u["rest"]) == (200, 25, 0, []) and files(data, "sounds") == names
+
+
+def one(method, path, body):
+    async def go():
+        async with TestClient(TestServer(server.create_app())) as c:
+            r = await c.request(method, path, json=body)
+            return r.status, json.loads(await r.read())
+    return asyncio.run(go())
+
+
+UNDOS = [("PATCH", "/api/sets/s/letters/A/entries/e1", {"tracks": {"DE": {"file": "was.mp3", "enabled": True}}}, "sounds"),
+         ("PATCH", "/api/sets/s/letters/A/entries/e1", {"image": "was.png"}, "images"),
+         ("POST", "/api/sets/s/letters/A/entries", {"id": "e2xxxxxx", "index": 0, "word": "Bär", "image": "was.png"}, "images"),
+         ("PATCH", f"/api/sets/s/numbers/1/entries/{server.NUMBER_ENTRY_ID}", {"tracks": {"DE": {"file": "was.mp3", "enabled": True}}}, "sounds"),
+         ("POST", "/api/sets/s/numbers/1/backgrounds", {"image": "was.png", "index": 0}, "images")]
+
+
+def undo_data(data, folder, monkeypatch):
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    server.settings["sets"] = entry("")
+    server.settings["sets"]["s"]["numbers"] = {"1": {"word": "Eins", "tracks": {}, "backgrounds": []}}
+    name = "was.mp3" if folder == "sounds" else "was.png"
+    put(data, name, b"mine", folder="archive/" + folder)
+    return name
+
+
+@pytest.mark.parametrize("method,path,body,folder", UNDOS)
+def test_the_editors_undo_brings_an_archived_file_back(data, monkeypatch, method, path, body, folder):
+    """However late it arrives (a browser that was offline): the word never points at a file in the archive."""
+    name = undo_data(data, folder, monkeypatch)
+    st, _ = one(method, path, {**body, "restore": True})
+    assert st == 200 and (data / folder / name).read_bytes() == b"mine" and files(data, "archive/" + folder) == []
+    assert name in server._referenced_names()
+
+
+@pytest.mark.parametrize("method,path,body,folder", UNDOS)
+def test_an_undo_waits_while_a_set_is_imported(data, monkeypatch, method, path, body, folder):
+    name = undo_data(data, folder, monkeypatch)
+    monkeypatch.setattr(server, "_committing", {"t": "x.zip"})
+    before = json.dumps(server.settings["sets"])
+    st, r = one(method, path, {**body, "restore": True})
+    assert st == 503 and "importiert" in r["error"] and files(data, "archive/" + folder) == [name]
+    assert name not in server._referenced_names() and json.loads(before)["s"]["letters"] == server.settings["sets"]["s"]["letters"]
+
+
+@pytest.mark.parametrize("method,path,body,folder", UNDOS)
+def test_an_undo_of_a_file_that_is_nowhere_is_as_before(data, monkeypatch, method, path, body, folder):
+    name = undo_data(data, folder, monkeypatch)
+    os.unlink(data / "archive" / folder / name)
+    assert one(method, path, {**body, "restore": True})[0] == 200 and name in server._referenced_names()
+
+
+@pytest.mark.parametrize("method,path,body,folder", UNDOS)
+def test_only_an_undo_brings_back(data, monkeypatch, method, path, body, folder):
+    name = undo_data(data, folder, monkeypatch)
+    assert one(method, path, body)[0] == 400 and files(data, "archive/" + folder) == [name]
+
+
 def test_a_file_that_came_in_without_a_request_is_noted_when_it_leaves(data, monkeypatch):
     """A fill run put it on the word (no request), the page takes it off: its undo may want it back."""
     monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)

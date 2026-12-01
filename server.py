@@ -452,7 +452,23 @@ def _register_job(job):
     done = [j for j in gen_jobs.values() if j.get("status") in ("done", "error")]
     for j in sorted(done, key=lambda j: j.get("finished") or j.get("started") or 0)[:max(0, len(done) - GEN_JOBS_KEEP)]:
         gen_jobs.pop(j["id"], None)
+        if _job_open(j):
+            _forgotten_open.add(j.get("filename"))
     return job
+
+
+_forgotten_open = set()     # files of forgotten jobs that a page may still offer for review (FUNK-137)
+
+
+def _job_open(j):
+    """Runs, or its file waits for review."""
+    return j.get("status") in ("queued", "generating") or bool((j.get("target") or j.get("held_target")) and not j.get("applied"))
+
+
+def _open_job_names():
+    return _forgotten_open | {j.get("filename") for j in gen_jobs.values() if _job_open(j)}
+
+
 # AI request/response log: the newest AI_LOG_MAX entries, kept in DATA_DIR/ai-log.jsonl so a restart or a
 # roll does not empty "KI-Anfragen & Antworten" (FUNK-90). Prompts and short answers only, never keys.
 ai_log = []
@@ -818,14 +834,15 @@ async def _save_errors(request, handler):
         return _refused(e)
 
 
-_refs_seen = None       # what the sets and key maps referred to at the last look (FUNK-137)
+_refs_seen = None       # what the sets, key maps and open jobs referred to at the last look (FUNK-137)
 _refs_left = {}         # name → when it was seen to be referred to no more (time.monotonic)
 
 
 def _note_refs():
-    """Remember when a file name leaves the sets and key maps: a page's "Rückgängig" may want it back soon."""
+    """Remember when a file name leaves the sets, key maps and open jobs: a page's "Rückgängig" may want it back soon,
+    or a reviewed file is about to be put on its word."""
     global _refs_seen
-    refs, now = _referenced_names(), time.monotonic()
+    refs, now = _referenced_names() | _open_job_names(), time.monotonic()
     for name in (_refs_seen or set()) - refs:
         _refs_left[name] = now
     for name in [n for n, at in _refs_left.items() if n in refs or now - at > ARCHIVE_LEFT_S]:
@@ -7162,7 +7179,7 @@ ARCHIVE_STEP = 20           # files between two looks at what is used (other req
 
 def _archive_stays(file_type):
     """Archiving many at once (FUNK-137): a function that says why a file stays ("" if it can go), as things are now.
-    "used": a set or a key has it; "left": one had it until a moment ago; "job": a job that runs or waits for review;
+    "used": a set or a key has it; "left": one, or a job, had it until a moment ago; "job": a job that runs or waits for review;
     "state": an earlier state of a set that may be brought back; "import": a set that is being imported; "new": just
     added; "gone": not in the library. Raises _ArchiveError if it is not the time, or that cannot be told."""
     _archive_not_now(file_type)
@@ -7171,16 +7188,14 @@ def _archive_stays(file_type):
     if quiz_engine.active:  # its question keeps the files it began with
         raise _ArchiveError(409, "Gerade läuft ein Quiz. Versuch es danach nochmal.")
     _note_refs()
-    used, kept = _referenced_names(), set_backups.names()
+    used, jobs, kept = _referenced_names(), _open_job_names(), set_backups.names()
     if kept is None:
         raise _ArchiveError(409, "Die früheren Stände der Sets lassen sich gerade nicht ganz lesen. Einzeln archivieren geht.")
-    busy = {j.get("filename") for j in gen_jobs.values()
-            if j.get("status") in ("queued", "generating") or ((j.get("target") or j.get("held_target")) and not j.get("applied"))}
     coming = _referenced_names(*[imp["set"] for imp in set_imports.values()]) if set_imports else set()
     folder, now = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, time.time()
 
     def why(name):
-        for reason, names in (("used", used), ("left", _refs_left), ("job", busy), ("state", kept), ("import", coming)):
+        for reason, names in (("used", used), ("left", _refs_left), ("job", jobs), ("state", kept), ("import", coming)):
             if name in names:
                 return reason
         try:

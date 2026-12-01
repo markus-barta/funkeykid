@@ -33,6 +33,7 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(server.set_backups, "names", lambda: set())
     monkeypatch.setattr(server, "_refs_seen", None)
     monkeypatch.setattr(server, "_refs_left", {})
+    monkeypatch.setattr(server, "_forgotten_open", set())
     return d
 
 
@@ -332,6 +333,26 @@ def test_an_unreadable_wish_moves_nothing(data, body):
     put(data, "a.mp3")
     ((st, r),) = call(("/api/archive/many", body))
     assert st == 400 and r["error"] and files(data, "sounds") == ["a.mp3"] and files(data, "archive/sounds") == []
+
+
+def test_a_reviewed_file_stays_until_it_is_on_its_word(data):
+    """"Neue übernehmen" detaches the job first and puts the file on the word then."""
+    put(data, "cand.mp3")
+    server.gen_jobs["j"] = {"id": "j", "filename": "cand.mp3", "status": "done", "target": {"letter": "A"}}
+    (st, _), (_, r) = call(("/api/jobs/j/detach", {}), ("/api/archive/many", {"type": "sound", "filenames": ["cand.mp3"]}))
+    assert st == 200 and r["kept"] == {"left": 1} and files(data, "sounds") == ["cand.mp3"]
+
+
+def test_a_forgotten_job_still_keeps_the_file_to_review(data, monkeypatch):
+    monkeypatch.setattr(server, "GEN_JOBS_KEEP", 2)
+    put(data, "cand.mp3"), put(data, "done.mp3")
+    server._register_job({"id": "a", "filename": "cand.mp3", "status": "done", "finished": 1, "target": {"letter": "A"}})
+    server._register_job({"id": "b", "filename": "done.mp3", "status": "done", "finished": 2, "target": {"letter": "A"}, "applied": True})
+    for i in range(3):
+        server._register_job({"id": f"n{i}", "filename": f"n{i}.mp3", "status": "done", "finished": 3 + i, "target": None})
+    assert set(server.gen_jobs) == {"n1", "n2"}
+    r = many(["cand.mp3", "done.mp3"])[1]
+    assert (r["n"], r["kept"]) == (1, {"job": 1}) and files(data, "sounds") == ["cand.mp3"]
 
 
 def test_a_file_that_came_in_without_a_request_is_noted_when_it_leaves(data, monkeypatch):

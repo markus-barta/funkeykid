@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201004938.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T00:49:38Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-130",
+      "pill_en": "Honest buttons",
+      "pill_de": "Ehrliche Knöpfe",
+      "benefit_en": "The stop button really stops, and every button says when something did not work.",
+      "benefit_de": "Der Stopp-Knopf stoppt wirklich, und jeder Knopf sagt, wenn etwas nicht ging.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

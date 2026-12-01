@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-11-30T21:17:24Z",
+  "generated_at": "2026-12-01T00:49:41Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261130211721.0.0.json",
+        "source": "release-notes/261201004938.0.0.json",
+        "snapshot_sha256": "94fd474b5f49bdd3d1b5f3a86c4bc18f3b087d02f88e645e59c63b7d8177d8cc",
+        "captured_at": "2026-12-01T00:49:38Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-130",
+            "pill_en": "Honest buttons",
+            "pill_de": "Ehrliche Knöpfe",
+            "benefit_en": "The stop button really stops, and every button says when something did not work.",
+            "benefit_de": "Der Stopp-Knopf stoppt wirklich, und jeder Knopf sagt, wenn etwas nicht ging.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Honest buttons",
+        "intro": ""
+      },
+      "version": "261201004938.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 66,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T00:49:38Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Honest buttons",
+      "tickets": [
+        "FUNK-130"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261130211721.0.0:release-notes/261130211721.0.0.json",
         "snapshot_sha256": "1ee8ce43e7e73fcba98845afad5ccec67de4b36fcf74f03776c0903c269bd71f",
         "captured_at": "2026-11-30T21:17:21Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261130211721.0.0",
-      "tag": "",
+      "tag": "v261130211721.0.0",
       "release_channel": "stable",
       "release_sequence": 65,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-11-30T21:17:21Z",
-      "tagged_at": null,
+      "tagged_at": "2026-11-30T21:18:24Z",
       "published_at": null,
       "headline": "Clear headings, tiles",
       "tickets": [
         "FUNK-129"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "2a51c221d5af32d03081f3cd827366dd4d56589f",
+          "subject": "fix: heading levels, tile names and the dialog's role (FUNK-129) (#73)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-129"
+          ],
+          "at": "2026-11-30T22:18:19+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-129",
+              "pill_en": "Clear headings, tiles",
+              "pill_de": "Klare Überschriften, Kacheln",
+              "benefit_en": "Screen readers and voice control can use what is written on the pages and tiles.",
+              "benefit_de": "Vorlese-Programme und Sprachsteuerung können nutzen, was auf Seiten und Kacheln steht.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "2a51c221d5af32d03081f3cd827366dd4d56589f",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/2a51c221d5af32d03081f3cd827366dd4d56589f",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -4781,7 +4853,7 @@
     }
   ],
   "pending": {
-    "base_version": "261130211721.0.0",
+    "base_version": "261201004938.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

@@ -202,7 +202,7 @@ def body_routes():
 
 
 @pytest.mark.parametrize("method,path", sorted(set(body_routes())))
-@pytest.mark.parametrize("body", [b"{", b"[]", b'"x"', b"\xff"])
+@pytest.mark.parametrize("body", [b"{", b"[]", b'"x"', b"\xff", b"null"])
 def test_a_body_nobody_can_read_is_refused_in_german(st, monkeypatch, method, path, body):
     monkeypatch.setenv("ELEVENLABS_API_KEY", "lab")
     monkeypatch.setenv("OPENROUTER_API_KEY", "lab")

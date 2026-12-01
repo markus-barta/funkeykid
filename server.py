@@ -6650,7 +6650,7 @@ async def api_fill_start(request):
     global fill_run
     set_id = request.match_info["set_id"]
     try:
-        data = await _json_object(request, optional=True)
+        data = await _json_object(request) if request.can_read_body else {}
     except ValueError as e:
         return _refused(e)                              # never a paid run for a request nobody can read
     kind = str(data.get("kind") or "DE").upper()

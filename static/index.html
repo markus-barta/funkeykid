@@ -5495,7 +5495,7 @@ function funkeykid() {
       const bgReq = k === 'BG' ? this._edBgRequest(L, word, desc, target) : null;
       // FUNK-130: every start has an id. The server makes one job for it, however often it arrives: after a start that
       // was not confirmed, the same request has the same id.
-      const want = JSON.stringify([word, prompt, desc, bgReq]);
+      const want = JSON.stringify(k === 'BG' ? bgReq : k === 'IMG' ? [word, desc] : [word, prompt]);      // what is sent
       const op = this._genLost[key] && this._genLost[key].want === want ? this._genLost[key].op : this._newId();
       // queued: after the entry and its prompt are on the server (a new word's add comes first)
       this._edEnqueue({ type: 'gen', run: async () => {

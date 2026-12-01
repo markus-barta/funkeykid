@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201174445.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T17:44:45Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-140",
+      "pill_en": "Words where needed",
+      "pill_de": "Wörter wo nötig",
+      "benefit_en": "Parents see which often pressed letters have few words and open them with one tap.",
+      "benefit_de": "Eltern sehen, welche oft gedrückten Buchstaben wenige Wörter haben, und öffnen sie mit einem Tipp.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

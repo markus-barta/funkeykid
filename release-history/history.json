@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T03:51:07Z",
+  "generated_at": "2026-12-01T04:52:26Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201035105.0.0.json",
+        "source": "release-notes/261201045223.0.0.json",
+        "snapshot_sha256": "f4d3d9759464694b5aaacda0d1ad24aac2130c2d495a14f966b94c690ec97874",
+        "captured_at": "2026-12-01T04:52:23Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-133",
+            "pill_en": "Keyboard on phones",
+            "pill_de": "Tastatur am Handy",
+            "benefit_en": "On the phone all test keys are in sight, and a tapped key shows its settings at once.",
+            "benefit_de": "Am Handy sind alle Testtasten zu sehen, und eine angetippte Taste zeigt sofort ihre Einstellungen.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Keyboard on phones",
+        "intro": ""
+      },
+      "version": "261201045223.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 69,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T04:52:23Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Keyboard on phones",
+      "tickets": [
+        "FUNK-133"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201035105.0.0:release-notes/261201035105.0.0.json",
         "snapshot_sha256": "6fd9f93c2b373d8371896b807dcfaf446b94edfe925f97e05525ade94fa98d36",
         "captured_at": "2026-12-01T03:51:05Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201035105.0.0",
-      "tag": "",
+      "tag": "v261201035105.0.0",
       "release_channel": "stable",
       "release_sequence": 68,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T03:51:05Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T03:52:17Z",
       "published_at": null,
       "headline": "Close button",
       "tickets": [
         "FUNK-132"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "61aae641aafa9209b54a321c194c39fcc22f4440",
+          "subject": "fix: on the phone the editor's close button stays at the top right (FUNK-132) (#76)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-132"
+          ],
+          "at": "2026-12-01T04:52:12+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-132",
+              "pill_en": "Close button",
+              "pill_de": "Knopf zum Schließen",
+              "benefit_en": "On the phone the editor's close button is always where the thumb expects it.",
+              "benefit_de": "Am Handy ist der Knopf zum Schließen im Editor immer oben rechts.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "61aae641aafa9209b54a321c194c39fcc22f4440",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/61aae641aafa9209b54a321c194c39fcc22f4440",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -4997,7 +5069,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201035105.0.0",
+    "base_version": "261201045223.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

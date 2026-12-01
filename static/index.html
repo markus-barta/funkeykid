@@ -18,7 +18,22 @@
     .fk-tabs > .tab { flex: none; white-space: nowrap; }
     .fk-tabs > .tab:first-child { margin-left: auto; }   /* centred when it fits, scrolls from the first tab when not */
     .fk-tabs > .tab:last-child { margin-right: auto; }
-    .fk-testkb { max-width: 100%; overflow-x: auto; padding-bottom: 0.25rem; }
+    /* ── Test keys (FUNK-133): eleven to a row, on a phone too ── */
+    .fk-testkb { display: grid; grid-template-columns: repeat(22, minmax(0, 1fr)); gap: 4px; max-width: 492px; margin: 0 auto; touch-action: manipulation; }
+    .fk-testkb .kbd-key { grid-column: auto / span 2; min-width: 0; width: auto; height: 42px; min-height: 42px; padding: 0; flex-wrap: nowrap; }
+    .fk-testkb .kbd-key.w3 { grid-column-end: span 3; } .fk-testkb .kbd-key.w4 { grid-column-end: span 4; } .fk-testkb .kbd-key.w8 { grid-column-end: span 8; }
+    .fk-testkb .kbd-key.at3 { grid-column-start: 3; } .fk-testkb .kbd-key.at6 { grid-column-start: 6; }
+    @media (max-width: 479px) { .fk-testkb { margin-inline: -8px; } }
+    /* picture, panel of the chosen key, the rest: in this order; beside the picture where there is room */
+    .fk-kbcols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+    .fk-kbcols > * { min-width: 0; }
+    @media (max-width: 1315px) { .fk-kbcols > aside.is-empty { display: none; } }
+    @media (min-width: 1316px) {
+      .fk-kbcols { grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto 1fr; row-gap: 12px; }
+      .fk-kbcols > aside { grid-column: 2; grid-row: 1 / span 2; }
+    }
+    .fk-try { padding: 28px 32px 32px; }
+    @media (max-width: 639px) { .fk-try, .fk-kbpage .ui-card > .card-body { padding: 16px; } }
     @media (max-width: 639px) { .kbd.fk-wide-only { display: none; } }   /* keyboard hints: not on phones */
     .fk-testkb .kbd-key { background: #2a323c; border: 1px solid #3a4452; }
     .fk-testkb .kbd-key:active, .fk-testkb .kbd-key.pressed { background: oklch(var(--p)); color: oklch(var(--pc)); }
@@ -31,7 +46,10 @@
     .max-h-70vh { max-height: 70vh; }
 
     /* ── Drawn keyboard (FUNK-63): keys placed from profile data, sized in key units ── */
-    .kb-wrap { background: #0e1114; border: 1px solid oklch(var(--b3)); border-radius: 1rem; padding: 0.9rem; overflow-x: auto; }
+    .kb-wrap { background: #0e1114; border: 1px solid oklch(var(--b3)); border-radius: 1rem; padding: 0.9rem; overflow-x: auto; overscroll-behavior-x: contain; }
+    .kb-wrap.more-r { --kb-r: rgba(0,0,0,.12); } .kb-wrap.more-l { --kb-l: rgba(0,0,0,.12); }       /* it goes on there */
+    .kb-wrap.more-l, .kb-wrap.more-r { -webkit-mask-image: linear-gradient(to right, var(--kb-l, #000), #000 48px, #000 calc(100% - 48px), var(--kb-r, #000));
+      mask-image: linear-gradient(to right, var(--kb-l, #000), #000 48px, #000 calc(100% - 48px), var(--kb-r, #000)); }
     .kb-scale { container-type: inline-size; min-width: 560px; }
     .kb { position: relative; width: 100%; --u: calc(100cqw / var(--kb-w)); height: calc(var(--u) * var(--kb-h)); }
     .kb.is-loading { opacity: 0.55; pointer-events: none; }
@@ -1606,7 +1624,7 @@
     </div>
 
     <!-- ═══ TEST TAB ═══ -->
-    <div x-show="tab === 'test' && !!kbProfile" x-cloak>
+    <div class="fk-kbpage" x-show="tab === 'test' && !!kbProfile" x-cloak>
       <!-- Key map (FUNK-62) on a drawn keyboard, per keyboard profile (FUNK-63) -->
       <div class="max-w-6xl mx-auto mb-6 flex flex-col gap-4">
         <div class="ui-card">
@@ -1704,9 +1722,9 @@
           </div>
         </div>
 
-        <div class="flex flex-wrap gap-4 items-start">
-          <div class="flex flex-col gap-3 min-w-0" style="flex: 999 1 640px">
-            <div class="kb-wrap">
+        <div class="fk-kbcols">
+          <div class="flex flex-col gap-3">
+            <div class="kb-wrap" :class="{ 'more-l': kbMore.l, 'more-r': kbMore.r }" @scroll.passive="kbEdges($el)" x-init="new ResizeObserver(() => kbEdges($el)).observe($el)">
               <div class="kb-scale">
                 <div class="kb" :class="kbLoading && 'is-loading'" :aria-busy="kbLoading ? 'true' : 'false'" :style="kbStyle()" role="group"
                      :aria-label="'Tastatur ' + (kbProfile?.name || '') + ': Taste antippen zum Auswählen'">
@@ -1725,15 +1743,8 @@
                 </div>
               </div>
             </div>
-            <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs opacity-80">
-              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-letter"></span>Buchstabe / Ziffer (Inhalt aus dem Set)</span>
-              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-sound"></span>♪ Geräusch</span>
-              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-imgsound"></span>▣ Bild + Geräusch</span>
-              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-func"></span>ƒ Funktion</span>
-              <span class="inline-flex items-center gap-1"><span class="kb-legend-none"></span>nicht belegt</span>
-              <span><span class="kb-legend-fn">rot</span> = mit fn</span>
-              <span>Zeichen oben rechts = eigene Belegung</span>
-            </div>
+            <p class="ui-faint text-xs" style="margin:0" x-show="kbMore.l || kbMore.r"
+               x-text="kbMore.l && kbMore.r ? '← Links und rechts geht es weiter: wischen →' : kbMore.r ? 'Rechts geht es weiter: wischen →' : '← Links geht es weiter: wischen'"></p>
 
             <div class="text-sm" x-show="kmLast">
               Zuletzt gedrückt: <code class="kbd kbd-sm" x-text="kmLast?.id"></code>
@@ -1741,43 +1752,10 @@
               <span class="ui-badge warn" x-show="kmLast && !kbInPicture(kmLast)">nicht im Bild</span>
               <button type="button" class="ui-btn xs ui-btn-ghost" x-show="!kmLearn && kmLast?.id" @click="kbSelectId(kmLast.id)">belegen</button>
             </div>
-            <div class="flex flex-wrap items-center gap-2" x-show="(km.seen_unassigned || []).length">
-              <span class="text-sm font-semibold">Gedrückt, aber ohne eigene Wirkung:</span>
-              <template x-for="u in km.seen_unassigned" :key="u.id">
-                <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(u.id)" :title="kmSilentTitle(u)"><span x-text="kbNameFor(u.id)"></span><b class="num" x-show="u.n" x-text="u.n + '×'"></b></button>
-              </template>
-              <span class="text-xs opacity-70" x-show="kmSilent().length">Wie oft, seit sie gezählt werden; die häufigsten zuerst. Was 30 Tage niemand drückt, verschwindet.</span>
-            </div>
-            <div class="flex flex-col gap-2 rounded-box border border-base-300 p-3" x-show="(km.suggestions || []).length">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-sm font-semibold">Vorschläge für diese Tastatur:</span>
-                <button type="button" class="ui-btn xs ui-btn-pri" style="margin-left:auto" :disabled="kbSugBusy" @click="kbApplyAll()"
-                        x-text="(km.suggestions || []).length === 1 ? 'Übernehmen' : 'Alle ' + (km.suggestions || []).length + ' übernehmen'"></button>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <template x-for="s in (km.suggestions || [])" :key="s.id">
-                  <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(s.id)" x-text="s.name === s.describe ? s.name : s.name + ' → ' + s.describe"></button>
-                </template>
-              </div>
-              <span class="text-xs opacity-70">Diese Tasten haben bisher keine Funktion. Jede lässt sich danach einzeln ändern oder zurücksetzen.</span>
-            </div>
-            <div x-show="Object.keys(km.map || {}).length">
-              <h3 class="font-semibold mb-1">Eigene Belegungen <span class="font-normal opacity-60" x-text="'(' + (km.profile_name || '') + ')'"></span></h3>
-              <ul class="flex flex-col gap-1">
-                <template x-for="kid in Object.keys(km.map || {})" :key="kid">
-                  <li class="flex flex-wrap items-center gap-2 text-sm">
-                    <code class="kbd kbd-sm" x-text="kid"></code>
-                    <span x-text="(km.describe || {})[kid]"></span>
-                    <button type="button" class="ui-btn xs ui-btn-ghost" @click="kbSelectId(kid)">Bearbeiten</button>
-                    <button type="button" class="ui-btn xs ui-btn-ghost" @click="kmReset(kid)">Zurücksetzen</button>
-                  </li>
-                </template>
-              </ul>
-            </div>
           </div>
 
           <!-- Selected key -->
-          <aside class="ui-card min-w-0" style="flex: 1 1 340px" aria-label="Ausgewählte Taste">
+          <aside id="kb-panel" class="ui-card" :class="!kmSel && !kbSelSlot && 'is-empty'" aria-label="Ausgewählte Taste">
             <div class="card-body p-4 gap-3">
               <p class="text-sm opacity-70" x-show="!kmSel && !kbSelSlot">Noch keine Taste ausgewählt. Tipp eine Taste im Bild an oder drück sie im Lernmodus.</p>
               <div class="flex gap-3 items-center" x-show="kmSel || kbSelSlot">
@@ -1889,80 +1867,91 @@
               <button type="button" class="ui-btn sm ui-btn-ghost self-start" x-show="kmSel || kbSelSlot" @click="kmSel = null; kbSelSlot = null">Schließen</button>
             </div>
           </aside>
+
+          <div class="flex flex-col gap-3">
+            <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs opacity-80">
+              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-letter"></span>Buchstabe / Ziffer (Inhalt aus dem Set)</span>
+              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-sound"></span>♪ Geräusch</span>
+              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-imgsound"></span>▣ Bild + Geräusch</span>
+              <span class="inline-flex items-center gap-1"><span class="kb-legend-bar act-func"></span>ƒ Funktion</span>
+              <span class="inline-flex items-center gap-1"><span class="kb-legend-none"></span>nicht belegt</span>
+              <span><span class="kb-legend-fn">rot</span> = mit fn</span>
+              <span>Zeichen oben rechts = eigene Belegung</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2" x-show="(km.seen_unassigned || []).length">
+              <span class="text-sm font-semibold">Gedrückt, aber ohne eigene Wirkung:</span>
+              <template x-for="u in km.seen_unassigned" :key="u.id">
+                <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(u.id)" :title="kmSilentTitle(u)"><span x-text="kbNameFor(u.id)"></span><b class="num" x-show="u.n" x-text="u.n + '×'"></b></button>
+              </template>
+              <span class="text-xs opacity-70" x-show="kmSilent().length">Wie oft, seit sie gezählt werden; die häufigsten zuerst. Was 30 Tage niemand drückt, verschwindet.</span>
+            </div>
+            <div class="flex flex-col gap-2 rounded-box border border-base-300 p-3" x-show="(km.suggestions || []).length">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-semibold">Vorschläge für diese Tastatur:</span>
+                <button type="button" class="ui-btn xs ui-btn-pri" style="margin-left:auto" :disabled="kbSugBusy" @click="kbApplyAll()"
+                        x-text="(km.suggestions || []).length === 1 ? 'Übernehmen' : 'Alle ' + (km.suggestions || []).length + ' übernehmen'"></button>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <template x-for="s in (km.suggestions || [])" :key="s.id">
+                  <button type="button" class="ui-btn xs ui-btn-line dashed" @click="kbSelectId(s.id)" x-text="s.name === s.describe ? s.name : s.name + ' → ' + s.describe"></button>
+                </template>
+              </div>
+              <span class="text-xs opacity-70">Diese Tasten haben bisher keine Funktion. Jede lässt sich danach einzeln ändern oder zurücksetzen.</span>
+            </div>
+            <div x-show="Object.keys(km.map || {}).length">
+              <h3 class="font-semibold mb-1">Eigene Belegungen <span class="font-normal opacity-60" x-text="'(' + (km.profile_name || '') + ')'"></span></h3>
+              <ul class="flex flex-col gap-1">
+                <template x-for="kid in Object.keys(km.map || {})" :key="kid">
+                  <li class="flex flex-wrap items-center gap-2 text-sm">
+                    <span><b x-text="kbFindKey(kid)?.name || kid"></b> <code class="kbd kbd-sm" x-show="kbFindKey(kid)" x-text="kid"></code> <span x-text="(km.describe || {})[kid]"></span></span>
+                    <span style="white-space: nowrap">
+                      <button type="button" class="ui-btn xs ui-btn-ghost" @click="kbSelectId(kid)" :aria-label="'Bearbeiten: ' + (kbFindKey(kid)?.name || kid)">Bearbeiten</button>
+                      <button type="button" class="ui-btn xs ui-btn-ghost" @click="kmReset(kid)" :aria-label="'Zurücksetzen: ' + (kbFindKey(kid)?.name || kid)">Zurücksetzen</button>
+                    </span>
+                  </li>
+                </template>
+              </ul>
+            </div>
+          </div>
+
         </div>
       </div>
 
-      <div class="text-center mb-4 opacity-60">Klicke Tasten — spielt Sound + zeigt Bild</div>
-      <div class="fk-testkb"><div class="flex flex-col items-center gap-1" style="min-width: max-content; margin: 0 auto">
-        <!-- Number row -->
-        <div class="flex gap-1">
-          <template x-for="k in '1234567890'.split('')" :key="'n'+k">
-            <button class="btn btn-sm kbd-key" :class="pressedKey===k && 'pressed'"
-                    @click="testKey(k)" x-text="k"></button>
+      <section class="ui-card fk-try max-w-6xl mx-auto" aria-labelledby="try-h">
+        <h2 class="ui-ctitle" id="try-h">Ausprobieren</h2>
+        <p class="ui-hint" style="margin:4px 0 14px">Jede Taste wirkt wie auf der echten Tastatur: Der Ton spielt am Gerät, das Bild kommt auf den Pixoo.</p>
+        <div class="fk-testkb" role="group" aria-label="Testtasten">
+          <template x-for="(k, i) in '1234567890ß'.split('')" :key="'1' + k">
+            <button type="button" class="btn btn-sm kbd-key" :class="{ pressed: pressedKey === k }" @click="testKey(k)" x-text="k"></button>
           </template>
-          <button class="btn btn-sm kbd-key w-20" :class="pressedKey==='BACKSPACE' && 'pressed'"
-                  @click="testKey('BACKSPACE')" title="Backspace">⌫</button>
-        </div>
-        <!-- QWERTZ -->
-        <div class="flex gap-1">
-          <template x-for="k in 'QWERTZUIOP'.split('')" :key="'q'+k">
-            <button class="btn btn-sm kbd-key" :class="pressedKey===k && 'pressed'"
-                    @click="testKey(k)" x-text="k"></button>
+          <template x-for="(k, i) in 'QWERTZUIOPÜ'.split('')" :key="'Q' + k">
+            <button type="button" class="btn btn-sm kbd-key" :class="{ pressed: pressedKey === k }" @click="testKey(k)" x-text="k"></button>
           </template>
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='Ü' && 'pressed'"
-                  @click="testKey('Ü')">Ü</button>
-        </div>
-        <!-- ASDFGH -->
-        <div class="flex gap-1 ml-4">
-          <template x-for="k in 'ASDFGHJKL'.split('')" :key="'a'+k">
-            <button class="btn btn-sm kbd-key" :class="pressedKey===k && 'pressed'"
-                    @click="testKey(k)" x-text="k"></button>
+          <template x-for="(k, i) in 'ASDFGHJKLÖÄ'.split('')" :key="'A' + k">
+            <button type="button" class="btn btn-sm kbd-key" :class="{ pressed: pressedKey === k }" @click="testKey(k)" x-text="k"></button>
           </template>
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='Ö' && 'pressed'"
-                  @click="testKey('Ö')">Ö</button>
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='Ä' && 'pressed'"
-                  @click="testKey('Ä')">Ä</button>
-          <button class="btn btn-sm kbd-key w-20" :class="pressedKey==='ENTER' && 'pressed'"
-                  @click="testKey('ENTER')" title="Enter">↵</button>
-        </div>
-        <!-- YXCVBNM -->
-        <div class="flex gap-1 ml-8">
-          <template x-for="k in 'YXCVBNM'.split('')" :key="'y'+k">
-            <button class="btn btn-sm kbd-key" :class="pressedKey===k && 'pressed'"
-                    @click="testKey(k)" x-text="k"></button>
+          <template x-for="(k, i) in 'YXCVBNM'.split('')" :key="'Y' + k">
+            <button type="button" class="btn btn-sm kbd-key" :class="{ pressed: pressedKey === k, at3: i === 0 }" @click="testKey(k)" x-text="k"></button>
           </template>
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='ß' && 'pressed'"
-                  @click="testKey('ß')">ß</button>
+          <button type="button" class="btn btn-sm kbd-key w4" :class="pressedKey === 'BACKSPACE' && 'pressed'" @click="testKey('BACKSPACE')" title="Rücktaste" aria-label="Rücktaste">⌫</button>
+          <button type="button" class="btn btn-sm kbd-key w4" :class="pressedKey === 'TAB' && 'pressed'" @click="testKey('TAB')" title="Tab (Favorit)" aria-label="Tab (Favorit)">Tab ★</button>
+          <button type="button" class="btn btn-sm kbd-key w3" :class="pressedKey === 'MINUS' && 'pressed'" @click="testKey('MINUS')" title="Leiser" aria-label="Leiser">−</button>
+          <button type="button" class="btn btn-sm kbd-key w8" :class="pressedKey === 'SPACE' && 'pressed'" @click="testKey('SPACE')">Leertaste</button>
+          <button type="button" class="btn btn-sm kbd-key w3" :class="pressedKey === 'EQUAL' && 'pressed'" @click="testKey('EQUAL')" title="Lauter" aria-label="Lauter">+</button>
+          <button type="button" class="btn btn-sm kbd-key w4" :class="pressedKey === 'ENTER' && 'pressed'" @click="testKey('ENTER')" title="Eingabetaste (Nochmal)" aria-label="Eingabetaste (Nochmal)">↵</button>
+          <button type="button" class="btn btn-sm kbd-key w3 at6" :class="pressedKey === 'LEFT' && 'pressed'" @click="testKey('LEFT')" title="Voriger Ton" aria-label="Voriger Ton">◀</button>
+          <button type="button" class="btn btn-sm kbd-key w3" :class="pressedKey === 'UP' && 'pressed'" @click="testKey('UP')" title="Voriger Buchstabe" aria-label="Voriger Buchstabe">▲</button>
+          <button type="button" class="btn btn-sm kbd-key w3" :class="pressedKey === 'DOWN' && 'pressed'" @click="testKey('DOWN')" title="Nächster Buchstabe" aria-label="Nächster Buchstabe">▼</button>
+          <button type="button" class="btn btn-sm kbd-key w3" :class="pressedKey === 'RIGHT' && 'pressed'" @click="testKey('RIGHT')" title="Nächster Ton" aria-label="Nächster Ton">▶</button>
         </div>
-        <!-- Modifier + space + arrows -->
-        <div class="flex gap-1 mt-2 items-center">
-          <button class="btn btn-sm kbd-key w-16" :class="pressedKey==='TAB' && 'pressed'"
-                  @click="testKey('TAB')" title="Tab / Favorit">Tab ★</button>
-          <button class="btn btn-sm kbd-key w-12" @click="testKey('MINUS')" title="Leiser">−</button>
-          <button class="btn btn-sm kbd-key w-64" :class="pressedKey==='SPACE' && 'pressed'"
-                  @click="testKey('SPACE')">Leertaste</button>
-          <button class="btn btn-sm kbd-key w-12" @click="testKey('EQUAL')" title="Lauter">+</button>
+        <div class="flex justify-center mt-6 gap-6" x-show="lastTestLetter">
+          <div class="p-4 text-center">
+            <div class="text-6xl font-black" x-text="lastTestLetter" :style="'color:' + randomColor(lastTestLetter)"></div>
+            <div class="text-lg mt-1" x-text="lastTestWord"></div>
+          </div>
+          <img :src="lastTestImage ? '/images/' + lastTestImage : ''" alt="" class="img-preview" style="width:128px;height:128px;" x-show="lastTestImage">
         </div>
-        <!-- Arrow keys -->
-        <div class="flex gap-1 mt-2">
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='LEFT' && 'pressed'"
-                  @click="testKey('LEFT')" title="Vorheriger Sound">◀</button>
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='UP' && 'pressed'"
-                  @click="testKey('UP')" title="Vorheriger Buchstabe">▲</button>
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='DOWN' && 'pressed'"
-                  @click="testKey('DOWN')" title="Nächster Buchstabe">▼</button>
-          <button class="btn btn-sm kbd-key" :class="pressedKey==='RIGHT' && 'pressed'"
-                  @click="testKey('RIGHT')" title="Nächster Sound">▶</button>
-        </div>
-      </div></div>
-      <div class="flex justify-center mt-6 gap-6" x-show="lastTestLetter">
-        <div class="ui-card p-4 text-center">
-          <div class="text-6xl font-black" x-text="lastTestLetter" :style="'color:' + randomColor(lastTestLetter)"></div>
-          <div class="text-lg mt-1" x-text="lastTestWord"></div>
-        </div>
-        <img :src="lastTestImage ? '/images/' + lastTestImage : ''"
-             class="img-preview" style="width:128px;height:128px;" x-show="lastTestImage">
-      </div>
+      </section>
     </div>
 
     <!-- ═══ EINSTELLUNGEN (FUNK-82): grouped cards; every change saves by itself (autoSave) ═══ -->
@@ -4282,9 +4271,32 @@ function funkeykid() {
       this.kbSelSlot = k.slot;
       this.kbKeyEditFrom(k);
       if (k.code && !this.kbIsShift(k.code)) this.kmSelect(k.code); else this.kmSel = null;
+      this.kbReveal();
+    },
+    // FUNK-133: on which side the picture goes on (it is wider than a phone)
+    kbMore: { l: false, r: false },
+    kbEdges(w) {
+      const l = w.scrollLeft > 4, r = w.scrollWidth - w.clientWidth - w.scrollLeft > 4;
+      if (l !== this.kbMore.l || r !== this.kbMore.r) this.kbMore = { l, r };
+    },
+    // the chosen key and its panel come into view; nothing moves when they are
+    kbReveal() {
+      this.$nextTick(() => {
+        const wrap = document.querySelector('.kb-wrap'), panel = document.getElementById('kb-panel');
+        if (this.tab !== 'test' || !wrap || !panel || !panel.getClientRects().length) return;
+        const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+        const w = wrap.getBoundingClientRect(), p = panel.getBoundingClientRect(), k = wrap.querySelector('.kb-key.is-sel')?.getBoundingClientRect();
+        if (k && (k.left < w.left + 30 || k.right > w.right - 30)) wrap.scrollBy({ left: (k.left + k.right - w.left - w.right) / 2, behavior });
+        const high = (sel) => { const e = document.querySelector(sel); return e && e.getClientRects().length ? e.getBoundingClientRect().height : 0; };
+        const top = (high('.ui-mtop') || high('.ui-top')) + 8, bottom = innerHeight - high('.ui-bnav') - 8, some = Math.min(p.height, 160);
+        if (p.top >= top && p.top + some <= bottom) return;
+        let by = w.top - top;                                        // the picture at the top, the panel under or beside it
+        if (p.top - by + some > bottom) by = p.top - top;            // too low a screen for both
+        scrollBy({ top: by, behavior });
+      });
     },
     // d: the press that selects it (learn mode); the server's answer says whether the exact id has an entry
-    kbSelectId(id, d = null) {
+    kbSelectId(id, d = null, show = true) {
       if (this.kbLoading) return;
       const exact = d ? d.matched === id : !!(this.km.map || {})[id];
       const k = this.kbFindKey(id);
@@ -4293,6 +4305,7 @@ function funkeykid() {
       const owner = d ? d.code : k && k.code;          // whose key this id is
       if (this.kbIsShift(id)) this.kmSel = null;
       else this.kmSelect(exact ? id : owner || id, d ? id : null);   // an entry for exactly this id is edited itself
+      if (show) this.kbReveal();
     },
     // learn mode: after every load and save under way; only the newest press selects, and only on
     // the keyboard it was made on
@@ -4301,10 +4314,13 @@ function funkeykid() {
       const valid = () => this.kmLearn && this._learnN === n && d.profile === this.km.profile && d.profile === this.kbProfile?.id;
       await (load || this._kbQ);
       if (!valid()) return;
-      if (!this.kbStale(d) && !this.kmStale(d)) return this.kbSelectId(d.id, d);
+      if (!this.kbStale(d) && !this.kmStale(d)) return this.kbSelectId(d.id, d, this._kbMayMove(d));
       // the keyboard or its map changed after the press was answered: what counts is the state now
-      if (await this.kbQueue(() => this._kbNow()) && valid()) this.kbSelectId(d.id);
+      if (await this.kbQueue(() => this._kbNow()) && valid()) this.kbSelectId(d.id, null, this._kbMayMove(d));
     },
+    // a press selects, but moves the page only where the parent waits for it: not for a test key on this page,
+    // not while the child plays a quiz, not while somebody types or chooses in a field
+    _kbMayMove(d) { return !d.virtual && !this.quiz?.active && !document.activeElement?.matches?.('input, textarea, select'); },
     kbFlash(d) {
       const k = this.kbFindKey(d.id) || this.kbFindKey(d.raw);
       this.kbFlashCodes = k ? [k.code] : [];

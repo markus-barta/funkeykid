@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201045223.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T04:52:23Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-133",
+      "pill_en": "Keyboard on phones",
+      "pill_de": "Tastatur am Handy",
+      "benefit_en": "On the phone all test keys are in sight, and a tapped key shows its settings at once.",
+      "benefit_de": "Am Handy sind alle Testtasten zu sehen, und eine angetippte Taste zeigt sofort ihre Einstellungen.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

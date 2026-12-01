@@ -5092,8 +5092,8 @@ function funkeykid() {
         const res = await fetch('/api/voices/outdated?set_id=' + encodeURIComponent(setId), { signal: AbortSignal.timeout(15000) });
         const d = await res.json();
         if (seq === this._outdatedSeq && res.ok) this.outdated = d;
-        return res.ok || res.status === 404 || seq !== this._outdatedSeq;
-      } catch { return seq !== this._outdatedSeq; }      // the button just stays as it was
+        return seq === this._outdatedSeq && (res.ok || res.status === 404);
+      } catch { return false; }              // the button just stays as it was
     },
     redoOfferInBar() {
       const o = this.outdated;
@@ -7455,8 +7455,8 @@ function funkeykid() {
       try {
         const d = await this._getJson('/api/ai-costs', d => this._okCosts(d));
         if (seq === this._costsSeq) { this.costs = d; this.costsErr = ''; }
-      } catch (err) { if (seq === this._costsSeq) { this.costsErr = this._netErr(err); return false; } }
-      return true;
+        return seq === this._costsSeq;       // one that was overtaken says nothing of the later one (FUNK-142)
+      } catch (err) { if (seq === this._costsSeq) this.costsErr = this._netErr(err); return false; }
     },
     // What counts, in its field. Not while it is being edited or saved; after a refusal even then.
     costShow(input, key, always = false) {
@@ -7553,12 +7553,12 @@ function funkeykid() {
       try {
         const list = [];
         for (const e of await this._getJson('/api/ai-log', Array.isArray)) this._aiLogAdd(list, e);
-        if (n !== this._aiLogN) return true;   // a later one is on its way
+        if (n !== this._aiLogN) return false;  // a later one is on its way: not known whether it arrives
         for (const e of added) if (!list.some(x => x.k.startsWith(this._aiLogKey(e)))) this._aiLogAdd(list, e);
         if (list.length > 200) list.length = 200;
         this.aiLogEntries = list;
         return true;
-      } catch { return n !== this._aiLogN; }
+      } catch { return false; }
       finally { if (n === this._aiLogN) this._aiLogNew = null; }
     },
     // A request keeps its row (FUNK-125): its key is its time and what it says, not its place in the list. Requests

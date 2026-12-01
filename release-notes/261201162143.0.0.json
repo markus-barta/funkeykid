@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201162143.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T16:21:43Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-139",
+      "pill_en": "Place kept",
+      "pill_de": "Stand bleibt erhalten",
+      "benefit_en": "After an update Enter repeats the word heard last, and each letter goes on where it was",
+      "benefit_de": "Nach einem Update wiederholt Enter das zuletzt Gehörte, und jeder Buchstabe macht dort weiter, wo er war",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

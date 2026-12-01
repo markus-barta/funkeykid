@@ -3092,7 +3092,7 @@ async def api_patch_entry(request):
     if entry is None:
         return web.json_response(_NO_WORD, status=404)
     if restore:
-        _bring_back(_patch_files(patch))
+        _bring_back_all(patch)
     import copy as _copy
     snapshot = _copy.deepcopy(entries)
     try:
@@ -3272,7 +3272,7 @@ async def api_add_entry(request):
             import copy as _copy
             return web.json_response({"ok": True, "id": eid, "index": i, "existed": True, "entry": _copy.deepcopy(have)})
     if restore:
-        _bring_back(_patch_files(patch))
+        _bring_back_all(patch)
     entry = {"word": "", "image": "", "enabled": True, "tracks": {}}
     if isinstance(eid, str) and _ENTRY_ID.fullmatch(eid):
         entry["id"] = eid
@@ -3462,7 +3462,7 @@ async def api_patch_number(request):
     if "image" in patch or "enabled" in patch:
         return _bad_request("a number has backgrounds, not one picture, and is always on")
     if restore:
-        _bring_back(_patch_files(patch))
+        _bring_back_all(patch)
     nums, n, snapshot = _number_for_write(set_id, digit)
     if "word" in patch:
         n["word"] = patch["word"]
@@ -3514,7 +3514,7 @@ async def api_number_bg_add(request):
     if not image or not isinstance(enabled, bool) or (index is not None and (isinstance(index, bool) or not isinstance(index, int))):
         return _bad_request("image, enabled (true/false) and index (a number) please")
     if restore:
-        _bring_back([("image", image)])
+        image = _bring_back("image", image)
     nums, n, snapshot = _number_for_write(set_id, digit)
     if _bg_index(n, image) >= 0:
         return web.json_response(_bg_answer(op, {"ok": True, "existed": True}))
@@ -7177,21 +7177,30 @@ class _NotNow(_ArchiveError):
     """An undo that has to wait: 503, the page tries again."""
 
 
-def _bring_back(files):
-    """An undo names files as they were: one that was archived since comes back with it (FUNK-137). files: (type, name)."""
-    for file_type, name in files:
-        if not name or os.path.lexists(os.path.join(SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, name)):
-            continue
-        try:
-            _restore_one(file_type, name)
-            print(f"[archive] {name} brought back for an undo", flush=True)
-        except _ArchiveError as e:
-            if e.status not in (400, 404):          # it is there, and cannot come now
-                raise _NotNow(503, e.msg) from e
+def _bring_back(file_type, name):
+    """An undo names a file as it was: one that was archived since comes back with it (FUNK-137). Returns the name it has."""
+    if not name or os.path.lexists(os.path.join(SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, name)):
+        return name
+    try:
+        back = _restore_one(file_type, name)
+    except _ArchiveError as e:
+        if e.status in (400, 404):              # not in the archive either
+            return name
+        raise _NotNow(503, e.msg) from e        # it is there, and cannot come now
+    print(f"[archive] {name} brought back for an undo, as {back}", flush=True)
+    return back
 
 
-def _patch_files(patch):
-    return [("image", patch.get("image"))] + [("sound", t.get("file")) for t in patch.get("tracks", {}).values()]
+def _bring_back_all(patch):
+    """The same for an entry's change: its files as they are called now."""
+    if patch.get("image"):
+        patch["image"] = _bring_back("image", patch["image"])
+    now = {}
+    for t in patch.get("tracks", {}).values():
+        if t.get("file"):
+            if t["file"] not in now:            # two tracks may have one sound
+                now[t["file"]] = _bring_back("sound", t["file"])
+            t["file"] = now[t["file"]]
 
 
 def _archive_not_now(file_type):

@@ -409,6 +409,18 @@ def test_the_editors_undo_brings_an_archived_file_back(data, monkeypatch, method
 
 
 @pytest.mark.parametrize("method,path,body,folder", UNDOS)
+def test_an_undo_whose_name_a_job_has_names_the_file_as_it_is_called_now(data, monkeypatch, method, path, body, folder):
+    name = undo_data(data, folder, monkeypatch)
+    server.gen_jobs["j"] = {"id": "j", "filename": name, "status": "generating"}
+    if "tracks" in body:
+        body = {"tracks": {k: body["tracks"]["DE"] for k in ("DE", "EN")}}          # one sound on two tracks
+    assert one(method, path, {**body, "restore": True})[0] == 200
+    (got,) = files(data, folder)
+    used = server._referenced_names(server.settings["sets"])
+    assert got != name and (data / folder / got).read_bytes() == b"mine" and got in used and name not in used
+
+
+@pytest.mark.parametrize("method,path,body,folder", UNDOS)
 def test_an_undo_waits_while_a_set_is_imported(data, monkeypatch, method, path, body, folder):
     name = undo_data(data, folder, monkeypatch)
     monkeypatch.setattr(server, "_committing", {"t": "x.zip"})

@@ -115,7 +115,7 @@ def put(body, letter="A"):
 
 def test_a_rejected_word_does_not_lose_the_words_of_another_page(black):
     st, saves = black
-    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Aal", "Ass"], "changed": True})
+    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Aal", "Ass"]})
     assert put({"add": "Affe"})[1]["words"] == ["Aal", "Ass", "Affe"]      # a page that has not seen "Ass"
     assert put({"remove": "Aal"})[1]["words"] == ["Ass", "Affe"]
     assert st["blacklist"] == {"A": ["Ass", "Affe"], "B": ["Bau"]} and len(saves) == 3
@@ -124,15 +124,15 @@ def test_a_rejected_word_does_not_lose_the_words_of_another_page(black):
 def test_a_repeated_request_changes_and_saves_nothing_more(black):
     st, saves = black
     put({"add": "Ass"})
-    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Aal", "Ass"], "changed": False})
+    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Aal", "Ass"]})
     put({"remove": "Ass"})
-    assert put({"remove": "Ass"}) == (200, {"ok": True, "words": ["Aal"], "changed": False})
+    assert put({"remove": "Ass"}) == (200, {"ok": True, "words": ["Aal"]})
     assert len(saves) == 2
 
 
 def test_the_whole_list_of_an_older_page_is_still_accepted(black):
     st, saves = black
-    assert put({"words": ["Ahorn", "Aal"]}) == (200, {"ok": True, "words": ["Ahorn", "Aal"], "changed": True})
+    assert put({"words": ["Ahorn", "Aal"]}) == (200, {"ok": True, "words": ["Ahorn", "Aal"]})
     assert put({"words": []}, "B")[0] == 200 and st["blacklist"] == {"A": ["Ahorn", "Aal"], "B": []}
 
 
@@ -174,7 +174,7 @@ def test_what_is_stored_wrongly_is_no_error(black, stored, words):
 def test_without_any_rejected_word_yet(black):
     st, _ = black
     st.pop("blacklist")
-    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Ass"], "changed": True})
+    assert put({"add": "Ass"}) == (200, {"ok": True, "words": ["Ass"]})
     assert st["blacklist"] == {"A": ["Ass"]}
 
 

@@ -660,28 +660,95 @@ def reject(body):
     return one("PUT", "/api/blacklist/A", body)
 
 
-def test_rejecting_says_whether_it_changed_the_list(data, monkeypatch):
-    """An undo takes back only what its own step added: another page's rejection stays."""
+@pytest.fixture
+def rejects(data, monkeypatch):
     word_data(data, monkeypatch)
     monkeypatch.setattr(server, "_blacklist_ops", {})
-    assert reject({"add": "Affe", "op": "op000001"})[1] == {"ok": True, "words": ["Affe"], "changed": True}
-    assert reject({"add": "Affe", "op": "op000002"})[1]["changed"] is False
-    assert reject({"add": "Affe", "op": "op000001"})[1]["changed"] is True          # its answer got lost: the same again
-    assert reject({"add": "Affe"})[1]["changed"] is False
-    assert reject({"remove": "Affe", "op": "op000003"})[1] == {"ok": True, "words": [], "changed": True}
-    assert reject({"add": "Affe", "op": "op000002"})[1]["changed"] is True          # now it did
+    monkeypatch.setattr(server, "_blacklist_by", {})
+
+    def call(body):
+        st, r = reject(body)
+        assert st == 200
+        return r["words"]
+    return call
 
 
-@pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"]])
-def test_a_rejection_with_a_bad_op_changes_nothing(data, monkeypatch, op):
-    word_data(data, monkeypatch)
-    assert reject({"add": "Affe", "op": op})[0] == 400 and not (server.settings.get("blacklist") or {}).get("A")
+def test_an_undo_takes_back_its_own_rejection(rejects):
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == []
+    assert server._blacklist_by == {}
 
 
-def test_only_so_many_rejections_are_remembered(data, monkeypatch):
-    word_data(data, monkeypatch)
-    monkeypatch.setattr(server, "_blacklist_ops", {})
+def test_an_undo_leaves_a_rejection_that_was_there(rejects):
+    assert rejects({"add": "Affe"}) == ["Affe"]                             # another page
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+
+
+@pytest.mark.parametrize("theirs", [{"add": "Affe", "op": "op-theirs"}, {"add": "Affe"}])
+def test_an_undo_leaves_a_newer_rejection(rejects, theirs):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    rejects({"remove": "Affe"})                                             # another page allows it and rejects it again
+    rejects(theirs)
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+
+
+def test_a_request_that_was_done_is_not_done_again(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"})      # its answer gets lost
+    rejects({"add": "Affe", "op": "op-theirs"})
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+    rejects({"remove": "Affe"})
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == []
+
+
+def test_allowing_a_word_by_hand_needs_no_op(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    assert rejects({"remove": "Affe", "op": "op-hand1"}) == [] and server._blacklist_by == {}
+
+
+def test_a_whole_list_forgets_whose_the_words_were(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    rejects({"words": ["Apfel"]}), rejects({"words": ["Affe"]})
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+
+
+def test_an_op_belongs_to_its_letter(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    assert one("PUT", "/api/blacklist/B", {"add": "Ball", "op": "op-add-1"})[1]["words"] == ["Ball"]
+
+
+def test_a_rejection_that_was_not_saved_is_tried_again(rejects, monkeypatch):
+    def fails(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(server, "save_settings", fails)
+    assert reject({"add": "Affe", "op": "op-add-1"})[0] == 500
+    assert server._blacklist_ops == {} and server._blacklist_by == {}
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+
+
+@pytest.mark.parametrize("bad", [5, "", "short", "x" * 41, ["op000001"]])
+@pytest.mark.parametrize("body", [{"add": "Affe"}, {"remove": "Aal"}])
+@pytest.mark.parametrize("key", ["op", "if_op"])
+def test_a_rejection_with_a_bad_op_changes_nothing(rejects, body, key, bad):
+    server.settings["blacklist"] = {"A": ["Aal"]}
+    assert reject({**body, key: bad})[0] == 400 and server.settings["blacklist"] == {"A": ["Aal"]}
+
+
+def test_only_an_allowing_can_be_an_undo(rejects):
+    assert reject({"add": "Affe", "if_op": "op-add-1"})[0] == 400
+
+
+def test_a_full_list_says_what_it_has(rejects, monkeypatch):
+    monkeypatch.setattr(server, "BLACKLIST_MAX", 1)
+    rejects({"add": "Affe"})
+    st, r = reject({"add": "Aal", "op": "op-add-1"})
+    assert st == 400 and r["words"] == ["Affe"] and server._blacklist_ops == {}
+
+
+def test_only_so_many_rejections_are_remembered(rejects, monkeypatch):
     monkeypatch.setattr(server, "BLACKLIST_OPS_KEEP", 2)
     for i in range(4):
-        reject({"add": f"Wort{i}", "op": f"op00000{i}"})
+        rejects({"add": f"Wort{i}", "op": f"op00000{i}"})
     assert list(server._blacklist_ops) == [("A", "op000002"), ("A", "op000003")]

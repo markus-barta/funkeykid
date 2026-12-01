@@ -7113,34 +7113,41 @@ async def api_put_blacklist(request):
     else:
         ok = isinstance(data.get("add", ""), str) and isinstance(data.get("remove", ""), str)
         ok = ok and ("remove" in data or 0 < len(data["add"].strip()) and len(data["add"]) <= setbundle.WORD_MAX)
-    op = data.get("op")
-    ok = ok and (op is None or isinstance(op, str) and 6 <= len(op) <= 40)
+    op, if_op = data.get("op"), data.get("if_op")
+    ok = ok and all(o is None or isinstance(o, str) and 6 <= len(o) <= 40 for o in (op, if_op)) and (if_op is None or "remove" in data)
     if not ok:
         return web.json_response({"error": "Abgelehnte Wörter: kein gültiges Wort"}, status=400)
     with _settings_write_lock:
         have = _blacklist_words(letter)
+        if (letter, op) in _blacklist_ops:                  # asked again after a lost answer: not done again
+            return web.json_response({"ok": True, "words": have})
         if "words" in data:
             words = data["words"]
         elif "add" in data:
             words = have if data["add"] in have else have + [data["add"]]
+        elif if_op is not None and _blacklist_by.get((letter, data["remove"])) != if_op:
+            words = have                                    # an undo: not its own rejection (any more)
         else:
             words = [w for w in have if w != data["remove"]]
         if len(words) > max(BLACKLIST_MAX, len(have)):
-            return web.json_response({"error": f"Abgelehnte Wörter: höchstens {BLACKLIST_MAX} pro Buchstabe"}, status=400)
+            return web.json_response({"error": f"Abgelehnte Wörter: höchstens {BLACKLIST_MAX} pro Buchstabe", "words": have}, status=400)
         if words != have:
             with _saving("blacklist"):
                 settings["blacklist"] = {**(settings.get("blacklist") or {}), letter: words}
-        if op is not None:          # asked again after a lost answer: it did change it
-            _blacklist_ops[letter, op] = changed = _blacklist_ops.get((letter, op), False) or words != have
+            for w in set(have) - set(words):
+                _blacklist_by.pop((letter, w), None)
+            if op is not None and "add" in data:
+                _blacklist_by[letter, data["add"]] = op
+        if op is not None:
+            _blacklist_ops[letter, op] = True
             while len(_blacklist_ops) > BLACKLIST_OPS_KEEP:
                 _blacklist_ops.pop(next(iter(_blacklist_ops)))
-        else:
-            changed = words != have
-    return web.json_response({"ok": True, "words": words, "changed": changed})
+    return web.json_response({"ok": True, "words": words})
 
 
-_blacklist_ops = {}         # (letter, op id) → whether that request changed the list (FUNK-138)
+_blacklist_ops = {}         # (letter, op id) of the last requests that were done (FUNK-138)
 BLACKLIST_OPS_KEEP = 200
+_blacklist_by = {}          # (letter, word) → the op that rejected it: an undo takes back only its own
 
 
 class _ArchiveError(Exception):

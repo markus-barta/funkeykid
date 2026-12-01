@@ -311,7 +311,7 @@ def calls(text, name):
 # the editor's writes, one after another: no limit (a write given up and sent again could arrive after a later one),
 # but "Keine Antwort vom Gerät …" after 15 seconds
 UNLIMITED = ("url, { method, json: body }",
-             "'/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: { ...change, op: opId } }",
+             "'/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: { ...change, op: step.op } }",
              "this._edUrl(setId, L, '/entries/' + encodeURIComponent(id) + '/archive'), { method: 'POST', json: { op } }")
 
 

@@ -409,15 +409,24 @@ def test_the_editors_undo_brings_an_archived_file_back(data, monkeypatch, method
 
 
 @pytest.mark.parametrize("method,path,body,folder", UNDOS)
-def test_an_undo_whose_name_a_job_has_names_the_file_as_it_is_called_now(data, monkeypatch, method, path, body, folder):
+def test_an_undo_sent_twice_is_the_same(data, monkeypatch, method, path, body, folder):
     name = undo_data(data, folder, monkeypatch)
-    server.gen_jobs["j"] = {"id": "j", "filename": name, "status": "generating"}
     if "tracks" in body:
         body = {"tracks": {k: body["tracks"]["DE"] for k in ("DE", "EN")}}          # one sound on two tracks
-    assert one(method, path, {**body, "restore": True})[0] == 200
-    (got,) = files(data, folder)
-    used = server._referenced_names(server.settings["sets"])
-    assert got != name and (data / folder / got).read_bytes() == b"mine" and got in used and name not in used
+    for _ in range(2):              # its answer got lost: the page sends it again
+        assert one(method, path, {**body, "restore": True})[0] == 200
+    assert files(data, folder) == [name] and name in server._referenced_names()
+
+
+@pytest.mark.parametrize("kind,folders", [("sound", "SOUND_DIRS"), ("image", "IMAGE_DIRS")])
+def test_the_name_of_an_archived_file_is_not_given_to_another(data, kind, folders):
+    """So a late undo, or "Zurückholen", gets its own file and no other one."""
+    ext = "mp3" if kind == "sound" else "png"
+    put(data, f"was.{ext}", folder=f"{kind}s")
+    many([f"was.{ext}"], kind)
+    for want in (None, f"was.{ext}"):
+        assert server._claim_media_name(want, "was", ext, getattr(server, folders)) == f"was-2.{ext}"
+        server._issued_media_names.clear()
 
 
 @pytest.mark.parametrize("method,path,body,folder", UNDOS)

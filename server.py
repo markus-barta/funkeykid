@@ -7040,6 +7040,10 @@ class _ArchiveError(Exception):
         self.status, self.msg = status, msg
 
 
+def _archive_dir(file_type):
+    return os.path.join(DATA_DIR, "archive", f"{file_type}s")
+
+
 def _archive_one(file_type, filename):
     """Move one library file into the archive; returns the archive path (FUNK-73).
 
@@ -7050,7 +7054,7 @@ def _archive_one(file_type, filename):
     import stat
     if not isinstance(filename, str) or not _MEDIA_NAME.fullmatch(filename) or filename.startswith("."):
         raise _ArchiveError(400, "Ungültiger Dateiname")
-    archive_dir = os.path.join(DATA_DIR, "archive", f"{file_type}s")
+    archive_dir = _archive_dir(file_type)
     os.makedirs(archive_dir, exist_ok=True)
     src = os.path.join(SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, filename)
     try:
@@ -7097,6 +7101,62 @@ def _unarchive(file_type, filename, dst):
         os.unlink(dst)
     except OSError as e:
         print(f"[archive] could not restore {filename}: {e}", flush=True)
+
+
+def _restore_name(file_type, filename):
+    """The library name for an archived file: its own, or a free one if that name is taken (a file, a running job) or
+    if it may belong to another file: the archive holds several of that name, and a set or a kept state refers to it."""
+    stem, _, ext = filename.rpartition(".")
+    folder, folders = (SOUNDS_DIR, SOUND_DIRS) if file_type == "sound" else (IMAGES_DIR, IMAGE_DIRS)
+    taken = os.path.lexists(os.path.join(folder, filename)) or any(
+        j.get("filename") == filename and j.get("status") in ("queued", "generating") for j in gen_jobs.values())
+    if not taken and len(filename) <= MEDIA_NAME_MAX:
+        first = re.fullmatch(r"(.+)-[0-9]+", stem)
+        twins = [f"{stem}-2.{ext}"] + ([f"{first[1]}.{ext}"] if first else [])
+        if not any(os.path.lexists(os.path.join(_archive_dir(file_type), t)) for t in twins):
+            return filename
+        kept = set_backups.names()
+        if kept is not None and filename not in kept and filename not in _referenced_names():
+            return filename
+    return _free_media_name(stem, ext, folders)
+
+
+def _restore_one(file_type, filename):
+    """Put an archived file back into the library; returns its name there (FUNK-134).
+
+    Never over another file and never through a link. It is published first and leaves the archive then: whatever
+    fails in between, it is in one of the two places. Raises _ArchiveError(status, message).
+    """
+    import stat
+    if not isinstance(filename, str) or not re.fullmatch(r"[^/\\\x00]{1,255}", filename) or filename.startswith("."):
+        raise _ArchiveError(400, "Ungültiger Dateiname")
+    if not filename.endswith(tuple("." + e for e in UPLOAD_EXTS[file_type])):
+        raise _ArchiveError(400, f"So eine Datei kann nicht in die Bibliothek: {filename}")
+    src = os.path.join(_archive_dir(file_type), filename)
+    try:
+        st = os.lstat(src)
+    except (OSError, ValueError):
+        st = None
+    if st is None or not stat.S_ISREG(st.st_mode):
+        raise _ArchiveError(404, f"Im Archiv gibt es diese Datei nicht mehr: {filename}")
+    folder = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR
+    name = None
+    try:
+        os.makedirs(folder, exist_ok=True)
+        while name is None:
+            name = _restore_name(file_type, filename)
+            try:
+                _publish_exact(src, os.path.join(folder, name))
+            except FileExistsError:                         # written meanwhile: the next free name
+                name = None
+    except OSError as e:
+        print(f"[archive] {filename} not brought back: {e}", flush=True)
+        raise _ArchiveError(507, "Zurückholen fehlgeschlagen; die Datei ist noch im Archiv") from e
+    try:
+        os.unlink(src)
+    except OSError as e:
+        print(f"[archive] {filename} is back as {name} and still in the archive: {e}", flush=True)
+    return name
 
 
 # ── What uses which file (FUNK-78) ──────────────────────────────────────────
@@ -7190,15 +7250,47 @@ async def api_archive_file(request):
     return web.json_response({"ok": True, "archived": filename, "to": dst})
 
 
+async def api_restore_file(request):
+    """Put an archived file back into the library. Body: {"type", "filename"}; answers the name it has there (FUNK-134)."""
+    try:
+        data = await _json_object(request)
+    except ValueError as e:
+        return _refused(e)
+    file_type, filename = data.get("type"), data.get("filename")
+    if file_type not in ("sound", "image") or not isinstance(filename, str):
+        return _bad_request("type and filename expected")
+    try:
+        name = _restore_one(file_type, filename)
+    except _ArchiveError as e:
+        return web.json_response({"error": e.msg}, status=e.status)
+    print(f"[archive] {filename} brought back as {name}", flush=True)
+    return web.json_response({"ok": True, "file": name, "renamed": name != filename})
+
+
 async def api_list_archive(request):
-    """List archived files."""
-    archive_dir = os.path.join(DATA_DIR, "archive")
-    result = {"sounds": [], "images": []}
-    for sub in ("sounds", "images"):
-        d = os.path.join(archive_dir, sub)
-        if os.path.exists(d):
-            result[sub] = sorted(os.listdir(d))
+    """The archived files, the newest first, and when each was archived (Unix time)."""
+    result = {"at": {}}
+    for file_type in ("sound", "image"):
+        at = {}
+        try:
+            with os.scandir(_archive_dir(file_type)) as entries:
+                for e in entries:
+                    if not e.name.startswith(".") and e.is_file(follow_symlinks=False):
+                        at[e.name] = int(e.stat(follow_symlinks=False).st_ctime)      # moved here: its name is new, its content is not
+        except FileNotFoundError:
+            pass
+        result[file_type + "s"] = sorted(at, key=lambda n: (-at[n], n))
+        result["at"][file_type + "s"] = at
     return web.json_response(result)
+
+
+async def serve_archive_file(request):
+    """An archived file, to hear or see it before it is brought back (FUNK-134); nothing outside the archive."""
+    kind = request.match_info["kind"]
+    path = _safe_file(_archive_dir(kind[:-1]), request.match_info["filename"]) if kind in ("sounds", "images") else None
+    if not path:
+        return web.Response(status=404)
+    return web.FileResponse(path, headers={"Cache-Control": "no-cache"})      # the name may be another file's tomorrow
 
 
 async def serve_ai_file(request):
@@ -7426,6 +7518,8 @@ def create_app():
     app.router.add_put("/api/sets/{set_id}/favorites", api_put_favorite)
     app.router.add_post("/api/archive", api_archive_file)
     app.router.add_get("/api/archive", api_list_archive)
+    app.router.add_post("/api/archive/restore", api_restore_file)
+    app.router.add_get("/archive/{kind}/{filename}", serve_archive_file)
     app.router.add_get("/api/files/usage", api_file_usage)
     app.router.add_get("/ai/{path:.+}", serve_ai_file)
     # File serving

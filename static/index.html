@@ -2351,7 +2351,7 @@
           </template>
           <div class="ui-fempty" style="padding:18px 0" x-show="!archList().length" x-text="files.q.trim() && archCountN() ? 'Nichts davon heißt so.' : files.kind === 'sounds' ? 'Keine Töne im Archiv.' : 'Keine Bilder im Archiv.'"></div>
         </div>
-        <button type="button" class="ui-btn sm ui-btn-line" style="margin-top:10px" x-show="archAll().length > archList().length" @click="files.archLimit += 100" x-text="'Weitere zeigen (' + (archAll().length - archList().length) + ')'"></button>
+        <button type="button" class="ui-btn sm ui-btn-line" style="margin-top:10px" x-show="archAll().length > archList().length" @click="archMore()" x-text="'Weitere zeigen (' + (archAll().length - archList().length) + ')'"></button>
       </section>
 
       <!-- sounds -->
@@ -2398,7 +2398,7 @@
         <div class="ui-fempty" x-show="!fileList().length">Keine Bilder gefunden.</div>
       </div>
       <div style="text-align:center;margin-top:14px" x-show="fileListAll().length > fileList().length">
-        <button type="button" class="ui-btn sm ui-btn-line" @click="files.limit += 200" x-text="'Weitere zeigen (' + (fileListAll().length - fileList().length) + ')'"></button>
+        <button type="button" class="ui-btn sm ui-btn-line" @click="fileMore()" x-text="'Weitere zeigen (' + (fileListAll().length - fileList().length) + ')'"></button>
       </div>
 
     </section>
@@ -4788,6 +4788,15 @@ function funkeykid() {
         && (use === 'all' || !this.files.usage || (use === 'used') === this._fileUsesIn(kind, f).length > 0));
     },
     fileList() { return this.fileListAll().slice(0, this.files.limit); },
+    fileMore() { const n = this.fileList().length; this.files.limit += 200; this._moreFocus(this.files.kind === 'sounds' ? '.ui-flist .ui-frow' : '.ui-fgrid .ui-fcell', n); },
+    archMore() { const n = this.archList().length; this.files.archLimit += 100; this._moreFocus('#ui-farch .ui-frow', n); },
+    _moreFocus(rows, n) {                    // the first of the new ones has the focus: none is skipped (FUNK-138)
+      this.$nextTick(() => {
+        const row = document.querySelectorAll(rows)[n], b = row && [...row.querySelectorAll('button')].find(b => b.getClientRects().length);
+        if (row && !b) row.tabIndex = -1;    // a picture while it is not known what uses it: the row itself
+        (b || row)?.focus();
+      });
+    },
     fileCount(id) {
       const kind = this.files.kind, list = kind === 'sounds' ? this.sounds : this.images;
       if (id === 'all') return list.length;
@@ -5611,9 +5620,10 @@ function funkeykid() {
         this.showToast(label, 'success', true);
       }
     },
-    _edAddOp(setId, L, e, index, restore) {
-      const body = Object.assign(this._edEntryBody(e), { index }, restore ? { restore: true } : {});
+    _edAddOp(setId, L, e, index, restore, after = null) {
+      const body = Object.assign(this._edEntryBody(e), { index, op: this._newId() }, restore ? { restore: true } : {});      // op: sent again after a lost answer, it is done once
       this._edEnqueue({ type: 'add', run: this._edWrite('POST', this._edUrl(setId, L, '/entries'), body, r => {
+        if (after && r) after();
         // the server keeps the id unless another entry has it: follow it
         const cur = r && r.id !== e.id ? this._edOpenEntry(setId, L, e.id) : null;
         if (cur) { if (this.ed.sel === cur.id) this.ed.sel = r.id; cur.id = r.id; }
@@ -5638,45 +5648,55 @@ function funkeykid() {
       const { setId, L } = this.ed;
       const snapshot = JSON.parse(JSON.stringify(e));
       const i = this._edDelete(setId, L, e.id);
-      this._edPushUndo(() => {
-        const back = this._edCopy([snapshot])[0];
-        const at = Math.max(0, i);
-        if (this._edOpen(setId, L)) {
-          this.ed.entries.splice(Math.min(at, this.ed.entries.length), 0, back);
-          this.ed.sel = back.id;
-        }
-        this._edAddOp(setId, L, back, at, true);
-      });
+      this._edPushUndo(() => this._edPutBack(setId, L, snapshot, i));
       this.showToast(`„${e.word}“ entfernt`, 'success', true);
+    },
+    // an undo: a word that went is back at its place (it may be there already: refused, or brought back by another page)
+    _edPutBack(setId, L, snapshot, index, after = null) {
+      const back = this._edCopy([snapshot])[0], at = Math.max(0, index);
+      if (!back) return;
+      if (this._edOpen(setId, L) && !this.ed.entries.some(x => x.id === back.id)) {
+        this.ed.entries.splice(Math.min(at, this.ed.entries.length), 0, back);
+        this.ed.sel = back.id;
+      }
+      this._edAddOp(setId, L, back, at, true, after);
     },
     // only this word changes on the server, so another page's words stay (FUNK-124); repeating it changes nothing more
     _edBlacklistOp(L, change) {
-      const { token } = this.ed, step = { refused: false };
-      this._edEnqueue({ type: 'blacklist', run: async () => {
+      const step = { refused: false, op: this._newId() };
+      this._edEnqueue({ type: 'blacklist', L, run: async (me) => {
         let res;
-        try { res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: change }); } catch { return false; }
+        try { res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: { ...change, op: step.op } }); } catch { return false; }
+        if (!res.ok && (res.status < 400 || res.status >= 500)) return false;
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && !Array.isArray(d.words)) return false;                   // half an answer: asked again, it is done once
+        // what the device has now, also if this editor was loaded in between; not while more of this letter is to be written
+        const here = this.ed && !this.ed.loading && this.ed.L === L, last = !this._edOps.some(o => o !== me && o.type === 'blacklist' && o.L === L);
+        if (here && last && Array.isArray(d.words)) this.ed.blacklist = d.words;
         if (res.ok) return true;
-        if (res.status < 400 || res.status >= 500) return false;
         // refused: trying again changes nothing, and it must not hold up what is saved after it
         step.refused = true;
-        const d = await res.json().catch(() => ({}));
         this.showToast(d.error || 'Abgelehnte Wörter: Fehler ' + res.status, 'error');
-        if (this.ed && this.ed.token === token) {
+        if (here && !Array.isArray(d.words)) {
           const w = change.add ?? change.remove, rest = this.ed.blacklist.filter(x => x !== w);
           this.ed.blacklist = change.add != null ? rest : rest.concat([w]);
-          this._edNeedRefresh = true;                       // a word that was to go with it is shown again
         }
+        if (here) this._edNeedRefresh = true;               // a word that was to go with it is shown again
         return 'drop';
       } });
       return step;
     },
     edReject(e) {
       if (!this.ed || this.ed.loading) return;
-      const { setId, L } = this.ed, w = e.word.trim();
+      const { setId, L } = this.ed, w = e.word.trim(), snapshot = JSON.parse(JSON.stringify(e));
       // the blacklist first, then the entry: if the first fails, the queue stops before the second; if it is refused, the entry stays
       if (w && !this.ed.blacklist.includes(w)) this.ed.blacklist = this.ed.blacklist.concat([w]);
-      this._edDelete(setId, L, e.id, w ? this._edBlacklistOp(L, { add: w }) : null);
-      this.showToast(`„${w}“ abgelehnt: wird nicht mehr vorgeschlagen`);
+      const step = w ? this._edBlacklistOp(L, { add: w }) : null, i = this._edDelete(setId, L, e.id, step);
+      this._edPushUndo(() => {               // it may be suggested again; one that was rejected before stays so
+        if (step) this._edBlacklistOp(L, { remove: w, if_op: step.op });
+        this._edPutBack(setId, L, snapshot, i);
+      });
+      this.showToast(`„${w}“ abgelehnt: wird nicht mehr vorgeschlagen`, 'success', true);
     },
     edUnblacklist(w) {
       if (!this.ed || this.ed.loading) return;
@@ -5694,9 +5714,10 @@ function funkeykid() {
       const e = this.ed.entries.find(x => x.id === id);
       if (!e) return;
       e._archiving = true;
+      const op = this._newId();              // asked again after a lost answer, the server tells the same
       this._edEnqueue({ type: 'archive', run: async () => {
         let res;
-        try { res = await this._api(this._edUrl(setId, L, '/entries/' + encodeURIComponent(id) + '/archive'), { method: 'POST', json: {} }); } catch { return false; }
+        try { res = await this._api(this._edUrl(setId, L, '/entries/' + encodeURIComponent(id) + '/archive'), { method: 'POST', json: { op } }); } catch { return false; }
         const r = await res.json().catch(() => null);
         const gone = res.status === 404 && r && r.error_code === 'entry_gone';
         if ((res.ok && r && r.ok) || gone) {
@@ -5706,8 +5727,11 @@ function funkeykid() {
             const next = this.ed.entries[Math.min(i, this.ed.entries.length - 1)];
             if (this.ed.sel === id) this.ed.sel = next ? next.id : null;
           }
-          this.showToast(`„${word}“ archiviert` + (r && r.kept && r.kept.length ? ` (${r.kept.length} Datei(en) werden noch woanders benutzt und bleiben)` : ''));
-          this._refreshLists();
+          this._filesAgain();
+          if (gone) { this.showToast(`„${word}“ gibt es schon nicht mehr`); return true; }
+          const kept = Array.isArray(r.kept) ? r.kept.length : 0, undo = this._isObj(r.entry) && Number.isInteger(r.index);
+          if (undo) this._edPushUndo(() => this._edPutBack(setId, L, r.entry, r.index, () => this._filesAgain()));      // its files come back with it
+          this.showToast(`„${word}“ archiviert` + (kept === 1 ? ' (1 Datei wird noch woanders benutzt und bleibt)' : kept ? ` (${kept} Dateien werden noch woanders benutzt und bleiben)` : ''), 'success', undo);
           return true;
         }
         if (res.status >= 400 && res.status < 500) { e._archiving = false; this.showToast('Archivieren abgelehnt: ' + ((r && r.error) || res.status), 'error'); return 'drop'; }

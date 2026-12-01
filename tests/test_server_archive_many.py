@@ -577,3 +577,234 @@ def test_others_are_answered_meanwhile(data, monkeypatch):
     monkeypatch.setattr(server.asyncio, "sleep", sleep)
     assert many(names)[1]["n"] == 100
     assert len(pauses) >= 4
+
+
+# ── The undo of archiving a word (FUNK-138) ──────────────────────────────────
+
+WORD = "/api/sets/s/letters/A/entries/e1xxxxxx"
+
+
+def word_data(data, monkeypatch):
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    monkeypatch.setattr(server, "_entry_ops", {})
+    server.settings["sets"] = {"s": {"name": "S", "letters": {"A": {"entries": [
+        {"id": "e0xxxxxx", "word": "Ast", "image": "", "enabled": True, "tracks": {"DE": {"file": "shared.mp3"}}},
+        {"id": "e1xxxxxx", "word": "Affe", "image": "affe.png", "enabled": False, "_imageDesc": "a monkey",
+         "tracks": {"DE": {"file": "affe_de.mp3", "enabled": True, "prompt": "Affe!", "volume": 130}, "FX": {"file": "shared.mp3", "enabled": False, "prompt": "", "volume": 80}}},
+        {"id": "e2xxxxxx", "word": "Apfel", "image": "", "enabled": True, "tracks": {}}]}}}}
+    put(data, "affe.png", folder="images"), put(data, "affe_de.mp3"), put(data, "shared.mp3")
+    return server.settings["sets"]["s"]["letters"]["A"]["entries"]
+
+
+def test_an_archived_word_comes_back_as_it_was(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    before = json.loads(json.dumps(entries))
+    st, r = one("POST", WORD + "/archive", {"op": "op000001"})
+    assert (st, r["index"], r["kept"], sorted(r["archived"])) == (200, 1, ["shared.mp3"], ["affe.png", "affe_de.mp3"])
+    assert [e["id"] for e in entries] == ["e0xxxxxx", "e2xxxxxx"] and files(data, "sounds") == ["shared.mp3"]
+    body = {k: r["entry"][k] for k in ("id", "word", "enabled", "image", "_imageDesc", "tracks")}
+    st, _ = one("POST", "/api/sets/s/letters/A/entries", {**body, "index": r["index"], "restore": True})
+    assert st == 200 and [e["id"] for e in entries] == ["e0xxxxxx", "e1xxxxxx", "e2xxxxxx"]
+    assert files(data, "sounds") == ["affe_de.mp3", "shared.mp3"] and files(data, "images") == ["affe.png"]
+    for k in ("word", "enabled", "image", "_imageDesc"):
+        assert entries[1][k] == before[1][k]
+    for k in ("DE", "FX"):
+        assert entries[1]["tracks"][k] == before[1]["tracks"][k]
+    assert files(data, "archive/sounds") == files(data, "archive/images") == []
+
+
+def test_asked_again_the_archiving_tells_the_same_and_does_nothing(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    first = one("POST", WORD + "/archive", {"op": "op000001"})
+    put(data, "affe.png", b"another one", folder="images")
+    assert one("POST", WORD + "/archive", {"op": "op000001"}) == first
+    assert files(data, "images") == ["affe.png"] and len(entries) == 2
+    for body in ({"op": "op000002"}, {}):              # another page's: the word is not there
+        st, r = one("POST", WORD + "/archive", body)
+        assert st == 404 and r["error_code"] == "entry_gone"
+
+
+def test_an_op_belongs_to_its_word(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    one("POST", WORD + "/archive", {"op": "op000001"})
+    st, r = one("POST", "/api/sets/s/letters/A/entries/e2xxxxxx/archive", {"op": "op000001"})
+    assert (st, r["entry"]["word"]) == (200, "Apfel") and [e["word"] for e in entries] == ["Ast"]
+
+
+def test_only_so_many_answers_are_kept(data, monkeypatch):
+    monkeypatch.setattr(server, "ENTRY_OPS_KEEP", 2)
+    entries = word_data(data, monkeypatch)
+    for i, e in enumerate(list(entries)):
+        assert one("POST", f"/api/sets/s/letters/A/entries/{e['id']}/archive", {"op": f"op00000{i}"})[0] == 200
+    assert [k[3] for k in server._entry_ops] == ["op000001", "op000002"]
+
+
+@pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"], {"a": 1}])
+def test_an_op_that_is_no_id_archives_nothing(data, monkeypatch, op):
+    entries = word_data(data, monkeypatch)
+    assert one("POST", WORD + "/archive", {"op": op})[0] == 400 and len(entries) == 3 and files(data, "archive/images") == []
+
+
+def test_a_failed_archiving_is_not_remembered(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+
+    def fails(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(server, "save_settings", fails)
+    assert one("POST", WORD + "/archive", {"op": "op000001"})[0] == 500 and len(entries) == 3
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert one("POST", WORD + "/archive", {"op": "op000001"})[0] == 200 and len(entries) == 2
+
+
+def reject(body):
+    return one("PUT", "/api/blacklist/A", body)
+
+
+@pytest.fixture
+def rejects(data, monkeypatch):
+    word_data(data, monkeypatch)
+    monkeypatch.setattr(server, "_blacklist_ops", {})
+    monkeypatch.setattr(server, "_blacklist_by", {})
+
+    def call(body):
+        st, r = reject(body)
+        assert st == 200
+        return r["words"]
+    return call
+
+
+def test_an_undo_takes_back_its_own_rejection(rejects):
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == []
+    assert server._blacklist_by == {}
+
+
+def test_an_undo_leaves_a_rejection_that_was_there(rejects):
+    assert rejects({"add": "Affe"}) == ["Affe"]                             # another page
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+
+
+@pytest.mark.parametrize("theirs", [{"add": "Affe", "op": "op-theirs"}, {"add": "Affe"}])
+def test_an_undo_leaves_a_newer_rejection(rejects, theirs):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    rejects({"remove": "Affe"})                                             # another page allows it and rejects it again
+    rejects(theirs)
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+
+
+def test_a_request_that_was_done_is_not_done_again(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"})      # its answer gets lost
+    rejects({"add": "Affe", "op": "op-theirs"})
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+    rejects({"remove": "Affe"})
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == []
+
+
+def test_allowing_a_word_by_hand_needs_no_op(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    assert rejects({"remove": "Affe", "op": "op-hand1"}) == [] and server._blacklist_by == {}
+
+
+def test_a_whole_list_forgets_whose_the_words_were(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    rejects({"words": ["Apfel"]}), rejects({"words": ["Affe"]})
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == ["Affe"]
+
+
+def test_an_op_belongs_to_its_letter(rejects):
+    rejects({"add": "Affe", "op": "op-add-1"})
+    assert one("PUT", "/api/blacklist/B", {"add": "Ball", "op": "op-add-1"})[1]["words"] == ["Ball"]
+
+
+def test_a_rejection_that_was_not_saved_is_tried_again(rejects, monkeypatch):
+    def fails(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(server, "save_settings", fails)
+    assert reject({"add": "Affe", "op": "op-add-1"})[0] == 500
+    assert server._blacklist_ops == {} and server._blacklist_by == {}
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+
+
+@pytest.mark.parametrize("bad", [5, "", "short", "x" * 41, ["op000001"]])
+@pytest.mark.parametrize("body", [{"add": "Affe"}, {"remove": "Aal"}])
+@pytest.mark.parametrize("key", ["op", "if_op"])
+def test_a_rejection_with_a_bad_op_changes_nothing(rejects, body, key, bad):
+    server.settings["blacklist"] = {"A": ["Aal"]}
+    assert reject({**body, key: bad})[0] == 400 and server.settings["blacklist"] == {"A": ["Aal"]}
+
+
+def test_only_an_allowing_can_be_an_undo(rejects):
+    assert reject({"add": "Affe", "if_op": "op-add-1"})[0] == 400
+
+
+def test_a_full_list_says_what_it_has(rejects, monkeypatch):
+    monkeypatch.setattr(server, "BLACKLIST_MAX", 1)
+    rejects({"add": "Affe"})
+    st, r = reject({"add": "Aal", "op": "op-add-1"})
+    assert st == 400 and r["words"] == ["Affe"] and server._blacklist_ops == {}
+
+
+def test_only_so_many_rejections_are_remembered(rejects, monkeypatch):
+    monkeypatch.setattr(server, "BLACKLIST_OPS_KEEP", 2)
+    for i in range(4):
+        rejects({"add": f"Wort{i}", "op": f"op00000{i}"})
+    assert list(server._blacklist_ops) == [("A", "op000002"), ("A", "op000003")]
+
+
+def test_a_rejection_whose_save_is_uncertain_is_its_own_all_the_same(rejects, monkeypatch):
+    def unsure(*a, **k):
+        raise server._SaveUncertain("disk")
+    monkeypatch.setattr(server, "save_settings", unsure)
+    assert reject({"add": "Affe", "op": "op-add-1"})[0] == 500 and server.settings["blacklist"] == {"A": ["Affe"]}
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert rejects({"add": "Affe", "op": "op-add-1"}) == ["Affe"]
+    assert rejects({"remove": "Affe", "op": "op-undo1", "if_op": "op-add-1"}) == []
+
+
+def test_an_undo_that_was_done_does_not_undo_a_newer_archiving(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    r = one("POST", WORD + "/archive", {"op": "op000001"})[1]
+    back = {**{k: r["entry"][k] for k in ("id", "word", "enabled", "image", "_imageDesc", "tracks")}, "index": 1, "restore": True, "op": "op-undo1"}
+    first = one("POST", "/api/sets/s/letters/A/entries", back)
+    assert first[0] == 200 and len(entries) == 3                                    # its answer gets lost
+    assert one("POST", WORD + "/archive", {"op": "op000002"})[0] == 200             # another page archives it again
+    assert one("POST", "/api/sets/s/letters/A/entries", back) == first
+    assert len(entries) == 2 and files(data, "archive/images") == ["affe.png"]
+
+
+def test_an_add_that_was_done_is_not_done_again_after_a_removal(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    new = {"id": "e9xxxxxx", "word": "Ameise", "op": "op-add-1"}
+    assert one("POST", "/api/sets/s/letters/A/entries", new)[0] == 200
+    assert one("DELETE", "/api/sets/s/letters/A/entries/id/e9xxxxxx", None)[0] == 200
+    assert one("POST", "/api/sets/s/letters/A/entries", new)[0] == 200 and len(entries) == 3
+    assert one("POST", "/api/sets/s/letters/A/entries", {**new, "op": "op-add-2"})[0] == 200 and len(entries) == 4
+
+
+def test_an_add_that_was_done_is_told_so_also_when_its_file_went_since(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    put(data, "ameise.png", folder="images")
+    new = {"id": "e9xxxxxx", "word": "Ameise", "image": "ameise.png", "op": "op-add-1"}
+    first = one("POST", "/api/sets/s/letters/A/entries", new)
+    assert first[0] == 200 and one("POST", "/api/sets/s/letters/A/entries/e9xxxxxx/archive", {"op": "op000009"})[0] == 200
+    assert one("POST", "/api/sets/s/letters/A/entries", new) == first and len(entries) == 3
+
+
+@pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"]])
+def test_an_add_with_a_bad_op_adds_nothing(data, monkeypatch, op):
+    entries = word_data(data, monkeypatch)
+    assert one("POST", "/api/sets/s/letters/A/entries", {"word": "Ameise", "op": op})[0] == 400 and len(entries) == 3
+
+
+def test_an_add_that_was_not_saved_is_tried_again(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+
+    def fails(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(server, "save_settings", fails)
+    assert one("POST", "/api/sets/s/letters/A/entries", {"word": "Ameise", "op": "op-add-1"})[0] == 500 and len(entries) == 3
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    assert one("POST", "/api/sets/s/letters/A/entries", {"word": "Ameise", "op": "op-add-1"})[0] == 200 and len(entries) == 4

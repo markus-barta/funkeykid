@@ -125,23 +125,6 @@ def test_real_presses_without_effect_are_counted_and_outlive_a_restart(sv, monke
     assert counted() == {}
 
 
-def test_a_key_that_was_pressed_is_no_guess_after_a_restart(sv, monkeypatch):
-    """FUNK-136: before, only the presses of this run confirmed a guessed code."""
-    times = iter(range(1_796_000_000, 1_796_000_100))
-    monkeypatch.setattr(server.letter_progress, "_now", lambda: next(times))
-    press(sv, "BACKSLASH")
-    press(sv, "X", ("LEFTMETA",))
-    press(sv, "B")                                              # a letter: confirmed in this run only
-    assert server._keymap_payload()["seen_codes"] == ["BACKSLASH", "META+X", "B"]
-    monkeypatch.setattr(server, "keyboard_seen", {})            # a restart
-    assert server._keymap_payload()["seen_codes"] == ["BACKSLASH", "META+X"]
-    press(sv, "BACKSLASH")
-    assert server._keymap_payload()["seen_codes"] == ["META+X", "BACKSLASH"]      # the newest last, each once
-    press(sv, "BACKSLASH", virtual=True)
-    server.letter_progress.reset()
-    assert server._keymap_payload()["seen_codes"] == ["BACKSLASH"]
-
-
 def test_virtual_presses_are_listed_but_never_counted(sv):
     press(sv, "BACKSLASH", virtual=True)
     assert counted() == {"BACKSLASH": 0} and server.letter_progress.silent_keys() == {}

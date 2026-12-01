@@ -1427,7 +1427,7 @@
                 </template>
                 <div class="dash-bars" role="slider" tabindex="0" aria-label="Tag auswählen" aria-valuemin="1" :aria-valuemax="dash ? dash.days.length : 1"
                      :aria-valuenow="dashHover >= 0 ? dashHover + 1 : (dash ? dash.days.length : 1)" :aria-valuetext="dashHover >= 0 ? dashReadout() : 'kein Tag gewählt'"
-                     @pointerdown="dashDown($event)" @pointermove="dashMove($event)" @pointerup="dashUp($event)" @pointercancel="dashCancel()"
+                     @pointerdown="dashDown($event)" @pointermove="dashMove($event)" @pointerup="dashUp($event)" @pointercancel="dashCancel($event)"
                      @pointerleave="if ($event.pointerType === 'mouse') dashHover = -1" @keydown="dashKeys($event)">
                   <template x-for="(b, i) in dashBars()" :key="b.day">
                     <div class="dash-bar" :class="{ 'is-in': b.inRange, 'is-today': b.today, 'is-zero': !b.value, 'is-hover': dashHover === i }">
@@ -3278,7 +3278,7 @@
             </div>
           </template>
           <div style="text-align:center;margin-top:14px" x-show="libItems().length > libShown().length">
-            <button type="button" class="ui-btn sm ui-btn-line" @click="lib.limit = (lib.limit || 100) + 200" x-text="'Weitere zeigen (' + (libItems().length - libShown().length) + ')'"></button>
+            <button type="button" class="ui-btn sm ui-btn-line" @click="libMore()" x-text="'Weitere zeigen (' + (libItems().length - libShown().length) + ')'"></button>
           </div>
           <p class="ui-faint" style="text-align:center;margin:20px 0 0" x-show="!libItems().length">Nichts gefunden.</p>
         </div>
@@ -3725,6 +3725,7 @@ function funkeykid() {
       d._at = performance.now();                           // when it arrived: "idle" counts on from here
       this.dashNow = d._at;
       this.dash = d;
+      if (this.dashHover >= d.days.length) this.dashHover = -1;
     },
     async _dashFetch() {
       let res, data = null;
@@ -3834,21 +3835,29 @@ function funkeykid() {
       return this.dashDay(x.day) + ': ' + parts.join(' · ');
     },
     // the day chart is one control (FUNK-136): the nearest day by position; a finger slides, up and down still scrolls the page
-    _dashWas: -1, _dashFrom: -1,
+    _dashWas: -1, _dashFrom: -1, _dashPtr: null,
     dashAt(ev) {
       const b = ev.currentTarget.getBoundingClientRect(), n = this.dash ? this.dash.days.length : 0;
       return n && b.width ? Math.max(0, Math.min(n - 1, Math.floor((ev.clientX - b.left) / b.width * n))) : -1;
     },
     dashDown(ev) {
-      if (ev.pointerType === 'mouse') return;                  // it hovers
+      if (ev.pointerType === 'mouse') { this.dashHover = this.dashAt(ev); return; }      // it hovers; a click takes the day back from the keyboard
+      if (!ev.isPrimary) return;                               // a second finger
+      this._dashPtr = ev.pointerId;
       this._dashWas = this.dashHover;
       this._dashFrom = this.dashHover = this.dashAt(ev);
     },
-    dashMove(ev) { if (ev.pointerType === 'mouse' || ev.buttons) { const i = this.dashAt(ev); if (i !== this._dashFrom) this._dashFrom = -1; this.dashHover = i; } },
+    dashMove(ev) { if (ev.pointerType === 'mouse' || ev.pointerId === this._dashPtr) { const i = this.dashAt(ev); if (i !== this._dashFrom) this._dashFrom = -1; this.dashHover = i; } },
     dashUp(ev) {                              // a tap on the chosen day again: back to the range
-      if (ev.pointerType !== 'mouse' && this._dashFrom >= 0 && this._dashFrom === this._dashWas) this.dashHover = -1;
+      if (ev.pointerId !== this._dashPtr) return;
+      this._dashPtr = null;
+      if (this._dashFrom >= 0 && this._dashFrom === this._dashWas) this.dashHover = -1;
     },
-    dashCancel() { this.dashHover = this._dashWas; },           // it was a scroll
+    dashCancel(ev) {                          // it was a scroll
+      if (ev.pointerId !== this._dashPtr) return;
+      this._dashPtr = null;
+      this.dashHover = this._dashWas;
+    },
     dashKeys(ev) {
       const n = this.dash ? this.dash.days.length : 0, at = this.dashHover < 0 ? n : this.dashHover;
       const to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: n - 1, PageDown: at - 7, PageUp: at + 7, Escape: -1 }[ev.key];
@@ -4530,7 +4539,9 @@ function funkeykid() {
     kbSelBadge() {
       const k = this.kbSelKey();
       if (!k || !k.guess) return '';
-      return this.kbSelSeen() ? 'bestätigt: wurde so gedrückt' : 'vermutet: im Lernmodus drücken bestätigt';
+      if (this.kbSelSeen()) return 'bestätigt: wurde so gedrückt';
+      const n = this.kmSilent().find(u => u.id === k.code)?.n;         // counted before this start (FUNK-113); on which keyboard nobody knows (FUNK-136)
+      return n ? `vermutet; kam schon ${n}× so an` : 'vermutet: im Lernmodus drücken bestätigt';
     },
     kbSuggest() {
       const k = this.kbSelKey();
@@ -6025,6 +6036,11 @@ function funkeykid() {
       const pre = this.lib.key ? 'taste_' : this.ed ? this.fileSlug(this.ed.L) + '_' : '';
       return list.filter(f => !q || f.toLowerCase().includes(q))
         .sort((a, b) => (b.toLowerCase().startsWith(pre) - a.toLowerCase().startsWith(pre)) || a.localeCompare(b));
+    },
+    libMore() {                               // the first of the new ones has the focus: none is skipped
+      const n = this.libShown().length;
+      this.lib.limit = (this.lib.limit || 100) + 200;
+      this.$nextTick(() => document.querySelectorAll('.ui-sheet .ui-librow > .ui-btn, .ui-sheet .ui-libimg')[n]?.focus());
     },
     libShown() { return this.libItems().slice(0, (this.lib && this.lib.limit) || 100); },
     libPick(f) {

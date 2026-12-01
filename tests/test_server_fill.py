@@ -22,6 +22,7 @@ import server  # noqa: E402
 
 
 class Req:
+    can_read_body = True
     def __init__(self, body=None, **match):
         self._body, self.match_info, self.headers = body, match, {}
 

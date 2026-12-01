@@ -164,7 +164,7 @@ def _safe_file(value, what):
     if value == "":
         raise KeymapError("Kein Ton gewählt" if what == "sound" else "Kein Bild gewählt")
     if not isinstance(value, str) or not _FILE.fullmatch(value) or value in (".", "..") or value.startswith("."):
-        raise KeymapError(f"invalid {what} file name")
+        raise KeymapError("Das ist kein Name einer Tondatei" if what == "sound" else "Das ist kein Name einer Bilddatei")
     return value
 
 
@@ -172,35 +172,35 @@ def _volume(value):
     if value is None:
         return 100
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= VOLUME_MAX:
-        raise KeymapError(f"volume must be an integer 0..{VOLUME_MAX}")
+        raise KeymapError(f"Lautstärke: ganze Zahl von 0 bis {VOLUME_MAX}")
     return value
 
 
 def validate(action):
     """Normalize an action dict; raise KeymapError if it is not valid."""
     if not isinstance(action, dict):
-        raise KeymapError("action must be an object")
+        raise KeymapError("Diese Belegung ist unlesbar")
     kind = action.get("action")
     if kind not in ACTIONS:
-        raise KeymapError(f"action must be one of {', '.join(ACTIONS)}")
+        raise KeymapError("Diese Art von Belegung gibt es nicht")
     if kind == "none":
         return {"action": "none"}
     if kind == "letter":
         letter = norm_letter(action.get("letter"))
         if letter not in LETTER_TARGETS:
-            raise KeymapError("letter must be A-Z, Ä, Ö, Ü, ß or a digit")
+            raise KeymapError("Nur A bis Z, Ä, Ö, Ü, ß oder eine Ziffer")
         return {"action": "letter", "letter": letter}
     if kind == "func":
         func = action.get("func")
         if not isinstance(func, str) or func not in FUNCTIONS:
-            raise KeymapError(f"func must be one of {', '.join(FUNCTIONS)}")
+            raise KeymapError("Diese Funktion gibt es nicht")
         return {"action": "func", "func": func}
     out = {"action": kind, "file": _safe_file(action.get("file"), "sound"), "volume": _volume(action.get("volume"))}
     if kind == "imgsound":
         out["image"] = _safe_file(action.get("image"), "image")
         word = action.get("word", "")
         if not isinstance(word, str) or len(word) > WORD_MAX:
-            raise KeymapError(f"word must be text of at most {WORD_MAX} characters")
+            raise KeymapError(f"Wort: Text mit höchstens {WORD_MAX} Zeichen")
         out["word"] = word.strip()
     return out
 

@@ -960,6 +960,12 @@ All topics use prefix from `settings.mqtt.topic_prefix` (default `home/hsb1/funk
 
 ## API Reference
 
+**Refusals (FUNK-131).** The page shows the `error` of a 4xx/5xx answer as it is, so it is a German sentence for the parent: what is wrong or
+what to do, without names of fields. Raise `_Refused("…")` (or the module's own error); never a plain `ValueError`, its text could be Python's own.
+What no page sends is `_BadRequest("…")` / `_bad_request("…")`: the parent reads "Ungültige Anfrage. Bitte die Seite neu laden.", the English `detail`
+is for whoever wrote the request. The page never compares with a sentence: what it must recognize has an `error_code` (`entry_gone`, `job_gone`,
+`voice_unapproved`). `tests/test_server_refusals.py` collects all of them and fails on an English one; the release history's interface is the one exception.
+
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/version` | Version + build + repo |

@@ -55,35 +55,35 @@ def validate_config(raw, universe):
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
-        raise QuizError("config must be an object")
+        raise QuizError("Diese Einstellungen sind unlesbar. Bitte die Seite neu laden.")
     cfg = dict(DEFAULT_CONFIG)
     if "mode" in raw:
         if not isinstance(raw["mode"], str) or raw["mode"] not in MODES:
-            raise QuizError(f"mode must be one of {', '.join(MODES)}")
+            raise QuizError("Diese Art gibt es nicht. Bitte die Seite neu laden.")
         cfg["mode"] = raw["mode"]
     if "questions" in raw:
         q = raw["questions"]
         if isinstance(q, bool) or q not in QUESTION_COUNTS:
-            raise QuizError("questions must be 5, 10, 20 or 0 (endless)")
+            raise QuizError("Fragen: 5, 10, 20 oder endlos")
         cfg["questions"] = q
     if "remind_seconds" in raw:
         r = raw["remind_seconds"]
         if isinstance(r, bool) or r not in REMIND_CHOICES:
-            raise QuizError("remind_seconds must be 0, 10, 20 or 30")
+            raise QuizError("Erinnern: aus oder nach 10, 20 oder 30 Sekunden")
         cfg["remind_seconds"] = r
     for hint in ("hint_image", "hint_letter"):
         if hint in raw:
             if not isinstance(raw[hint], bool):
-                raise QuizError(f"{hint} must be true or false")
+                raise QuizError("Hilfen: an oder aus")
             cfg[hint] = raw[hint]
     if "letters" in raw:
         letters = raw["letters"]
         if not isinstance(letters, list) or len(letters) > len(universe):
-            raise QuizError("letters must be a list of letters")
+            raise QuizError("Diese Buchstaben sind unlesbar. Bitte die Seite neu laden.")
         chosen = set()
         for letter in letters:
             if letter not in universe:
-                raise QuizError(f"unknown letter {letter!r}")
+                raise QuizError("Einen der Buchstaben gibt es nicht. Bitte die Seite neu laden.")
             chosen.add(letter)
         cfg["letters"] = [letter for letter in universe if letter in chosen]
     return cfg

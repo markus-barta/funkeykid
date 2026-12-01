@@ -70,13 +70,19 @@ def _utf8(value):
         return False
 
 
+def _shown(name):
+    """A name from the file for a message: short and printable."""
+    text = "".join(c if c.isprintable() else "·" for c in str(name)[:81])
+    return "„" + (text[:80] + "…" if len(text) > 80 else text) + "“"
+
+
 def safe_name(name, kind):
     """A plain file name for sounds/ or images/ (no path, no hidden file, known extension)."""
     exts = SOUND_EXT if kind == "sound" else IMAGE_EXT
     if (not isinstance(name, str) or not 1 <= len(name) <= 200 or name in (".", "..") or name.startswith(".")
             or any(c in name for c in "/\\") or any(ord(c) < 32 for c in name) or not _utf8(name)
             or not name.lower().endswith(exts)):
-        raise BundleError(f"invalid {kind} file name: {name!r}")
+        raise BundleError("Ungültiger Dateiname in der ZIP-Datei: " + _shown(name))
     return name
 
 
@@ -84,7 +90,7 @@ def _text(value, limit=MAX_TEXT):
     if value is None:
         return ""
     if not isinstance(value, str) or len(value) > limit or not _utf8(value):
-        raise BundleError("text field too long, not text, or not valid Unicode")
+        raise BundleError(f"Ein Text in {MANIFEST} ist zu lang oder unlesbar")
     return value
 
 
@@ -130,29 +136,29 @@ def _track_order(order):
 def clean_set(raw):
     """A set rebuilt from known fields only; raises BundleError for anything malformed."""
     if not isinstance(raw, dict):
-        raise BundleError("the set must be an object")
+        raise BundleError(f"In {MANIFEST} ist kein Set")
     name = _text(raw.get("name"), NAME_MAX).strip()
     if not name:
-        raise BundleError("the set needs a name")
+        raise BundleError(f"Das Set in {MANIFEST} hat keinen Namen")
     letters_in = raw.get("letters") or {}
     if not isinstance(letters_in, dict) or len(letters_in) > MAX_LETTERS:
-        raise BundleError(f"letters must be an object with at most {MAX_LETTERS} letters")
+        raise BundleError(f"Die Buchstaben in {MANIFEST} sind unlesbar oder zu viele (höchstens {MAX_LETTERS})")
     letters = {}
     for raw_letter, cfg in letters_in.items():
         # stored like the server stores them (upper case; ß stays ß), letters only
         letter = keymap.norm_letter(raw_letter)
         if (not isinstance(letter, str) or not 1 <= len(letter) <= 2 or not letter.isalpha()
                 or not isinstance(cfg, dict)):
-            raise BundleError(f"invalid letter {raw_letter!r}")
+            raise BundleError(f"In {MANIFEST} ist ein unbekannter Buchstabe: {_shown(raw_letter)}")
         if letter in letters:
-            raise BundleError(f"letter {letter} appears twice")
+            raise BundleError(f"Der Buchstabe {letter} kommt in {MANIFEST} doppelt vor")
         entries = cfg.get("entries") or []
         if not isinstance(entries, list) or len(entries) > MAX_ENTRIES:
-            raise BundleError(f"letter {letter}: at most {MAX_ENTRIES} entries")
+            raise BundleError(f"Buchstabe {letter}: höchstens {MAX_ENTRIES} Wörter")
         out = []
         for e in entries:
             if not isinstance(e, dict):
-                raise BundleError(f"letter {letter}: an entry must be an object")
+                raise BundleError(f"Buchstabe {letter}: ein Wort in {MANIFEST} ist unlesbar")
             entry = {"word": _text(e.get("word"), WORD_MAX), "image": _file_ref(e.get("image"), "image"),
                      "enabled": e.get("enabled", True) is not False,
                      "tracks": _tracks(e.get("tracks"), e.get("sound"), "FX", e.get("_soundDesc"))}
@@ -162,14 +168,14 @@ def clean_set(raw):
         letters[letter] = {"entries": out}
     numbers_in = raw.get("numbers") or {}
     if not isinstance(numbers_in, dict):
-        raise BundleError("numbers must be an object")
+        raise BundleError(f"Die Zahlen in {MANIFEST} sind unlesbar")
     numbers = {}
     for digit, n in numbers_in.items():
         if digit not in NUMBER_KEYS or not isinstance(n, dict):
-            raise BundleError(f"invalid number {digit!r}")
+            raise BundleError(f"In {MANIFEST} ist eine unbekannte Zahl: {_shown(digit)}")
         bgs = n.get("backgrounds") or []
         if not isinstance(bgs, list) or len(bgs) > MAX_BACKGROUNDS:
-            raise BundleError(f"number {digit}: at most {MAX_BACKGROUNDS} backgrounds")
+            raise BundleError(f"Zahl {digit}: höchstens {MAX_BACKGROUNDS} Hintergründe")
         numbers[digit] = {
             "word": _text(n.get("word"), WORD_MAX), "image_subject": _text(n.get("image_subject")),
             "tracks": _tracks(n.get("tracks"), n.get("sound"), "DE", n.get("_soundDesc")),
@@ -279,12 +285,12 @@ def _check_central_directory(path):
         with open(path, "rb") as f:
             endrec = zipfile._EndRecData(f)
     except (OSError, zipfile.BadZipFile, struct.error):
-        raise BundleError("not a ZIP file") from None
+        raise BundleError("Das ist keine ZIP-Datei, oder sie ist nicht vollständig") from None
     if not endrec:
-        raise BundleError("not a ZIP file")
+        raise BundleError("Das ist keine ZIP-Datei, oder sie ist nicht vollständig")
     entries, cd_size = endrec[zipfile._ECD_ENTRIES_TOTAL], endrec[zipfile._ECD_SIZE]
     if entries > MAX_MEMBERS + 1 or cd_size > MAX_CD_BYTES:
-        raise BundleError(f"too many files in the ZIP (at most {MAX_MEMBERS})")
+        raise BundleError(f"Zu viele Dateien in der ZIP-Datei (höchstens {MAX_MEMBERS})")
 
 
 def _member_kind(name):
@@ -294,7 +300,7 @@ def _member_kind(name):
         return "sound", safe_name(fname, "sound")
     if folder == "images":
         return "image", safe_name(fname, "image")
-    raise BundleError(f"unexpected file in the ZIP: {name!r}")
+    raise BundleError(f"Das gehört nicht in eine Set-Datei: {_shown(name)}. Bitte die ZIP-Datei so nehmen, wie sie exportiert wurde.")
 
 
 def _open_zip(path):
@@ -302,7 +308,7 @@ def _open_zip(path):
     try:
         return zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError, ValueError):
-        raise BundleError("not a ZIP file") from None
+        raise BundleError("Das ist keine ZIP-Datei, oder sie ist nicht vollständig") from None
 
 
 def read_zip(path):
@@ -310,37 +316,37 @@ def read_zip(path):
     with _open_zip(path) as z:
         infos = z.infolist()
         if len(infos) > MAX_MEMBERS:
-            raise BundleError(f"too many files in the ZIP (at most {MAX_MEMBERS})")
+            raise BundleError(f"Zu viele Dateien in der ZIP-Datei (höchstens {MAX_MEMBERS})")
         members, total, manifest = {}, 0, None
         for info in infos:
             if info.is_dir():
                 continue
             if info.flag_bits & 0x1:
-                raise BundleError("encrypted ZIP files are not supported")
+                raise BundleError("Die ZIP-Datei hat ein Passwort. Bitte eine ohne Passwort nehmen.")
             if info.filename == MANIFEST:
                 if manifest is not None:
-                    raise BundleError(f"{MANIFEST} appears twice")
+                    raise BundleError(f"{MANIFEST} kommt in der ZIP-Datei doppelt vor")
                 if info.file_size > MAX_MANIFEST_BYTES:
-                    raise BundleError("the set description is too large")
+                    raise BundleError(f"{MANIFEST} ist zu groß (höchstens {MAX_MANIFEST_BYTES >> 20} MB)")
                 manifest = _read_member(z, info, MAX_MANIFEST_BYTES)
                 continue
             _member_kind(info.filename)
             if info.file_size > MAX_FILE_BYTES:
-                raise BundleError(f"{info.filename} is too large")
+                raise BundleError(f"{_shown(info.filename)} ist zu groß (höchstens {MAX_FILE_BYTES >> 20} MB)")
             if info.filename in members:
-                raise BundleError(f"{info.filename} appears twice")
+                raise BundleError(f"{_shown(info.filename)} kommt in der ZIP-Datei doppelt vor")
             total += info.file_size
             if total > MAX_TOTAL_BYTES:
-                raise BundleError("the ZIP unpacks to too much data")
+                raise BundleError(f"Die ZIP-Datei ist ausgepackt zu groß (höchstens {MAX_TOTAL_BYTES >> 20} MB)")
             members[info.filename] = info.file_size
     if manifest is None:
-        raise BundleError(f"{MANIFEST} is missing: not a funkeykid set")
+        raise BundleError(f"Das ist keine Set-Datei von funkeykid ({MANIFEST} fehlt)")
     try:
         data = json.loads(manifest.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        raise BundleError(f"{MANIFEST} is not valid JSON") from None
+        raise BundleError(f"{MANIFEST} ist unlesbar") from None
     if not isinstance(data, dict) or data.get("format") != FORMAT:
-        raise BundleError(f"not a funkeykid set file (format {FORMAT} expected)")
+        raise BundleError(f"Das ist keine Set-Datei, die dieses funkeykid lesen kann (Format {FORMAT})")
     return clean_set(data.get("set")), members
 
 
@@ -350,27 +356,34 @@ def _read_member(z, info, limit):
         with z.open(info) as f:
             data = f.read(limit + 1)
     except Exception as e:                  # bad CRC, broken deflate stream …
-        raise BundleError(f"{info.filename} is damaged") from e
+        raise BundleError(f"{_shown(info.filename)} ist beschädigt. Bitte die ZIP-Datei nochmal exportieren oder kopieren.") from e
     if len(data) > limit:
-        raise BundleError(f"{info.filename} is too large")
+        raise BundleError(f"{_shown(info.filename)} ist zu groß (höchstens {limit >> 20} MB)")
     return data
 
 
 def _hash_member(z, name):
     """sha256 of a member, read completely: this also checks its CRC and its real size."""
-    h, n = hashlib.sha256(), 0
+    h = hashlib.sha256()
+    for chunk in _member_chunks(z, name):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def _member_chunks(z, name):
+    """A member's bytes, piece by piece. Raises BundleError if it cannot be read or is too large."""
+    n = 0
     try:
         with z.open(name) as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 n += len(chunk)
                 if n > MAX_FILE_BYTES:
-                    raise BundleError(f"{name} is too large")
-                h.update(chunk)
+                    raise BundleError(f"{_shown(name)} ist zu groß (höchstens {MAX_FILE_BYTES >> 20} MB)")
+                yield chunk
     except BundleError:
         raise
-    except Exception as e:
-        raise BundleError(f"{name} is damaged") from e
-    return h.hexdigest()
+    except Exception as e:                  # bad CRC, broken deflate stream …
+        raise BundleError(f"{_shown(name)} ist beschädigt. Bitte die ZIP-Datei nochmal exportieren oder kopieren.") from e
 
 
 def _sha256_file(path):
@@ -457,20 +470,16 @@ class Transaction:
 def _stage(z, member, base):
     """Copy a member completely into a hidden temp file beside its target (CRC and size checked)."""
     tmp = os.path.join(base, f".import-{uuid.uuid4().hex}.tmp")
-    written = 0
     try:
-        with z.open(member) as src, open(tmp, "wb") as dst:
-            for chunk in iter(lambda: src.read(1 << 20), b""):
-                written += len(chunk)
-                if written > MAX_FILE_BYTES:
-                    raise BundleError(f"{member} is too large")
+        with open(tmp, "wb") as dst:
+            for chunk in _member_chunks(z, member):
                 dst.write(chunk)
     except BundleError:
         _remove(tmp)
         raise
-    except Exception as e:
+    except OSError as e:
         _remove(tmp)
-        raise BundleError(f"{member} is damaged") from e
+        raise BundleError("Eine Datei des Sets konnte nicht gespeichert werden (Speicher voll?)") from e
     return tmp
 
 
@@ -514,7 +523,7 @@ def apply(path, set_data, members, sounds_dir, images_dir, resolutions=None):
     resolutions = resolutions or {}
     for res in resolutions.values():
         if res not in RESOLUTIONS:
-            raise BundleError(f"resolution must be one of {', '.join(RESOLUTIONS)}")
+            raise BundleError("Diese Wahl für eine Datei gibt es nicht. Bitte die Seite neu laden.")
     data = copy.deepcopy(set_data)
     summary = {"written": [], "reused": [], "renamed": {}, "overwritten": [], "kept": [], "missing": []}
     maps = {"sound": {}, "image": {}}

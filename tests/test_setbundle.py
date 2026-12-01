@@ -214,7 +214,7 @@ def test_a_damaged_member_fails_at_preview_and_import_changes_nothing(dirs, tmp_
     _corrupt(path, "sounds/drei.mp3")
     snd, img = dirs("dst", files={"sounds": {"a_affe.mp3": b"OTHER"}})
     set_data, members = sb.read_zip(path)               # the manifest is fine
-    with pytest.raises(sb.BundleError, match="damaged"):
+    with pytest.raises(sb.BundleError, match="beschädigt"):
         sb.plan(path, set_data, members, snd, img)       # preview reads every member
     with pytest.raises(sb.BundleError):
         sb.apply(path, set_data, members, snd, img, {"sounds/a_affe.mp3": "overwrite"})
@@ -278,7 +278,7 @@ def test_a_huge_central_directory_is_refused_before_zipfile_reads_it(tmp_path, m
         raise AssertionError("zipfile opened before the central directory was checked")
 
     monkeypatch.setattr(sb.zipfile, "ZipFile", no_zipfile)
-    with pytest.raises(sb.BundleError, match="too many"):
+    with pytest.raises(sb.BundleError, match="Zu viele"):
         sb.read_zip(path)
 
 
@@ -300,7 +300,7 @@ def test_letters_are_stored_upper_case_like_the_server_does():
     assert sorted(sb.clean_set(raw)["letters"]) == ["B", "Ö", "ß"]
     # the capital sharp s is the same letter (FUNK-46); both at once is a duplicate
     assert list(sb.clean_set(dict(_set(), letters={"ẞ": {"entries": []}}))["letters"]) == ["ß"]
-    with pytest.raises(sb.BundleError, match="twice"):
+    with pytest.raises(sb.BundleError, match="doppelt"):
         sb.clean_set(dict(_set(), letters={"ß": {"entries": []}, "ẞ": {"entries": []}}))
     # an export from before FUNK-46 kept ß content under "SS" (ß.upper())
     assert list(sb.clean_set(dict(_set(), letters={"SS": {"entries": []}}))["letters"]) == ["ß"]
@@ -320,7 +320,7 @@ def test_zip64_record_without_sentinels_cannot_bypass_the_check(tmp_path, monkey
     with zipfile.ZipFile(path) as z:                                    # zipfile still sees all 11 entries
         assert len(z.infolist()) == 11
     monkeypatch.setattr(sb, "MAX_MEMBERS", 3)
-    with pytest.raises(sb.BundleError, match="too many"):
+    with pytest.raises(sb.BundleError, match="Zu viele"):
         sb._check_central_directory(path)
 
 

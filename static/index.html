@@ -1470,7 +1470,7 @@
               <div class="dash-kline">
                 <span x-text="dashKey ? dashKeyLine(dashKey) : 'Tippe auf eine Taste für die Zahlen dazu.'"></span>
                 <!-- FUNK-140: from the numbers to the words (or the digit), in the same editor as Buchstaben and Zahlen -->
-                <button type="button" class="ui-btn xs ui-btn-line" id="dash-kopen" x-show="dashKey && libOk" @click="openEditor(dashKey)" x-text="dashOpenText(dashKey)"></button>
+                <button type="button" class="ui-btn xs ui-btn-line" id="dash-kopen" x-show="dashKey && libOk && activeSetId" @click="openEditor(dashKey)" x-text="dashOpenText(dashKey)"></button>
               </div>
               <div class="flex flex-wrap items-center gap-2 text-xs opacity-70">
                 <span>selten</span><span class="dash-legend"></span><span>oft gedrückt</span>
@@ -1508,7 +1508,8 @@
               </div>
               <div class="text-sm opacity-60 py-3 text-center" x-show="dash && !dashTop().length" x-text="'Im Zeitraum »' + dashRangeLabel() + '« wurde noch ' + (dashR()?.keys ? 'kein Buchstabe und keine Ziffer gezählt.' : 'keine Taste gedrückt.')"></div>
               <!-- FUNK-140: pressed a lot, few words: these words come again and again -->
-              <div class="dash-few" id="dash-few" x-show="dashFew().length" role="group" aria-labelledby="dash-few-h">
+              <div class="dash-few" id="dash-few" x-show="dashFew().length" x-effect="if (!dashFew().length) _dashFewHold = null" role="group" aria-labelledby="dash-few-h"
+                   @focusin="_dashFewHold = _dashFewHold || dashFew().map(x => x.k)" @focusout="$nextTick(() => { if (!$el.contains(document.activeElement)) _dashFewHold = null; })">
                 <p class="ui-hint" id="dash-few-h" x-text="'Hier bringt ein neues Wort am meisten Abwechslung (' + dashRangeLabel() + '):'"></p>
                 <div class="acts">
                   <template x-for="x in dashFew()" :key="x.k">
@@ -3955,10 +3956,13 @@ function funkeykid() {
     dashOpenText(k) { return !k ? '' : this._isNumKey(k) ? 'Zahl öffnen' : 'Wörter öffnen'; },
     // letters whose words came clearly more often than usual: at least 5 presses a word, and twice the set's average.
     // What was pressed 5 times and plays nothing comes first. The counts are the key's, whatever set was active then.
+    // While the focus is in the list its letters stay, in their order: no button goes away under it; only the numbers follow.
+    _dashFewHold: null,
     dashFew() {
       const r = this.dashR();
       if (!r || !this.libOk || !this.activeSet) return [];
       const rows = this.dash.keys.filter(k => !this._isNumKey(k)).map((k, i) => ({ k, i, presses: r.letters[k]?.presses || 0, n: this.dashWords(k) }));
+      if (this._dashFewHold) return this._dashFewHold.map(k => rows.find(x => x.k === k)).filter(Boolean);
       const sum = f => rows.reduce((a, x) => a + x[f], 0), usual = sum('presses') / Math.max(1, sum('n'));
       return rows.filter(x => x.presses >= 5 && (!x.n || x.presses / x.n >= Math.max(5, 2 * usual)))
         .sort((a, b) => !b.n - !a.n || (a.n ? b.presses / b.n - a.presses / a.n : 0) || b.presses - a.presses || a.i - b.i).slice(0, 3);
@@ -5457,8 +5461,10 @@ function funkeykid() {
       this.ed = null; this.edSuggest = null; this.lib = null;
       const back = this._edReturnFocus;
       this._edReturnFocus = null;
-      if (back && document.contains(back)) this.$nextTick(() => back.focus());
-      else if (back && this.tab === 'overview') this.$nextTick(() => (document.querySelector('#dash-few button') || document.getElementById('dash-all'))?.focus());      // no longer few (FUNK-140)
+      if (back) this.$nextTick(() => {
+        if (document.contains(back)) back.focus();
+        else if (this.tab === 'overview') (document.querySelector('#dash-few button') || document.getElementById('dash-all'))?.focus();      // its letter is no longer named (FUNK-140)
+      });
     },
     async _edLoadRun(L, setId, token, sel) {
       if (!this.ed || this.ed.token !== token) return 'drop';     // closed or switched before its turn

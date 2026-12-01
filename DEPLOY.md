@@ -71,7 +71,7 @@ This is a summary of the `funkeykid` service in `hosts/hsb1/docker/compose-spec.
 | Path | Purpose |
 |------|---------|
 | `~/docker/mounts/funkeykid/settings.json` | All config, sets, letter entries |
-| `~/docker/mounts/funkeykid/place.json` | Where the keys are in the words and what Enter repeats (FUNK-139): written at most every 10 s while somebody plays and on SIGTERM. Safe to move aside: the words then start from the beginning |
+| `~/docker/mounts/funkeykid/place.json` | Where the keys are in the words and what Enter repeats (FUNK-139): written at most every 10 s while somebody plays and on SIGTERM. To begin anew: stop the container, move the file aside, start it again |
 | `~/docker/mounts/funkeykid/sounds/` | Active sound files (.mp3) |
 | `~/docker/mounts/funkeykid/images/` | Active image files (.png, 64×64), also mounted read-only into pixdcon2-edge |
 | `~/docker/mounts/funkeykid-scene/` | The Pixoo scene: `funkeykid.js`, `backup/`, and the empty mountpoint `images/`. Mounted read-only into pixdcon2-edge, **never into funkeykid** (FUNK-102) |

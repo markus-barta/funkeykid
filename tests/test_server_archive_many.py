@@ -418,6 +418,16 @@ def test_an_undo_sent_twice_is_the_same(data, monkeypatch, method, path, body, f
     assert files(data, folder) == [name] and name in server._referenced_names()
 
 
+@pytest.mark.parametrize("heard,kind,stays", [(("key", "ESC", {"action": "imgsound", "file": "a.mp3", "image": "a.png"}), "sound", True),
+                                              (("key", "ESC", {"action": "imgsound", "file": "a.mp3", "image": "a.png"}), "image", True),
+                                              (("random", "/data/sounds/a.mp3"), "sound", True), (("word", "A", "e1", 0), "sound", False), (None, "sound", False)])
+def test_what_nochmal_would_play_stays(data, monkeypatch, heard, kind, stays):
+    monkeypatch.setattr(server, "_heard", heard)
+    name = "a.mp3" if kind == "sound" else "a.png"
+    put(data, name, folder=kind + "s")
+    assert many([name], kind)[1]["kept"] == ({"left": 1} if stays else {})
+
+
 @pytest.mark.parametrize("kind,folders", [("sound", "SOUND_DIRS"), ("image", "IMAGE_DIRS")])
 def test_the_name_of_an_archived_file_is_not_given_to_another(data, kind, folders):
     """So a late undo, or "Zurückholen", gets its own file and no other one."""

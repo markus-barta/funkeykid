@@ -4074,6 +4074,13 @@ def _builtin_for(raw):
     return keymap.default_label(key_name, has_content), keymap.default_kind(key_name, has_content)
 
 
+def _seen_codes():
+    """Key ids that the real keyboard sent, the newest last: in this run, and those that are counted as keys without
+    an effect (kept across restarts, FUNK-113): a key that was pressed is not a guess after a restart (FUNK-136)."""
+    kept = letter_progress.silent_keys()
+    return sorted((k for k in kept if k not in keyboard_seen), key=lambda k: kept[k][1]) + list(keyboard_seen)
+
+
 def _seen_unassigned(km):
     """[(key_id, presses, last press)] pressed without an effect of its own, the most pressed first.
 
@@ -4138,7 +4145,7 @@ def _keymap_payload():
         "functions": keymap.FUNCTIONS,
         "letters": list(keymap.LETTER_TARGETS),
         "seen_unassigned": [{"id": kid, "n": n, "at": at} for kid, n, at in _seen_unassigned(km)],
-        "seen_codes": list(keyboard_seen),
+        "seen_codes": _seen_codes(),
         "suggestions": [{"id": key["code"], "name": key.get("name") or key["code"], "describe": keymap.describe(a), "action": a}
                         for key, a in _open_suggestions(prof, km)],
         "defaults": defaults,

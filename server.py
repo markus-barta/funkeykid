@@ -5320,6 +5320,19 @@ def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
     _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
 
 
+def _job_start(job_id, worker, *args):
+    """Run a registered job in a thread of its own; without one it has failed, and nothing waits for it (FUNK-130)."""
+    try:
+        threading.Thread(target=worker, args=(job_id, *args), daemon=True).start()
+        return True
+    except RuntimeError as e:
+        gen_jobs[job_id].update({"status": "error", "error": "Konnte nicht starten. Versuch es gleich nochmal.", "error_code": None,
+                                 "error_detail": str(e)[:300], "finished": time.time()})
+        print(f"[gen] {job_id}: no thread: {e}", flush=True)
+        sse_broadcast("gen_update", gen_jobs[job_id])
+        return False
+
+
 class _TargetError(Exception):
     def __init__(self, status, msg):
         super().__init__(msg)
@@ -5743,8 +5756,8 @@ async def api_generate_image(request):
                    "status": "queued", "started": time.time(), "target": target})
     _job_takes(op, gen_jobs[job_id])
     sse_broadcast("gen_update", gen_jobs[job_id])
-    import threading
-    threading.Thread(target=_gen_image_worker, args=(job_id, word, prompt, filename, model), daemon=True).start()
+    if not _job_start(job_id, _gen_image_worker, word, prompt, filename, model):
+        return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
 
@@ -5924,7 +5937,8 @@ async def api_generate_track(request):
                        "status": "queued", "started": time.time(), "target": target, "text": want})
         _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
-        threading.Thread(target=_gen_sound_worker, args=(job_id, word, prompt, duration, filename), daemon=True).start()
+        if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename):
+            return _job_again(job_id)               # with what went wrong
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     if meta["generator"] == "tts":
@@ -5946,7 +5960,8 @@ async def api_generate_track(request):
                        "status": "queued", "started": time.time(), "target": target, "text": want})
         _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
-        threading.Thread(target=_gen_tts_worker, args=(job_id, text, profile, filename), daemon=True).start()
+        if not _job_start(job_id, _gen_tts_worker, text, profile, filename):
+            return _job_again(job_id)               # with what went wrong
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     return web.json_response({"error": f"Generator nicht implementiert: {meta['generator']}"}, status=500)

@@ -259,6 +259,27 @@ def test_a_start_sent_again_starts_nothing_twice(server, jobs, monkeypatch, hand
     assert len(jobs) == 4
 
 
+@pytest.mark.parametrize("handler,body", [
+    ("api_generate_image", {"word": "Affe"}), ("api_generate_track", {"word": "Affe", "kind": "FX"}),
+    ("api_generate_track", {"word": "Affe", "kind": "DE"}),
+])
+def test_a_job_without_a_thread_has_failed(server, jobs, monkeypatch, handler, body):
+    class NoThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    told = []
+    monkeypatch.setattr(server, "sse_broadcast", lambda kind, d: told.append((kind, d["status"])))
+    monkeypatch.setattr(server.threading, "Thread", NoThread)
+    res = asyncio.run(getattr(server, handler)(Req(dict(body, op="a" * 10))))
+    d = json.loads(res.body)
+    assert res.status == 200 and d["job"]["status"] == "error" and "Konnte nicht starten" in d["job"]["error"]
+    assert [t[0] for t in told] == ["gen_update"] * 2 and told[-1] == ("gen_update", "error")
+    assert json.loads(asyncio.run(getattr(server, handler)(Req(dict(body, op="a" * 10)))).body)["job"]["status"] == "error"
+
+
 def test_a_job_that_is_already_made_for_the_slot_is_found_by_the_new_id_too(server, jobs):
     def send(op):
         return json.loads(asyncio.run(server.api_generate_track(Req({"word": "Affe", "kind": "FX", "target": TARGET, "op": op}))).body)

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201124402.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T12:44:02Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-137",
+      "pill_en": "Tidy up unused files",
+      "pill_de": "Unbenutztes aufräumen",
+      "benefit_en": "All unused sounds or pictures go to the archive in one step, and one click brings them back; before it took two clicks per file.",
+      "benefit_de": "Alle unbenutzten Töne oder Bilder kommen in einem Schritt ins Archiv, und ein Klick holt sie zurück; bisher waren es zwei Klicks je Datei.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

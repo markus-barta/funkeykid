@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T09:49:24Z",
+  "generated_at": "2026-12-01T12:44:04Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201094921.0.0.json",
+        "source": "release-notes/261201124402.0.0.json",
+        "snapshot_sha256": "556636a8ad7d1147c9b3ba4310b23afd5f378504508453d1fa6c71c8b2872434",
+        "captured_at": "2026-12-01T12:44:02Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-137",
+            "pill_en": "Tidy up unused files",
+            "pill_de": "Unbenutztes aufräumen",
+            "benefit_en": "All unused sounds or pictures go to the archive in one step, and one click brings them back; before it took two clicks per file.",
+            "benefit_de": "Alle unbenutzten Töne oder Bilder kommen in einem Schritt ins Archiv, und ein Klick holt sie zurück; bisher waren es zwei Klicks je Datei.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Tidy up unused files",
+        "intro": ""
+      },
+      "version": "261201124402.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 73,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T12:44:02Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Tidy up unused files",
+      "tickets": [
+        "FUNK-137"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201094921.0.0:release-notes/261201094921.0.0.json",
         "snapshot_sha256": "2624460219a51ea988d83cc34d5d81c2108ff7ce4c7923130633e7300bb4b04c",
         "captured_at": "2026-12-01T09:49:21Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201094921.0.0",
-      "tag": "",
+      "tag": "v261201094921.0.0",
       "release_channel": "stable",
       "release_sequence": 72,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T09:49:21Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T09:50:36Z",
       "published_at": null,
       "headline": "Five small fixes",
       "tickets": [
         "FUNK-136"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "0c050377b524ac824e4109b547881458811a399d",
+          "subject": "fix: day chart as one control, whole library, phone cards (FUNK-136) (#80)",
+          "type": "fix",
+          "scope": "",
+          "tickets": [
+            "FUNK-136"
+          ],
+          "at": "2026-12-01T10:50:31+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-136",
+              "pill_en": "Five small fixes",
+              "pill_de": "Fünf kleine Verbesserungen",
+              "benefit_en": "The day chart follows the finger, the library shows everything, and the phone uses its width.",
+              "benefit_de": "Das Tages-Diagramm folgt dem Finger, die Bibliothek zeigt alles, und das Handy nutzt seine Breite.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "0c050377b524ac824e4109b547881458811a399d",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/0c050377b524ac824e4109b547881458811a399d",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5285,7 +5357,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201094921.0.0",
+    "base_version": "261201124402.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

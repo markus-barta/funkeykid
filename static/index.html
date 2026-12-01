@@ -4140,7 +4140,8 @@ function funkeykid() {
         this._kmGenSet(g, { sending: false, lost: false, job: r.d.job_id, jobAt: now.jobAt || ++this._jobsTick, wanted: String(r.d.filename || '') });
         if (!this.jobSeen[r.d.job_id]) this.jobSeen[r.d.job_id] = g.t0;
         // it may have ended before this answer, or before this start: whoever says so is right
-        const told = this.genJobs[r.d.job_id], over = j => !!j && (j.status === 'done' || j.status === 'error');
+        // (a job taken for lost with a restart is no such end: the library knows, _kmGenGone)
+        const told = this.genJobs[r.d.job_id], over = j => !!j && !j.lost && (j.status === 'done' || j.status === 'error');
         if (this._isObj(r.d.job) && !over(told)) this.genJobs = Object.assign({}, this.genJobs, { [r.d.job_id]: r.d.job });
         if (this.genJobs[r.d.job_id]) this._kmGenSee(this.genJobs[r.d.job_id]);
         if (!over(this.genJobs[r.d.job_id])) this.loadJobs();   // a late answer: is it still there?
@@ -4154,7 +4155,7 @@ function funkeykid() {
       const g = Object.values(this.kmGens).find(x => (x.job && x.job === j?.id) || ((j && j.ops) || []).includes(x.op));
       if (!g) return false;
       if (!g.job) this._kmGenSet(g, { job: j.id, jobAt: ++this._jobsTick, wanted: j.filename || '', lost: false, err: '' });
-      if (g.file || g.done) return true;
+      if (g.file || g.done || j.lost) return true;
       if (j.status === 'error') this._kmGenSet(g, { sending: false, err: j.error || 'Unbekannter Fehler' });
       if (j.status === 'done') {
         this._refreshLists();
@@ -6481,7 +6482,7 @@ function funkeykid() {
         const listed = new Set((list || []).filter(j => j && j.id).map(j => j.id));
         for (const [jid, j] of Object.entries(merged)) {
           if (restarted && knownBefore.has(jid) && !listed.has(jid) && j && !ended(j)) {
-            merged[jid] = Object.assign({}, j, { status: 'error', error: 'Unterbrochen: funkeykid wurde neu gestartet. Bitte nochmal erzeugen.', error_detail: '' });
+            merged[jid] = Object.assign({}, j, { status: 'error', lost: true, error: 'Unterbrochen: funkeykid wurde neu gestartet. Bitte nochmal erzeugen.', error_detail: '' });
           }
         }
         this.genJobs = merged;

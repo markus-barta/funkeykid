@@ -403,9 +403,9 @@
     .ui-fcell.unused .pic img { opacity: .55; }
     .ui-fcell .ui-btn { align-self: flex-start; }
     .ui-fempty { text-align: center; color: var(--ui-tx3); padding: 40px 0; font-size: 13px; }
-    .ui-farch { margin-top: 16px; padding: 16px; }
-    .ui-farch-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; font-size: 13px; }
-    .ui-farch-list { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; margin-top: 6px; color: var(--ui-tx2); font-size: 12.5px; }
+    .ui-farch { margin-bottom: 16px; padding: 14px 6px 8px; border-color: var(--ui-line2); }
+    .ui-farch-h { padding: 0 10px; } .ui-farch-h .ui-hint { margin: 4px 0 8px; } .ui-farch > .ui-faint, .ui-farch > .ui-btn { margin-left: 10px; }
+    .ui-farch-pic { width: 44px; height: 44px; flex: none; border-radius: 10px; object-fit: cover; background: var(--ui-s3); }
     /* FUNK-75: Fehlende Stimmen erzeugen */
     .ui-fillcnt { font-size: 11.5px; font-weight: 750; padding: 1px 7px; border-radius: 99px; background: rgba(62,207,142,.16); color: var(--ui-de); }
     .ui-fill { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; padding: 14px 16px; border-radius: 16px; background: var(--ui-s1); border: 1px solid rgba(62,207,142,.28); }
@@ -894,7 +894,7 @@
       .ui-rel.has-sel .ui-rel-list { display: none; } .ui-rel:not(.has-sel) .ui-rel-detail { display: none; }
       .ui-rel-back { display: inline-flex; } .ui-rel-list { max-height: none; }
       .ui-setcard { padding: 14px; } .ui-order { padding: 10px 8px; } .ui-order-row { gap: 6px; } .ui-order-row .ui-ibtn.sm { width: 30px; }
-      .ui-fsearch { width: 100%; } .ui-fgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ui-farch-cols { grid-template-columns: 1fr; }
+      .ui-fsearch { width: 100%; } .ui-fgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ui-fill { flex-wrap: wrap; align-items: flex-start; } .ui-fill > .ic, .ui-fill > .ui-ring { margin-top: 2px; }
       .ui-ac { right: 14px; bottom: 84px; }
       .ui-acpanel { width: calc(100vw - 28px); }
@@ -2277,9 +2277,37 @@
         <span class="ui-sp"></span>
         <label class="ui-btn sm ui-btn-pri" style="cursor:pointer"><span x-html="ui.ic.upload" aria-hidden="true"></span>Hochladen
           <input type="file" class="ui-sr" :accept="files.kind === 'sounds' ? '.mp3,.wav,.ogg' : '.png,.jpg,.jpeg,.gif'" @change="uploadFile($event, files.kind)" :aria-label="files.kind === 'sounds' ? 'Ton hochladen' : 'Bild hochladen'"></label>
-        <button type="button" class="ui-btn sm ui-btn-ghost" @click="filesArchiveToggle()" :aria-expanded="files.archiveOpen ? 'true' : 'false'"><span x-html="ui.ic.archive" aria-hidden="true"></span>Archiv</button>
+        <button type="button" class="ui-btn sm ui-btn-ghost" @click="filesArchiveToggle()" aria-controls="ui-farch" :aria-expanded="files.archiveOpen ? 'true' : 'false'"><span x-html="ui.ic.archive" aria-hidden="true"></span>Archiv</button>
       </div>
       <p class="ui-faint ui-fnote" x-text="filesNote()"></p>
+
+      <!-- archive (FUNK-134): hear, see, bring back -->
+      <section class="ui-card ui-farch" id="ui-farch" x-show="files.archiveOpen" x-transition.opacity aria-labelledby="farch-h"
+               x-effect="if (String(pl.f || '').startsWith('archiv/') && !(files.archiveOpen && archList().includes(pl.f.slice(7)))) plStop()">
+        <div class="ui-farch-h">
+          <h2 class="ui-ctitle" id="farch-h" x-text="'Archiv' + (files.archive ? ': ' + archCount() : '')"></h2>
+          <p class="ui-hint">„Zurückholen“ legt eine Datei wieder in die Bibliothek. Gelöscht wird hier nie etwas.</p>
+        </div>
+        <div class="ui-faint" style="padding:10px 0" x-show="!files.archive" x-text="files.archErr ? 'Archiv nicht geladen: ' + files.archErr : 'Lädt …'"></div>
+        <button type="button" class="ui-btn xs ui-btn-line" x-show="!files.archive && files.archErr" @click="_loadArchive()">Nochmal versuchen</button>
+        <div class="ui-farch-list" x-show="files.archive">
+          <template x-for="f in archList()" :key="files.kind + '/' + f">
+            <div class="ui-frow">
+              <button type="button" class="ui-pbtn" x-show="files.kind === 'sounds'" :class="pl.f === 'archiv/' + f && 'on'" @click="plToggle('archiv/' + f, 100, archUrl(f))"
+                      :aria-label="(pl.f === 'archiv/' + f ? 'Stopp: ' : 'Abspielen: ') + f"><span x-html="pl.f === 'archiv/' + f ? ui.ic.pause : ui.ic.play"></span></button>
+              <img class="ui-farch-pic" x-show="files.kind === 'images'" :src="files.kind === 'images' ? archUrl(f) : ''" alt="" loading="lazy">
+              <div class="ui-fmain">
+                <span class="ui-fname-l ui-trunc" x-text="f" :title="f"></span>
+                <span class="ui-faint" style="font-size:12px" x-text="archWhen(f)"></span>
+              </div>
+              <button type="button" class="ui-btn xs ui-btn-line" data-arch @click="fileRestore(f)" :aria-disabled="files.archBusy ? 'true' : 'false'" :aria-label="f + ' zurückholen'"
+                      x-text="files.archBusy === files.kind + '/' + f ? 'Holt …' : 'Zurückholen'"></button>
+            </div>
+          </template>
+          <div class="ui-fempty" style="padding:18px 0" x-show="!archList().length" x-text="files.q.trim() && archCountN() ? 'Nichts davon heißt so.' : files.kind === 'sounds' ? 'Keine Töne im Archiv.' : 'Keine Bilder im Archiv.'"></div>
+        </div>
+        <button type="button" class="ui-btn sm ui-btn-line" style="margin-top:10px" x-show="archAll().length > archList().length" @click="files.archLimit += 100" x-text="'Weitere zeigen (' + (archAll().length - archList().length) + ')'"></button>
+      </section>
 
       <!-- sounds -->
       <div class="ui-card ui-flist" x-show="files.kind === 'sounds'">
@@ -2328,24 +2356,6 @@
         <button type="button" class="ui-btn sm ui-btn-line" @click="files.limit += 200" x-text="'Weitere zeigen (' + (fileListAll().length - fileList().length) + ')'"></button>
       </div>
 
-      <!-- archive -->
-      <section class="ui-card ui-farch" x-show="files.archiveOpen" x-transition>
-        <div class="ui-bgs-h"><h2>Archiv</h2><span class="ui-faint" style="font-size:12.5px">Archivierte Dateien liegen auf dem Gerät in /data/archive</span></div>
-        <template x-if="!files.archive"><div class="ui-faint" style="padding:10px 0">Lädt …</div></template>
-        <template x-if="files.archive">
-          <div class="ui-farch-cols">
-            <template x-for="col in [{ k: 'sounds', t: 'Töne' }, { k: 'images', t: 'Bilder' }]" :key="col.k">
-              <div>
-                <b x-text="col.t + ' (' + ((files.archive[col.k] || []).length) + ')'"></b>
-                <div class="ui-farch-list">
-                  <template x-for="x in (files.archive[col.k] || [])" :key="x"><span class="ui-trunc" x-text="x"></span></template>
-                  <span class="ui-faint" x-show="!(files.archive[col.k] || []).length">Leer</span>
-                </div>
-              </div>
-            </template>
-          </div>
-        </template>
-      </section>
     </section>
 
     <!-- ═══ AI & INTEGRATIONS TAB ═══ -->
@@ -3400,7 +3410,7 @@ function funkeykid() {
     fill: null, _fillSeq: 0, fillAsk: false, fillBusy: false, fillHidden: '',   // FUNK-75; fillAsk: false | 'missing' | 'redo' (FUNK-87)
     outdated: null, _outdatedSeq: 0, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
     rel: { loading: false, error: '', data: null, sel: '', lang: 'de', fresh: [], copied: '', seq: 0 },  // FUNK-88
-    files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, confirm: '' },   // FUNK-78
+    files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, archErr: '', archLimit: 100, archBusy: '', confirm: '' },   // FUNK-78
     _fileUsageSeq: 0, _fileUsageBusy: 0,
     dlg: null, _dlgReturn: null,   // FUNK-80
     vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
@@ -4467,6 +4477,7 @@ function funkeykid() {
     // FUNK-64: language, "Standard" (PC/Mac, number pad), export/import
     // ══ App shell (FUNK-72) ══
     go(t) {
+      if (this.tab === 'files' && t !== 'files') this.plStop();          // its stop button is gone
       this.tab = t;
       if (t === 'quiz') this.loadQuiz();
       if (t === 'overview') this.loadDashboard();
@@ -4562,7 +4573,7 @@ function funkeykid() {
       } catch (err) { if (my === this._fileUsageSeq) this.files.usageErr = this._netErr(err); }
       finally { this._fileUsageBusy--; }
     },
-    fileKind(k) { this.files.kind = k; this.files.limit = 200; this.files.confirm = ''; },
+    fileKind(k) { if (k !== this.files.kind) this.plStop(); this.files.kind = k; this.files.limit = 200; this.files.archLimit = 100; this.files.confirm = ''; },
     fileUses(f) { const u = this.files.usage; return (u && u[this.files.kind] && u[this.files.kind][f]) || []; },
     _fileUsesIn(kind, f) { const u = this.files.usage; return (u && u[kind] && u[kind][f]) || []; },
     fileListAll() {
@@ -4629,13 +4640,56 @@ function funkeykid() {
         return;
       }
       if (kind === 'sounds') this.sounds = this.sounds.filter(x => x !== f); else this.images = this.images.filter(x => x !== f);
-      this.files.archive = null;
-      if (this.files.archiveOpen) this._loadArchive();
+      if (this.files.archiveOpen) this._loadArchive(); else this.files.archive = null;
       this.showToast(`${f} archiviert`);
     },
-    filesArchiveToggle() { this.files.archiveOpen = !this.files.archiveOpen; if (this.files.archiveOpen) this._loadArchive(); },
-    async _loadArchive() {
-      try { this.files.archive = await this._getJson('/api/archive', d => this._isObj(d)); } catch (err) { this.showToast('Archiv nicht geladen: ' + this._netErr(err), 'error'); }
+    filesArchiveToggle() {
+      this.files.archiveOpen = !this.files.archiveOpen;
+      if (this.files.archiveOpen) { this.files.archLimit = 100; this._loadArchive(); }
+    },
+    _archSeq: 0,
+    _okArchive(d) { return this._isObj(d) && Array.isArray(d.sounds) && Array.isArray(d.images); },
+    async _loadArchive() {                   // what is shown stays until the newest read answers
+      const my = ++this._archSeq;
+      this.files.archErr = '';
+      try {
+        const d = await this._getJson('/api/archive', d => this._okArchive(d));
+        if (my === this._archSeq) this.files.archive = d;
+      } catch (err) {
+        if (my !== this._archSeq) return;
+        this.files.archErr = this._netErr(err);
+        if (this.files.archive) this.showToast('Archiv nicht neu geladen: ' + this.files.archErr, 'error');
+      }
+    },
+    archUrl(f) { return '/archive/' + this.files.kind + '/' + encodeURIComponent(f) + '?' + ((this.files.archive?.at || {})[this.files.kind] || {})[f]; },
+    archCountN() { return ((this.files.archive || {})[this.files.kind] || []).length; },
+    archCount() { const n = this.archCountN(), s = this.files.kind === 'sounds'; return n + (s ? (n === 1 ? ' Ton' : ' Töne') : (n === 1 ? ' Bild' : ' Bilder')); },
+    archAll() {
+      const q = (this.files.q || '').toLowerCase().trim();
+      return ((this.files.archive || {})[this.files.kind] || []).filter(f => !q || f.toLowerCase().includes(q));
+    },
+    archList() { return this.archAll().slice(0, this.files.archLimit); },
+    archWhen(f) {
+      const at = ((this.files.archive?.at || {})[this.files.kind] || {})[f];
+      return at ? 'archiviert ' + new Date(at * 1000).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }) : '';
+    },
+    async fileRestore(f) {
+      if (this.files.archBusy) return;
+      const kind = this.files.kind, i = this.archList().indexOf(f);
+      this.files.archBusy = kind + '/' + f;
+      if (this.pl.f === 'archiv/' + f) this.plStop();
+      let r;
+      try {
+        r = await this._call('/api/archive/restore', { method: 'POST', json: { type: kind === 'sounds' ? 'sound' : 'image', filename: f } }, { ok: d => typeof d.file === 'string' && !!d.file });
+        if (!r.ok) this.showToast(this._callErr('Nicht zurückgeholt', r), 'error');
+        else this.showToast(r.d.renamed ? `${f} ist wieder in der Bibliothek, als ${r.d.file}` : `${f} ist wieder in der Bibliothek`);
+        await Promise.all([this._loadArchive(), this._refreshLists(), this.loadFileUsage()]);      // also after a lost answer
+      } finally { this.files.archBusy = ''; }
+      this.$nextTick(() => {                 // its row is gone: on to the next one's button, or to "Archiv"
+        if (this.tab !== 'files' || (document.activeElement && document.activeElement !== document.body)) return;
+        const all = document.querySelectorAll('#ui-farch [data-arch]');
+        (all[Math.min(i, all.length - 1)] || document.querySelector('[aria-controls="ui-farch"]'))?.focus();
+      });
     },
 
     // ══ Fehlende Stimmen erzeugen (FUNK-75) ══
@@ -5357,7 +5411,7 @@ function funkeykid() {
       const { setId, L, token } = this.ed, id = e0.id, word = e0.word;
       const yes = await this.ask({ title: `„${word}“ archivieren?`, ok: 'Archivieren', danger: true,
         returnTo: document.querySelector('.ui-ed .ui-d-h [aria-label="Mehr Aktionen"]'),   // the menu item is hidden by then
-        text: 'Das Wort wird entfernt. Bild und Töne, die sonst nirgends vorkommen, kommen ins Archiv.' });
+        text: 'Das Wort wird entfernt. Bild und Töne, die sonst nirgends vorkommen, kommen ins Archiv (zurückholen: Dateien › Archiv).' });
       if (!yes || !this.ed || this.ed.token !== token || this.ed.loading) return;   // closed or switched meanwhile
       const e = this.ed.entries.find(x => x.id === id);
       if (!e) return;
@@ -6160,11 +6214,11 @@ function funkeykid() {
       if (this.setImport && !this.dlg) this.$nextTick(() => document.getElementById('set-import-name')?.focus());   // FUNK-94: the import is on top now
       else if (back && document.contains(back)) this.$nextTick(() => back.focus());
     },
-    plToggle(f, vol) { if (this.pl.f === f) this.plStop(); else this.plPlay(f, vol); },
-    plPlay(f, vol, onEnd, keepSeq) {
+    plToggle(f, vol, url) { if (this.pl.f === f) this.plStop(); else this.plPlay(f, vol, undefined, undefined, url); },
+    plPlay(f, vol, onEnd, keepSeq, url) {
       this.plStop(keepSeq);
       if (!f) return;
-      const a = new Audio('/sounds/' + encodeURIComponent(f));
+      const a = new Audio(url || '/sounds/' + encodeURIComponent(f));
       const v = parseInt(vol, 10);
       a.volume = Number.isFinite(v) ? Math.max(0, Math.min(1, v / 100)) : 1;   // 0 % is silent
       this._plAudio = a; this.pl.f = f; this.pl.frac = 0;

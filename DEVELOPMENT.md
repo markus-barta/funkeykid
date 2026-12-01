@@ -407,12 +407,19 @@ Uses OpenRouter (gpt-4.1-nano) with a German-language prompt that:
 3. Image file moved: `/data/images/{file}` → `/data/archive/images/{file}`
 4. Entry removed from the letter's entries list
 5. Files are preserved forever in archive (never auto-deleted)
+6. Dateien › Archiv plays and shows them; "Zurückholen" puts one back into the library (FUNK-134): under its own name, or under a free one if that is taken
+   (a file, a running job). Published first, then taken out of the archive: whatever fails in between, the file is in one of the two places. Not while a set import
+   (one that fails removes what it wrote, by name) or "Alle vorhandenen Töne angleichen" (writes over what it read, by name) is under way.
+7. A plain name in the archive is the last file that had it in the library, so the one a set or a kept state means (a generated or uploaded file never gets a name that one of them refers to).
+   When another file of that name is archived, the older one steps aside as `x~1.mp3` and comes back under that name.
 
 ### API
 
 ```
 POST /api/archive    Body: {"type": "sound", "filename": "x.mp3"}   → 409 if a set or key map still uses it (FUNK-78)
-GET  /api/archive    Returns: {"sounds": [...], "images": [...]}
+GET  /api/archive    Returns: {"sounds": [...], "images": [...], "at": {"sounds": {name: Unix time}, "images": {…}}}, the newest first
+POST /api/archive/restore  Body: {"type": "sound", "filename": "x.mp3"}   → {"file": "x-2.mp3", "renamed": true} (FUNK-134)
+GET  /archive/{sounds|images}/{filename}   the archived file
 GET  /api/files/usage Returns: {"sounds": {name: [use]}, "images": {name: [use]}}
 ```
 
@@ -1008,6 +1015,7 @@ is for whoever wrote the request. The page never compares with a sentence: what 
 | POST | `/api/generate/image` | Generate image (Gemini) |
 | POST | `/api/archive` | Archive a file |
 | GET | `/api/archive` | List archived files |
+| POST | `/api/archive/restore` | Put an archived file back into the library |
 | GET | `/api/files/usage` | What uses each sound and picture: letter entries, digits, key maps (FUNK-78) |
 | GET/PUT | `/api/blacklist/{letter}` | Get blacklisted words / reject (`add`) or allow (`remove`) one |
 | GET | `/api/jobs` | List generation jobs |

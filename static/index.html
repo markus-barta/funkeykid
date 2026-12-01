@@ -887,6 +887,7 @@
       .ui-ed-h { flex-wrap: wrap; gap: 10px; padding: 10px 12px; }
       .ui-ed-glyph { width: 42px; height: 42px; font-size: 26px; border-radius: 12px; }
       .ui-strip { order: 5; flex-basis: 100%; margin-left: 0; }
+      .ui-ed-title { flex: 1 1 auto; } .ui-saved.long { order: 4; flex-basis: 100%; }      /* the × stays where it is */
       .ui-ed-b { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
       .ui-words { border-right: 0; border-bottom: 1px solid var(--ui-line); }
       .ui-words-h { display: none; }
@@ -2621,13 +2622,13 @@
     };
     let canonical = null;
     try {
-      const v = await (await fetch('/api/version', { cache: 'no-store' })).json();
+      const v = await (await fetch('/api/version', { cache: 'no-store', signal: AbortSignal.timeout(15000) })).json();
       canonical = v.version;
       const scheme = v.version_scheme;
       host.textContent = canonical;
       host.title = canonical;
       if (!calendarSchemes.includes(scheme)) throw new Error(`Version scheme ${scheme} renders plain`);
-      const res = await fetch('/static/vendor/inspr-versioning/display.json');
+      const res = await fetch('/static/vendor/inspr-versioning/display.json', { signal: AbortSignal.timeout(15000) });
       if (!res.ok) throw new Error('Version presentation unavailable');
       const config = await res.json();
       if (!validPresentation(config)) throw new Error('Invalid version presentation');
@@ -2674,11 +2675,11 @@
                 </button>
               </template>
             </nav>
-            <span class="ui-saved" :class="edSaveState === 'error' && 'err'" aria-live="polite">
+            <span class="ui-saved" :class="{ err: edSaveState === 'error', long: edSaveState === 'error' || (edSlow && edSaveState === 'saving') }" aria-live="polite">
               <span x-show="edSaveState === 'saved'" x-html="ui.ic.check"></span>
               <span x-show="edSaveState === 'saving'" class="ui-ring sm" style="width:13px;height:13px;border-width:2px"></span>
               <span x-show="edSaveState === 'error'" x-html="ui.ic.alert"></span>
-              <span x-text="{ saved: 'Gespeichert', saving: 'Speichert …', error: 'Nicht gespeichert' }[edSaveState] || ''"></span>
+              <span x-text="{ saved: 'Gespeichert', saving: edSlow ? 'Keine Antwort vom Gerät …' : 'Speichert …', error: 'Nicht gespeichert' }[edSaveState] || ''"></span>
               <button type="button" class="ui-btn xs ui-btn-line" x-show="edSaveState === 'error'" @click="edSaveNow()">Erneut</button>
             </span>
             <button type="button" class="ui-ibtn" data-autofocus @click="closeEditor()" aria-label="Schließen (Esc)" title="Schließen (Esc)"><span x-html="ui.ic.x"></span></button>
@@ -3384,13 +3385,13 @@ function funkeykid() {
     // Edit state
     _genTTS: false,
     _suggestPrompt: '',
-    _normAllBusy: false,
+    _normAllBusy: false, _normAllN: 0, _normAllTimer: null,
     _normAllStatus: '',
     _blacklist: [],
     genJobs: {},
     // ── FUNK-72: shell, entry editor, generation slots, activity ──
     ui: FK_UI,
-    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved',
+    ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {}, _jobsTimer: null, _seqN: 0, _voiceUnsure: {},
     _edOps: [], _edRunning: false, _edPaused: false, _edFails: 0, _edDeb: {}, _edToken: 0, _edUndo: [],
     _slotRev: {}, _edRefreshTimer: null, _edReturnFocus: null, _edNeedRefresh: false, _libReturn: null,
     _edResumeTimer: null, _jobsBoot: '', _edPendingPlay: null, _undoUntil: 0, _toastNext: null,
@@ -3596,21 +3597,9 @@ function funkeykid() {
     },
     // false on any failure, also when the server cannot be reached: callers then recover
     async _progRequest(method, url, body) {
-      let res;
-      try {
-        res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' },
-                                 body: body === undefined ? undefined : JSON.stringify(body) });
-      } catch (err) {
-        this.showToast('Fortschritt: keine Verbindung', 'error');
-        return false;
-      }
-      let data = null;
-      try { data = await res.json(); } catch (err) { data = null; }   // the body can fail too
-      if (res.ok && data && typeof data.rev === 'number') {
-        this._progInstall(data);
-        return true;
-      }
-      this.showToast('Fortschritt: ' + (data?.error || (res.ok ? 'keine gültige Antwort' : res.status)), 'error');
+      const r = await this._call(url, { method, json: body, headers: method === 'GET' ? {} : this._seq() }, { ok: d => typeof d.rev === 'number' });
+      if (r.ok) { this._progInstall(r.d); return true; }
+      this.showToast('Fortschritt' + (r.answered || method === 'GET' ? ': ' : ', nicht bestätigt: ') + r.error, 'error');
       return false;
     },
     loadProgress() { return this.progQueue(() => this._progRequest('GET', '/api/progress')); },
@@ -3975,10 +3964,10 @@ function funkeykid() {
       const k = this.kbFindKey(id);
       const ids = k && k.code === id ? this.kbIds(k) : [id];
       const sent = pressed || [this.kmLast?.id].concat((this.km.seen_codes || []).slice().reverse()).find(i => ids.includes(i)) || id;
-      try {
-        const r = await fetch('/api/press/' + encodeURIComponent(sent) + '?dry=1&without=' + encodeURIComponent(id), { method: 'POST' }).then(r => r.json());
-        if (this._probeN === n && this.kmSel === id && this.kmSelProfile === prof) this.kmSelDefault = r.describe || r.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)';
-      } catch {}
+      const r = await this._call('/api/press/' + encodeURIComponent(sent) + '?dry=1&without=' + encodeURIComponent(id), { method: 'POST' });
+      if (this._probeN === n && this.kmSel === id && this.kmSelProfile === prof)
+        this.kmSelDefault = r.ok ? r.d.describe || r.d.default || 'ohne Wirkung (spielt nur ein Zufallsgeräusch, wenn das in den Einstellungen an ist)'
+          : `nicht geladen (${r.error})`;
     },
     _kmForm(id) {
       const a = (this.km.map || {})[id];
@@ -4609,15 +4598,17 @@ function funkeykid() {
       this.files.confirm = '';
       const kind = this.files.kind;
       if (this.pl.f === f) this.plStop();
-      try {
-        const res = await fetch('/api/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: kind === 'sounds' ? 'sound' : 'image', filename: f }) });
-        const r = await res.json().catch(() => ({}));
-        if (!res.ok) { this.showToast(r.error || 'Konnte nicht archivieren', 'error'); this.loadFileUsage(); return; }
-        if (kind === 'sounds') this.sounds = this.sounds.filter(x => x !== f); else this.images = this.images.filter(x => x !== f);
-        this.files.archive = null;
-        if (this.files.archiveOpen) this._loadArchive();
-        this.showToast(`${f} archiviert`);
-      } catch { this.showToast('Keine Verbindung zum Server.', 'error'); }
+      const r = await this._call('/api/archive', { method: 'POST', json: { type: kind === 'sounds' ? 'sound' : 'image', filename: f } });
+      if (!r.ok) {
+        this.showToast(this._callErr('Nicht archiviert', r), 'error');
+        if (!r.answered) this._refreshLists();               // it may be in the archive all the same
+        this.loadFileUsage();
+        return;
+      }
+      if (kind === 'sounds') this.sounds = this.sounds.filter(x => x !== f); else this.images = this.images.filter(x => x !== f);
+      this.files.archive = null;
+      if (this.files.archiveOpen) this._loadArchive();
+      this.showToast(`${f} archiviert`);
     },
     filesArchiveToggle() { this.files.archiveOpen = !this.files.archiveOpen; if (this.files.archiveOpen) this._loadArchive(); },
     async _loadArchive() {
@@ -4645,7 +4636,7 @@ function funkeykid() {
       if (!setId) return;
       const seq = ++this._outdatedSeq;
       try {
-        const res = await fetch('/api/voices/outdated?set_id=' + encodeURIComponent(setId));
+        const res = await fetch('/api/voices/outdated?set_id=' + encodeURIComponent(setId), { signal: AbortSignal.timeout(15000) });
         const d = await res.json();
         if (seq === this._outdatedSeq && res.ok) this.outdated = d;
       } catch { /* the button just stays as it was */ }
@@ -4672,13 +4663,10 @@ function funkeykid() {
       if (!f || !this.fillSampling() || this.fillBusy) return;
       this.fillBusy = true;
       this.plStop();
-      try {
-        const res = await this._api('/api/fill/continue', { method: 'POST', json: { run_id: f.id, job_id: f.sample.job_id } });
-        const d = await res.json().catch(() => ({}));
-        if (d.run) this._fillInstall(d.run, d.seq);
-        if (!res.ok) this.showToast(d.error || 'Ging nicht.', 'error');
-        else this.loadVoiceLangs();          // the voice is approved now
-      } catch { this.showToast('Keine Verbindung zum Server.', 'error'); }
+      const r = await this._call('/api/fill/continue', { method: 'POST', json: { run_id: f.id, job_id: f.sample.job_id } }, { ok: d => d.ok === true });
+      if (r.d.run) this._fillInstall(r.d.run, r.d.seq);
+      if (r.ok) this.loadVoiceLangs();       // the voice is approved now
+      else this._fillFailed('Nicht fortgesetzt', r);
       this.fillBusy = false;
     },
     fillPlaySample() { const sm = this.fill && this.fill.sample; if (sm && sm.file) this.plToggle(sm.file, 100); },
@@ -4807,25 +4795,27 @@ function funkeykid() {
         try {                              // never retried: a lost answer may mean the run already goes (its events say so)
           if (!(await this.voiceSettled(vmark))) {   // FUNK-85: the run speaks with the voice the parent just chose, or not at all
             this.showToast('Nicht gestartet: die Stimmen-Einstellung wurde nicht gespeichert.', 'error');
-            this.fillBusy = false;
             return 'drop';
           }
-          const res = await this._api(`/api/sets/${encodeURIComponent(setId)}/fill-voices`, { method: 'POST', json: { kind: 'DE', mode } });
-          const d = await res.json().catch(() => ({}));
-          if (res.ok && d.run) this._fillStartedHere = d.run.id;
-          if (d.run) { this._fillInstall(d.run, d.seq); this.fillAsk = false; }
-          if (!res.ok) this.showToast(d.error || 'Konnte nicht starten.', 'error');
-          else if (d.run && !d.run.total) this.showToast(mode === 'redo' ? 'Alle Stimmen sprechen schon mit der aktuellen Stimme' : 'Jedes Wort hat schon eine deutsche Stimme');
-        } catch { this.showToast('Keine Verbindung zum Server.', 'error'); }
-        this.fillBusy = false;
+          const r = await this._call(`/api/sets/${encodeURIComponent(setId)}/fill-voices`, { method: 'POST', json: { kind: 'DE', mode } }, { ok: d => d.ok === true });
+          const run = r.d.run;
+          if (r.ok && run) this._fillStartedHere = run.id;
+          if (run) { this._fillInstall(run, r.d.seq); this.fillAsk = false; }
+          if (!r.ok) this._fillFailed('Nicht gestartet', r);
+          else if (run && !run.total) this.showToast(mode === 'redo' ? 'Alle Stimmen sprechen schon mit der aktuellen Stimme' : 'Jedes Wort hat schon eine deutsche Stimme');
+        } catch (err) { this.showToast('Nicht bestätigt: ' + this._netErr(err), 'error'); }
+        finally { this.fillBusy = false; }
         return 'drop';
       } });
     },
     async fillStop() {
-      try {
-        const d = await fetch('/api/fill/stop', { method: 'POST' }).then(r => r.json());
-        if (d && d.run) this._fillInstall(d.run, d.seq);
-      } catch { this.showToast('Keine Verbindung zum Server.', 'error'); }
+      const r = await this._call('/api/fill/stop', { method: 'POST', json: this.fill && this.fill.id ? { run_id: this.fill.id } : {} }, { ok: d => d.ok === true });
+      if (r.d.run) this._fillInstall(r.d.run, r.d.seq);
+      if (!r.ok) this._fillFailed('Nicht angehalten', r);
+    },
+    _fillFailed(what, r) {                    // FUNK-130: not confirmed: the run as the server has it shows what counts
+      this.showToast(this._callErr(what, r), 'error');
+      if (!r.answered) this.loadFill();
     },
     kindName(k) { return { IMG: 'Bild', BG: 'Hintergrund', FX: 'Geräusch', DE: 'Stimme Deutsch', EN: 'Stimme Englisch' }[k] || k; },
     kindIcon(k) { return k === 'IMG' || k === 'BG' ? this.ui.ic.photo : k === 'FX' ? this.ui.ic.note : this.ui.ic.voice; },
@@ -4917,8 +4907,13 @@ function funkeykid() {
         const op = this._edOps[0];
         op.started = true;
         if (op.type !== 'load' && op.type !== 'refresh' && op.type !== 'fill') this.edSaveState = 'saving';
+        // FUNK-130: a write has no time limit: given up and sent again, the first one could still arrive, after a
+        // later one, and undo it. It says that it waits.
+        const slow = setTimeout(() => { this.edSlow = true; }, 15000);
         let res;
         try { res = await op.run(op); } catch { res = false; }
+        clearTimeout(slow);
+        this.edSlow = false;
         if (res === true || res === 'drop') { this._edOps.shift(); this._edFails = 0; continue; }
         op.started = false;
         this._edFails++;
@@ -4953,7 +4948,7 @@ function funkeykid() {
         if (res.status === 400 || res.status === 404 || res.status === 409) {
           if (onOk && res.status === 404 && r && r.error === 'entry not found') onOk(null);
           else {
-            this.showToast('Nicht gespeichert: ' + ((r && r.error) || 'HTTP ' + res.status), 'error');
+            this.showToast('Nicht gespeichert: ' + ((r && r.error) || 'Fehler ' + res.status), 'error');
             this._edNeedRefresh = true;                        // show what the server has, not the refused change
           }
           return 'drop';
@@ -5072,26 +5067,20 @@ function funkeykid() {
       if (!this.ed || this.ed.token !== token) return 'drop';     // closed or switched before its turn
       let data;
       const orderN = ++this._orderReads;
-      try {
-        const res = await this._api(this._edUrl(setId, L));
-        if (res.status === 404) { if (this.ed && this.ed.token === token) { this.ed.loading = false; this.ed.loadError = 'Dieses Set gibt es nicht mehr.'; } return 'drop'; }
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        data = await res.json();
-      } catch (err) {
-        if (this.ed && this.ed.token === token) this.ed.loadError = 'Konnte nicht laden (' + err.message + '). Neuer Versuch …';
+      const failed = (error) => {
+        if (this.ed && this.ed.token === token) this.ed.loadError = 'Konnte nicht laden (' + error + '). Neuer Versuch …';
         return false;
-      }
+      };
+      const r = await this._call(this._edUrl(setId, L), {}, { ok: d => Array.isArray(d.entries) });
+      if (r.status === 404) { if (this.ed && this.ed.token === token) { this.ed.loading = false; this.ed.loadError = 'Dieses Set gibt es nicht mehr.'; } return 'drop'; }
+      if (!r.ok) return failed(r.error);
+      data = r.d;
       let bl = [];
       if (!this._isNumKey(L)) try {                       // a digit has no word suggestions
-        const res = await this._api('/api/blacklist/' + encodeURIComponent(L));
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        bl = await res.json();
-      } catch (err) {
-        if (this.ed && this.ed.token === token) this.ed.loadError = 'Konnte nicht laden (' + err.message + '). Neuer Versuch …';
-        return false;
-      }
+        bl = await this._getJson('/api/blacklist/' + encodeURIComponent(L), d => Array.isArray(d));
+      } catch (err) { return failed(this._netErr(err)); }
       if (!this.ed || this.ed.token !== token) return true;
-      this.ed.blacklist = Array.isArray(bl) ? bl.filter(w => typeof w === 'string') : [];
+      this.ed.blacklist = bl.filter(w => typeof w === 'string');
       this._edInstall(data, sel, orderN);
       return true;
     },
@@ -5141,7 +5130,7 @@ function funkeykid() {
       }
     },
     // another page (or a job) changed the open letter: take the server's state when nothing of ours is on the way
-    _edRefreshSoon() {
+    _edRefreshSoon(wait = 400) {
       clearTimeout(this._edRefreshTimer);
       this._edRefreshTimer = setTimeout(() => {
         if (!this.ed) return;
@@ -5150,17 +5139,18 @@ function funkeykid() {
         this._edEnqueue({ type: 'refresh', run: async () => {
           if (!this.ed || this.ed.token !== token) return 'drop';
           if (Object.keys(this._edDeb).length || this._edOps.length > 1) { this._edNeedRefresh = true; return 'drop'; }
-          try {
-            const orderN = ++this._orderReads;
-            const res = await this._api(this._edUrl(setId, L));
-            if (!res.ok) return 'drop';
-            const data = await res.json();
-            if (this.ed && this.ed.token === token && !Object.keys(this._edDeb).length && this._edOps.length <= 1) this._edInstall(data, null, orderN);
-            else this._edNeedRefresh = true;
-          } catch {}
+          const orderN = ++this._orderReads;
+          const r = await this._call(this._edUrl(setId, L), {}, { ok: d => Array.isArray(d.entries) });
+          if (!this.ed || this.ed.token !== token) return 'drop';
+          if (!r.ok) {                                         // not read: tried again later; a set that is gone has none
+            if (r.status !== 404) this._edRefreshSoon(Math.min(wait * 2, 30000));
+            return 'drop';
+          }
+          if (!Object.keys(this._edDeb).length && this._edOps.length <= 1) this._edInstall(r.d, null, orderN);
+          else this._edNeedRefresh = true;
           return 'drop';
         } });
-      }, 400);
+      }, wait);
     },
 
     // ── edits ──
@@ -5436,13 +5426,10 @@ function funkeykid() {
         await this.saveSettings();           // says itself if it could not save
       }
       this.edSuggest = { busy: true, token };
-      let r;
-      try {
-        const res = await this._api('/api/suggest-word', { method: 'POST', json: prompt ? { letter: L, user_prompt: prompt } : { letter: L } });
-        r = await res.json().catch(() => ({}));
-      } catch { r = { error: 'Keine Verbindung zum Server.' }; }
+      const r = await this._call('/api/suggest-word', { method: 'POST', json: prompt ? { letter: L, user_prompt: prompt } : { letter: L } },
+        { ms: 120000, ok: d => !!d.word || !!d.error });       // the model is asked up to three times
       if (!this.ed || this.ed.token !== token || !this.edSuggest || this.edSuggest.token !== token) return;
-      this.edSuggest = r && r.word ? { busy: false, token, data: r } : { busy: false, token, error: (r && r.error) || 'Kein Vorschlag' };
+      this.edSuggest = r.ok && r.d.word ? { busy: false, token, data: r.d } : { busy: false, token, error: r.d.error || 'Kein Vorschlag: ' + r.error };
     },
     edAcceptSuggest() {
       if (!this.ed || this.ed.loading || !this.edSuggest || !this.edSuggest.data) return;
@@ -5506,29 +5493,43 @@ function funkeykid() {
       const prompt = k === 'IMG' || k === 'BG' ? '' : (e.tracks[k].prompt || '').trim();
       const desc = (e._imageDesc || '').trim();
       const bgReq = k === 'BG' ? this._edBgRequest(L, word, desc, target) : null;
+      // FUNK-130: every start has an id. The server makes one job for it, however often it arrives: after a start that
+      // was not confirmed, the same request has the same id.
+      const want = JSON.stringify(k === 'BG' ? bgReq : k === 'IMG' ? [word, desc] : [word, prompt]);      // what is sent
+      const op = this._genLost[key] && this._genLost[key].want === want ? this._genLost[key].op : this._newId();
       // queued: after the entry and its prompt are on the server (a new word's add comes first)
       this._edEnqueue({ type: 'gen', run: async () => {
         if (this._slotRev[key] !== rev) return 'drop';        // the parent chose something else meanwhile
-        let res, r;
+        let r;
+        // no time limit, like the editor's writes (_edPump): given up, it could still arrive, after a later choice for this slot
+        const start = (url, json) => this._call(url, { method: 'POST', json: { ...json, op } }, { ms: 0, ok: d => d.ok === true && !!d.job_id });
         try {
           if (k === 'IMG') {
-            res = await this._api('/api/generate/image', { method: 'POST', json: { word, description: desc || word, filename: `${this.fileSlug(L)}_${this.fileSlug(word)}.png`, target } });
+            r = await start('/api/generate/image', { word, description: desc || word, filename: `${this.fileSlug(L)}_${this.fileSlug(word)}.png`, target });
           } else if (k === 'BG') {
-            res = await this._api('/api/generate/image', { method: 'POST', json: bgReq });
+            r = await start('/api/generate/image', bgReq);
           } else {
             const body = { kind: k, word, slug_prefix: this.fileSlug(L), target };
             if (prompt) body.prompt = prompt;
             if (bulk) body.bulk = true;
             // FUNK-85: a voice or model change being saved goes first; if it failed, nothing is made with the old one
-            if (k !== 'FX' && !(await this.voiceSettled(vmark))) throw new Error('voice-unsaved');
-            res = await this._api('/api/generate/track', { method: 'POST', json: body });
+            if (k !== 'FX' && !(await this.voiceSettled(vmark))) {
+              if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', lost: true, msg: 'Nicht erzeugt: die Stimmen-Einstellung wurde nicht gespeichert (Einstellungen prüfen).', detail: '' });
+              return 'drop';
+            }
+            r = await start('/api/generate/track', body);
           }
-          r = await res.json().catch(() => ({}));
-        } catch (err) { r = { error: err && err.message === 'voice-unsaved' ? 'Nicht erzeugt: die Stimmen-Einstellung wurde nicht gespeichert (Einstellungen prüfen).' : 'Keine Verbindung zum Server.' }; }
-        if (!r || !r.ok || !r.job_id) {                        // never retried: a lost answer could mean a job already runs
-          if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', msg: (r && r.error) || 'Konnte nicht starten.', detail: '' });
+        } catch (err) { r = { ok: false, d: {}, error: this._netErr(err) }; }
+        if (r.ok || r.d.error_code === 'job_gone') delete this._genLost[key];
+        else this._genLost[key] = { op, want, setId, L, entryId: e.id, kind: k, word, t0 };
+        if (!r.ok) {                                           // never retried by itself: that is the parent's choice
+          if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', lost: true, msg: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`), detail: '' });
+          // its job, if there is one, takes the slot (_edFound): one that is known already, or that the jobs show
+          for (const j of Object.values(this.genJobs)) if (this._edFound(j)) { this._edJobDetached(j); this._edJobEnded(j); }
+          if (!r.answered) this.loadJobs();
           return 'drop';
         }
+        r = r.d;
         if (this.edJobs[r.job_id] && this._slotRev[key] === this.edJobs[r.job_id].rev) {
           return true;                                           // adopted from its first event: already in place
         }
@@ -5536,7 +5537,10 @@ function funkeykid() {
         if (!this.jobSeen[r.job_id]) this.jobSeen[r.job_id] = t0;
         if (this._slotRev[key] === rev) this._setSlot(key, { state: 'run', t0, job: r.job_id });
         else this._edEnqueue({ type: 'detach', run: this._edWrite('POST', `/api/jobs/${encodeURIComponent(r.job_id)}/detach`, {}) });
-        const known = this.genJobs[r.job_id];                 // it may have ended before this answer
+        // it may have ended before this answer, or before this start, and its last event was missed
+        const told = this.genJobs[r.job_id], over = j => !!j && (j.status === 'done' || j.status === 'error');
+        if (this._isObj(r.job) && !over(told)) this.genJobs = Object.assign({}, this.genJobs, { [r.job_id]: r.job });
+        const known = this.genJobs[r.job_id];
         if (known) this._edJobEnded(known);
         return true;
       } });
@@ -5568,6 +5572,21 @@ function funkeykid() {
         return;
       }
       if (mine) this._setSlot(j.key, { state: 'cand', cand: d.filename, job: d.id });   // the slot had a file: compare
+    },
+    // FUNK-130: the job of a start that was not confirmed: the slot that says so takes it
+    _edFound(j) {
+      const hit = Object.entries(this._genLost).find(([, l]) => ((j && j.ops) || []).includes(l.op));
+      if (!hit) return false;
+      const [key, l] = hit, s = this.edSlots[key];
+      if (s && s.state === 'run' && !s.job) return false;      // asked again: its answer says which job it is
+      delete this._genLost[key];
+      if (this.edJobs[j.id] || !s || s.state !== 'err' || !s.lost) return false;     // it has its slot, or the parent went on
+      const { setId, L, entryId, kind, word, t0 } = l, rev = (this._slotRev[key] || 0) + 1;
+      this._slotRev[key] = rev;
+      this.edJobs[j.id] = { setId, L, entryId, kind, word, key, rev };
+      if (!this.jobSeen[j.id]) this.jobSeen[j.id] = t0;
+      this._setSlot(key, { state: 'run', t0, job: j.id });
+      return true;
     },
     // a job this page did not start (another page, or before a reload) takes its slot here too,
     // if it still runs or waits for review; true if it was adopted
@@ -5769,12 +5788,9 @@ function funkeykid() {
       const form = new FormData();
       form.append('file', file);
       this.showToast('Lädt hoch …');
-      let r;
-      try {
-        const res = await fetch(`/api/${k === 'IMG' || k === 'BG' ? 'images' : 'sounds'}/upload`, { method: 'POST', body: form, headers: { 'X-FK-Client': FK_CLIENT } });
-        r = await res.json().catch(() => ({}));
-        if (!res.ok || !r.file) { this.showToast(r.error || 'Hochladen fehlgeschlagen', 'error'); return; }
-      } catch (err) { this.showToast('Hochladen fehlgeschlagen: ' + err.message, 'error'); return; }
+      const a = await this._uploadCall(k === 'IMG' || k === 'BG' ? 'images' : 'sounds', form);
+      if (!a.ok) return;
+      const r = a.d;
       this._refreshLists();
       const cur = this.ed && this.ed.token === token && !this.ed.loading ? this.ed.entries.find(x => x.id === id) : null;
       if (k === 'BG' && cur) { this.edBgAdd(r.file, `Hochgeladen: ${r.file}`); return; }
@@ -5788,7 +5804,7 @@ function funkeykid() {
       if (!f || this.waves[f] !== undefined) return;
       this.waves = Object.assign({}, this.waves, { [f]: null });
       try {
-        const ab = await (await fetch('/sounds/' + encodeURIComponent(f))).arrayBuffer();
+        const ab = await (await fetch('/sounds/' + encodeURIComponent(f), { signal: AbortSignal.timeout(30000) })).arrayBuffer();
         const buf = await this._actx().decodeAudioData(ab);
         const ch = buf.getChannelData(0), n = 48, step = Math.max(1, Math.floor(ch.length / n)), peaks = [];
         for (let i = 0; i < n; i++) {
@@ -5943,7 +5959,7 @@ function funkeykid() {
     _vlang(code) { return (this.vlangs.languages || []).find(x => x.code === code); },
     async _loadVoiceLangsNow() {
       try {
-        this.vlangs = await this._getJson('/api/voice-languages', d => this._isObj(d) && Array.isArray(d.languages) && Array.isArray(d.models));
+        this.vlangs = await this._getJson('/api/voice-languages', d => this._okVoices(d));
         this.vlangsError = '';
       } catch (err) { this.vlangsError = this._netErr(err); }
     },
@@ -5978,20 +5994,21 @@ function funkeykid() {
       return run;
     },
     async _voicePatch(code, body) {
-      try {
-        const res = await this._api('/api/voice-languages/' + encodeURIComponent(code), { method: 'PATCH', json: body });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
-        this.vlangs = d;
-        return true;
-      } catch (err) { this._voiceFails++; this.showToast('Nicht gespeichert: ' + err.message, 'error'); await this._loadVoiceLangsNow(); return false; }
+      const r = await this._call('/api/voice-languages/' + encodeURIComponent(code), { method: 'PATCH', json: body, headers: this._seq() }, { ok: d => this._okVoices(d) });
+      this._voiceUnsure[code] = !r.answered;
+      if (r.ok) { this.vlangs = r.d; return true; }
+      this._voiceFails++;
+      this.showToast(this._callErr('Nicht gespeichert', r), 'error');
+      await this._loadVoiceLangsNow();
+      return false;
     },
+    _okVoices(d) { return this._isObj(d) && Array.isArray(d.languages) && Array.isArray(d.models); },
     voiceSetModel(code, model) {
       this._vWant = { ...this._vWant, [code]: model };
       return this._voiceSerial(async () => {
         const want = this._vWant[code];
         const l = (this.vlangs.languages || []).find(x => x.code === code);
-        if (!l || l.model === want) return;
+        if (!l || (l.model === want && !this._voiceUnsure[code])) return;      // FUNK-130: an earlier choice may still arrive: this one has to be there first
         if (await this._voicePatch(code, { model: want }) && this._vWant[code] === want) {
           this.loadOutdated();
           this.showToast(`${l.label}: ${this.vlangs.models.find(m => m.id === want)?.label || want}`);
@@ -6010,14 +6027,15 @@ function funkeykid() {
       return this._voiceSerial(async () => {
         const l = this._vlang(code);
         if (!l) return;
-        try {
-          const res = await this._api('/api/voice-languages/' + encodeURIComponent(code) + '/approve', { method: 'POST', json: tested });
-          const d = await res.json().catch(() => ({}));
-          if (d.languages) this.vlangs = d;
-          if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
-          this.showToast(`${l.label}: „${l.voice_name || l.voice_id}“ freigegeben`);
-          this.loadOutdated();
-        } catch (err) { this.showToast('Nicht freigegeben: ' + err.message, 'error'); }
+        const r = await this._call('/api/voice-languages/' + encodeURIComponent(code) + '/approve', { method: 'POST', json: tested }, { ok: d => this._okVoices(d) });
+        if (this._okVoices(r.d)) this.vlangs = r.d;           // a refusal also says what counts
+        if (!r.ok) {
+          this.showToast(this._callErr('Nicht freigegeben', r), 'error');
+          if (!r.answered) await this._loadVoiceLangsNow();
+          return;
+        }
+        this.showToast(`${l.label}: „${l.voice_name || l.voice_id}“ freigegeben`);
+        this.loadOutdated();
       });
     },
     async voiceTest(code, v) {
@@ -6030,7 +6048,7 @@ function funkeykid() {
         return;
       }
       this.vtest = { ...this.vtest, [key]: { busy: true } };
-      let d = {}, failed = null;
+      let d = {}, failed = '';
       // after any voice or model change still being saved, with the model the server confirmed: the parent
       // hears exactly what new voices will sound like (FUNK-85 review)
       await this._voiceSerial(async () => {
@@ -6039,15 +6057,12 @@ function funkeykid() {
         const body = { lang: code };            // always the voice this page shows: never another page's choice
         if (l) { body.model = l.model; body.voice_id = l.voice_id; body.voice_name = l.voice_name; }
         if (v) { body.voice_id = v.voice_id; body.voice_name = v.name; }
-        try {
-          const res = await this._api('/api/voices/test', { method: 'POST', json: body });
-          d = await res.json().catch(() => ({}));
-          if (!res.ok || !d.url) throw new Error(d.error || ('HTTP ' + res.status));
-        } catch (err) { failed = err; }
+        const r = await this._call('/api/voices/test', { method: 'POST', json: body }, { ms: 60000, ok: x => typeof x.url === 'string' && !!x.url });
+        if (r.ok) d = r.d; else failed = r.error;
       });
       if (failed) {
         this.vtest = { ...this.vtest, [key]: { busy: false } };
-        this.showToast('Test nicht möglich: ' + failed.message, 'error');
+        this.showToast('Test nicht möglich: ' + failed, 'error');
         return;
       }
       if (!d.url) { this.vtest = { ...this.vtest, [key]: { busy: false } }; return; }     // skipped: superseded
@@ -6094,17 +6109,11 @@ function funkeykid() {
         if (vp.age) q.set('age', vp.age);
         if (vp.search.trim()) q.set('search', vp.search.trim());
       }
-      let d = {};
-      try {
-        const res = await this._api('/api/voices?' + q.toString());
-        d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
-      } catch (err) {
-        if (this.vp === vp && vp.seq === seq) { vp.loading = false; vp.error = err.message; vp.voices = []; }
-        return;
-      }
+      const r = await this._call('/api/voices?' + q.toString(), {}, { ms: 45000, ok: d => Array.isArray(d.voices) });
       if (this.vp !== vp || vp.seq !== seq) return;
-      vp.loading = false; vp.voices = d.voices || [];
+      vp.loading = false;
+      vp.error = r.ok ? '' : r.error;
+      vp.voices = r.ok ? r.d.voices : [];
     },
     async vpChoose(v) {
       const vp = this.vp;
@@ -6209,12 +6218,14 @@ function funkeykid() {
       this.acHidden = h;
       if (!this.acJobs().length) this.ui.acOpen = false;
     },
-    async loadJobs(initial) {
+    async loadJobs(initial, wait = 2000) {
+      clearTimeout(this._jobsTimer);
       try {
         const knownBefore = new Set(Object.keys(this.genJobs));
-        const res = await fetch('/api/jobs');
+        const res = await fetch('/api/jobs', { signal: AbortSignal.timeout(15000) });
         const boot = res.headers.get('X-FK-Boot') || '';
         const list = await res.json();
+        if (!res.ok || !Array.isArray(list)) throw new Error('keine gültige Antwort');
         const restarted = !!(this._jobsBoot && boot && boot !== this._jobsBoot);
         if (boot) this._jobsBoot = boot;
         const ended = j => j && (j.status === 'done' || j.status === 'error');
@@ -6236,11 +6247,15 @@ function funkeykid() {
         }
         this.genJobs = merged;
         this.acHidden = hidden;
+        for (const j of Object.values(merged)) this._edFound(j);
         for (const j of Object.values(merged)) if (j && this.edJobs[j.id]) { this._edJobDetached(j); this._edJobEnded(j); }
         // after a reload: running jobs find their slots again, from the merged (newest) state;
         // finished ones are handled at once (a replacement becomes "current vs new" again)
         for (const j of Object.values(merged)) if (j && this._edAdopt(j) && ended(j)) this._edJobEnded(j);
-      } catch {}
+      } catch {                                 // FUNK-130: a job whose end was missed would run on here for ever
+        clearTimeout(this._jobsTimer);
+        this._jobsTimer = setTimeout(() => this.loadJobs(initial, Math.min(wait * 2, 30000)), wait);
+      }
     },
 
     // ── keys while the editor is open ──
@@ -6378,6 +6393,7 @@ function funkeykid() {
         this.loadFill();                     // FUNK-75: a fill run's steps may have been missed, or the server restarted
         this.loadVoiceLangs(); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
+        this._normAllRead();                 // FUNK-130: its end may have come while no event did
       };
       es.addEventListener('status', (e) => {
         const s = JSON.parse(e.data);
@@ -6465,7 +6481,7 @@ function funkeykid() {
         if (!this.jobSeen[d.id]) this.jobSeen[d.id] = Date.now();
         // FUNK-72: a job the entry editor started goes to its slot (by job id, never by word);
         // the activity list shows it, no toast
-        if (!this.edJobs[d.id]) this._edAdopt(d);           // started on another page
+        if (!this.edJobs[d.id] && !this._edFound(d)) this._edAdopt(d);          // started on another page
         if (this.edJobs[d.id]) { this._edJobDetached(d); this._edJobEnded(d); return; }
         if (d.batch) return;                                // a fill run's word: its banner reports it (FUNK-75)
         if (d.status === 'done') {
@@ -6504,11 +6520,13 @@ function funkeykid() {
       });
       es.addEventListener('normalize_progress', (e) => {
         const d = JSON.parse(e.data);
+        this._normAllN++;
         if (d.status === 'complete') {
           this._normAllBusy = false;
           this._normAllStatus = '';
           this.showToast(`Normalisiert: ${d.done} · übersprungen: ${d.skipped} · Fehler: ${d.failed}`, d.failed > 0 ? 'error' : 'success');
         } else if (d.total) {
+          this._normAllBusy = true;            // also when it was started elsewhere: one run at a time
           this._normAllStatus = `${d.index + 1} / ${d.total} — ${d.file || ''}`;
         }
       });
@@ -6568,7 +6586,22 @@ function funkeykid() {
         && ['image', 'suggest', 'translate'].every(a => this._isObj(p.openrouter.by[a]));
       return this._isObj(d) && [d.today, d.month, d.prev_month].every(per);
     },
-    _netErr(err) { return err?.name === 'TimeoutError' ? 'keine Antwort vom Gerät' : err instanceof TypeError ? 'keine Verbindung zum Gerät' : (err?.message || 'Fehler'); },
+    // FUNK-130: one action's answer, or why there is none. Never throws and always ends. answered: the server said no;
+    // else (no connection, no answer in time, nothing the page can read) it may have been done all the same.
+    async _call(url, opts = {}, { ms = 15000, ok = null } = {}) {      // ms 0: no limit
+      try {
+        const res = await this._api(url, Object.assign(ms ? { signal: AbortSignal.timeout(ms) } : {}, opts));
+        const d = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return null; });
+        const obj = this._isObj(d);
+        if (res.ok && obj && (!ok || ok(d))) return { ok: true, answered: true, status: res.status, d, error: '' };
+        return { ok: false, answered: !res.ok, status: res.status, d: obj ? d : {},
+                 error: !res.ok && obj && typeof d.error === 'string' && d.error ? d.error : res.ok ? 'keine gültige Antwort' : 'Fehler ' + res.status };
+      } catch (err) { return { ok: false, answered: false, status: 0, d: {}, error: this._netErr(err) }; }
+    },
+    // a write that is given up after its time may still arrive: the server drops it once a later one was there
+    _seq() { return { 'X-FK-Seq': String(++this._seqN) }; },
+    _callErr(what, r) { return (r.answered ? what : 'Nicht bestätigt') + ': ' + r.error; },
+    _netErr(err) { return err?.name === 'TimeoutError' ? 'keine Antwort vom Gerät' : err instanceof TypeError ? 'keine Verbindung zum Gerät' : err instanceof SyntaxError ? 'keine gültige Antwort' : (err?.message || 'Fehler'); },
     _getSettings() { return this._getJson('/api/settings', d => this._isObj(d) && (this._isObj(d.voice_languages) || this._isObj(d.sets))); },   // one of them is always there
     // again: the wait before this try, after one that failed (FUNK-111: what is shown may be old until a read works)
     async refresh(again = 0) {
@@ -6687,7 +6720,7 @@ function funkeykid() {
       const asked = performance.now();
       try {
         const r = await fetch('/api/status', { signal: AbortSignal.timeout(5000) });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!r.ok) throw new Error('Fehler ' + r.status);
         const st = await r.json();
         this.kbApply(st, asked);
         this.kbFails = 0;
@@ -6762,7 +6795,7 @@ function funkeykid() {
       try {
         const r = await fetch('/api/reconnect', { method: 'POST', signal: AbortSignal.timeout(15000) });
         const j = await r.json().catch(e => { if (r.ok) throw e; return {}; });
-        if (!r.ok || !j.status) return failed(j.error || 'HTTP ' + r.status);
+        if (!r.ok || !j.status) return failed(j.error || (r.ok ? 'keine gültige Antwort' : 'Fehler ' + r.status));
         this.kbApply(j.status, asked);
         // only the restarted listener counts (its run, or a later one), or a server process started meanwhile
         const found = () => this._kbObs.some(o => o.boot === j.status.boot ? o.gen >= j.status.gen : o.boot === this.hw.boot);
@@ -6776,7 +6809,7 @@ function funkeykid() {
         else this.showToast(this.hw.connected ? 'Tastatur verbunden' : 'Tastatur gefunden, aber schon wieder getrennt.');
       } catch (e) {
         console.warn('reconnect', e);
-        failed(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'der Server antwortet nicht' : 'keine Verbindung zum Server');
+        failed(this._netErr(e));
       } finally {
         this._kbObs = this._kbFound = null;
         this.kbSearching = false;
@@ -7202,17 +7235,16 @@ function funkeykid() {
       try {
         const fd = new FormData();
         fd.append('file', file);
-        const res = await fetch('/api/sets/import/preview', { method: 'POST', body: fd });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { this.showToast('Nicht importierbar: ' + (data.error || res.status), 'error'); return; }
-        const resolutions = {};
+        // up to 400 MB: the limit is only for a device that does not answer any more
+        const r = await this._call('/api/sets/import/preview', { method: 'POST', body: fd },
+          { ms: 900000, ok: d => typeof d.token === 'string' && Array.isArray(d.files) && this._isObj(d.counts) });
+        if (!r.ok) { this.showToast((r.answered ? 'Nicht importierbar: ' : 'Nicht hochgeladen: ') + r.error, 'error'); return; }
+        const data = r.d, resolutions = {};
         for (const f of data.files) if (f.status === 'conflict') resolutions[f.path] = 'rename';
         const now = document.activeElement;                      // FUNK-94: focus comes back here (else to the upload button)
         const back = now && now !== document.body && !now.disabled && !now.closest('.ui-dlg-scrim') ? now : trigger;   // never a dialog's own field
         this.setImport = Object.assign(data, { resolutions, activate: false, error: '', returnTo: back });
         this.$nextTick(() => { const i = document.getElementById('set-import-name'); if (i && !this.vp && !this.dlg) i.focus(); });
-      } catch (e) {
-        this.showToast('Hochladen fehlgeschlagen', 'error');
       } finally {
         this.setImportBusy = false;
       }
@@ -7224,15 +7256,18 @@ function funkeykid() {
       imp.error = '';
       let done = false;
       try {
-        const res = await fetch('/api/sets/import/commit', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FK-Client': FK_CLIENT },
-          body: JSON.stringify({ token: imp.token, name: imp.name, resolutions: imp.resolutions, activate: !!imp.activate }) });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const msg = 'Nicht importiert: ' + (data.error || res.status);
+        // no X-FK-Client: one that ends after this page gave up waiting tells it like any other (sets event)
+        const r = await this._call('/api/sets/import/commit', { method: 'POST', headers: { 'X-FK-Client': '' },
+          json: { token: imp.token, name: imp.name, resolutions: imp.resolutions, activate: !!imp.activate } },
+          { ms: 180000, ok: d => d.ok === true && this._isObj(d.summary) });
+        const data = r.d;
+        if (!r.ok) {
+          // not confirmed (FUNK-130): a second press finds the preview gone if it was imported, so never twice
+          const msg = this._callErr('Nicht importiert', r) + (r.answered ? '' : '. Vielleicht ist das Set schon da: sieh in der Liste nach, bevor du es nochmal importierst.');
           this.showToast(msg, 'error');
-          if (res.status === 404) { this.setImport = null; done = true; }   // preview gone: upload again
+          if (r.status === 404) { this.setImport = null; done = true; }     // preview gone: upload again
           else if (this.setImport === imp) imp.error = msg;    // FUNK-94: read out inside the sheet (role=alert)
+          if (!r.answered) this.refresh();
           return;
         }
         this.setImport = null;
@@ -7256,8 +7291,7 @@ function funkeykid() {
       const imp = this.setImport;
       this.setImport = null;
       this._setImportFocusBack(imp);
-      if (imp) fetch('/api/sets/import/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                   body: JSON.stringify({ token: imp.token }) }).catch(() => {});
+      if (imp) this._call('/api/sets/import/cancel', { method: 'POST', json: { token: imp.token } });      // else it goes by itself after an hour
     },
     async duplicateSet(sid, returnTo) {
       const name = await this.ask({ title: 'Set duplizieren', text: 'Name für die Kopie:', input: true, max: SET_NAME_MAX, returnTo,
@@ -7397,7 +7431,8 @@ function funkeykid() {
         this.lastTestWord = e?.word || key;
         this.lastTestImage = e?.image || null;
       }
-      await fetch('/api/test/' + encodeURIComponent(key), { method: 'POST' });
+      const r = await this._call('/api/test/' + encodeURIComponent(key), { method: 'POST' }, { ok: d => d.ok === true });
+      if (!r.ok) this.showToast(this._callErr('Taste nicht ausgelöst', r), 'error');
     },
 
     // ── Files ──
@@ -7437,11 +7472,15 @@ function funkeykid() {
         } catch { if (sid === this.activeSetId) this._scheduleSetReload(Math.min(Math.max(wait, 400) * 2, 30000)); }     // FUNK-111: not shown as saved until a read works
       }, wait);
     },
-    async stopAll() {
+    async stopAll() {                         // FUNK-130: a request of its own, no press of the space bar (which may do something else)
       this.stopPreview();
       this.plStop();
-      await fetch('/api/test/SPACE', { method: 'POST' });
-      this.showToast('Wiedergabe gestoppt');
+      this._vpTok++;                          // and a voice test that is being made does not start by itself
+      this.vpStop();
+      this._edPendingPlay = null;
+      const r = await this._call('/api/stop', { method: 'POST' }, { ok: d => d.ok === true });
+      if (r.ok) this.showToast(r.d.quiz ? 'Wiedergabe gestoppt. Das Quiz läuft weiter.' : 'Wiedergabe gestoppt');
+      else this.showToast(this._callErr('Nicht gestoppt', r), 'error');
     },
 
     async normalizeAllSounds() {
@@ -7451,19 +7490,13 @@ function funkeykid() {
       if (!yes || this._normAllBusy) return;
       this._normAllBusy = true;
       this._normAllStatus = 'startet…';
-      try {
-        const r = await fetch('/api/sounds/normalize-all', { method: 'POST' }).then(r => r.json());
-        if (r.error) {
-          this.showToast(r.error, 'error');
-          this._normAllBusy = false;
-          this._normAllStatus = '';
-        }
-        // SSE normalize_progress updates _normAllStatus in real time
-      } catch (e) {
-        this.showToast(e.message, 'error');
-        this._normAllBusy = false;
-        this._normAllStatus = '';
+      this._normAllN++;                        // a read on the way is from before
+      const r = await this._call('/api/sounds/normalize-all', { method: 'POST' }, { ok: d => d.ok === true });
+      if (!r.ok) {
+        this.showToast(this._callErr('Nicht gestartet', r), 'error');
+        this._normAllRead();                   // it may run all the same: not confirmed, or started elsewhere
       }
+      // SSE normalize_progress says how far it is
     },
 
     _defaultSuggestPrompt() {
@@ -7485,20 +7518,38 @@ function funkeykid() {
     // is a gen_update about the wizard's sound or image job? Only by job id: an event that comes
     // before the id is known is read from genJobs once the response arrives (startGenWizard)
 
+    async _normAllRead(wait = 5000) {         // whether it runs now; a later read, and what an event said meanwhile, are newer
+      clearTimeout(this._normAllTimer);
+      const n = ++this._normAllN;
+      const r = await this._call('/api/sounds/normalize-all', {}, { ok: d => typeof d.running === 'boolean' });
+      if (n !== this._normAllN) return;
+      if (!r.ok && r.status !== 404 && r.status !== 405) {     // not known: as it was, until a read works (404, 405: a server from before this)
+        this._normAllTimer = setTimeout(() => this._normAllRead(Math.min(wait * 2, 30000)), wait);
+        return;
+      }
+      this._normAllBusy = r.ok && r.d.running;
+      if (!this._normAllBusy) this._normAllStatus = '';
+      else if (!this._normAllStatus || this._normAllStatus === 'startet…') this._normAllStatus = 'läuft …';
+    },
     async uploadFile(ev, type) {
       const file = ev.target.files[0];
       if (!file) return;
       const form = new FormData();
       form.append('file', file);
       ev.target.value = '';
-      try {
-        const res = await fetch(`/api/${type}/upload`, { method: 'POST', body: form });
-        const r = await res.json().catch(() => ({}));
-        if (!res.ok || !r.file) { this.showToast(r.error || 'Hochladen fehlgeschlagen', 'error'); return; }
-        await this.refresh();
-        // the server picks a plain, free name (FUNK-73): say which one it is
-        this.showToast(r.file === file.name ? `${r.file} hochgeladen` : `Hochgeladen als ${r.file}`);
-      } catch (e) { this.showToast('Hochladen fehlgeschlagen: ' + e.message, 'error'); }
+      const r = await this._uploadCall(type, form);
+      if (!r.ok) return;
+      await this.refresh();
+      // the server picks a plain, free name (FUNK-73): say which one it is
+      this.showToast(r.d.file === file.name ? `${r.d.file} hochgeladen` : `Hochgeladen als ${r.d.file}`);
+    },
+    async _uploadCall(type, form) {           // at most 20 MB: five minutes also on a slow network
+      const r = await this._call(`/api/${type}/upload`, { method: 'POST', body: form }, { ms: 300000, ok: d => typeof d.file === 'string' && !!d.file });
+      if (!r.ok) {
+        this.showToast(this._callErr('Hochladen fehlgeschlagen', r), 'error');
+        if (!r.answered) this._refreshLists();               // the file may be there all the same
+      }
+      return r;
     },
 
     // FUNK-80: the app's own dialog. ask() resolves true (or the trimmed name for an input) or null.

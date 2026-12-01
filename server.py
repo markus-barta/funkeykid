@@ -441,6 +441,8 @@ def _collect_playable_files(entry, order=None):
 # AI generation jobs tracking
 gen_jobs = {}  # {job_id: {type, kind, word, status, filename, started, finished, error, error_code, error_detail}}
 BOOT_ID = uuid.uuid4().hex[:12]   # this server process: a page sees from it that the server restarted (jobs are in memory)
+gen_ops = {}               # a page's id of a start → its job (FUNK-130); kept longer than the jobs
+GEN_OPS_KEEP = 3000
 GEN_JOBS_KEEP = 300        # finished jobs kept for the activity list (FUNK-72); running ones always stay
 
 
@@ -2617,9 +2619,9 @@ async def api_import_set_preview(request):
         return web.json_response({"error": "upload the ZIP as multipart field 'file'"}, status=400)
     os.makedirs(IMPORT_DIR, exist_ok=True)
     if _pending_imports() >= MAX_PENDING_IMPORTS:
-        return web.json_response({"error": "too many imports open at once: import or cancel one first"}, status=429)
+        return web.json_response({"error": "Zu viele Importe gleichzeitig offen: erst einen importieren oder abbrechen"}, status=429)
     if shutil.disk_usage(IMPORT_DIR).free < setbundle.MAX_UPLOAD_BYTES + DISK_RESERVE_BYTES:
-        return web.json_response({"error": "not enough free disk space for an import"}, status=507)
+        return web.json_response({"error": "Zu wenig freier Speicher für einen Import"}, status=507)
     token = uuid.uuid4().hex
     path = os.path.join(IMPORT_DIR, f"{token}.zip")
     loop = asyncio.get_running_loop()
@@ -2677,7 +2679,7 @@ async def api_import_set_commit(request):
         return web.json_response({"error": str(e)}, status=400)
     imp = set_imports.pop(token, None)        # claimed now: a second commit of the same preview finds nothing
     if imp is None:
-        return web.json_response({"error": "this preview has expired or was already imported: upload the file again"},
+        return web.json_response({"error": "Diese Vorschau ist abgelaufen oder schon importiert. Ist das Set nicht in der Liste, lade die Datei nochmal hoch."},
                                  status=404)
     _committing[token] = imp["path"]          # still staged: counted and protected until removed
     try:
@@ -2693,7 +2695,7 @@ async def _commit_import(imp, name, resolutions, activate, stands=lambda sid: No
     for base in (SOUNDS_DIR, IMAGES_DIR):
         os.makedirs(base, exist_ok=True)
         if shutil.disk_usage(base).free < needed + DISK_RESERVE_BYTES:
-            return web.json_response({"error": "not enough free disk space for the set's files"}, status=507)
+            return web.json_response({"error": "Zu wenig freier Speicher für die Dateien des Sets"}, status=507)
     try:
         data, summary, txn = await asyncio.get_running_loop().run_in_executor(
             None, setbundle.apply, imp["path"], imp["set"], imp["members"], SOUNDS_DIR, IMAGES_DIR, resolutions)
@@ -2722,11 +2724,11 @@ async def _commit_import(imp, name, resolutions, activate, stands=lambda sid: No
             if _settings_file_unchanged(before) or _restore_settings_file(before):
                 txn.rollback()                    # settings.json does not name the set: its files can go
                 print(f"[sets] import of {sid} undone: settings not saved ({e})", flush=True)
-                return web.json_response({"error": "the settings could not be saved: nothing was imported"}, status=500)
+                return web.json_response({"error": "Die Einstellungen konnten nicht gespeichert werden; nichts wurde importiert"}, status=500)
             txn.commit()                          # settings.json may name the set: keep its files
             print(f"[sets] import of {sid} failed and settings.json could not be restored ({e})", flush=True)
-            return web.json_response({"error": "the settings could not be saved, and the previous settings could not be "
-                                               "restored: check the Sets tab after a restart"}, status=500)
+            return web.json_response({"error": "Die Einstellungen konnten nicht gespeichert und nicht wiederhergestellt werden: "
+                                               "bitte nach einem Neustart unter Sets prüfen"}, status=500)
     txn.commit()
     if activate:
         _announce_active(sid)
@@ -2952,6 +2954,25 @@ def _detach_jobs_for(set_id, letter, entry_id, kinds):
 def _origin(request):
     """The page that asked, as it names itself."""
     return (request.headers.get("X-FK-Client", "") if request is not None and hasattr(request, "headers") else "")[:40]
+
+
+_page_writes = {}          # (page, what) → the number of the newest of its writes that arrived (FUNK-130)
+PAGE_WRITES_KEEP = 500
+_OVERTAKEN = {"error": "Inzwischen ist etwas anderes gewählt"}
+
+
+def _overtaken(request, what):
+    """True for a write that its page gave up waiting for and that arrives after a later one of the same thing:
+    it must not undo that one. Pages number these writes (X-FK-Seq)."""
+    page = _origin(request)
+    seq = request.headers.get("X-FK-Seq", "") if page else ""
+    if not re.fullmatch(r"[0-9]{1,9}", seq):
+        return False
+    newest = _page_writes.pop((page, what), 0)
+    _page_writes[(page, what)] = max(newest, int(seq))
+    while len(_page_writes) > PAGE_WRITES_KEEP:
+        _page_writes.pop(next(iter(_page_writes)))
+    return int(seq) < newest
 
 
 def _sets_changed(request, set_id):
@@ -3525,6 +3546,13 @@ async def api_get_sounds(request):
     return web.json_response(files)
 
 
+_normalize_all_lock = threading.Lock()         # one run at a time: two would write the same files
+
+
+async def api_normalize_all_state(request):
+    return web.json_response({"running": _normalize_all_lock.locked()})
+
+
 async def api_normalize_all_sounds(request):
     """Batch-normalize every mp3 in /data/sounds (FUNK-1).
 
@@ -3539,13 +3567,29 @@ async def api_normalize_all_sounds(request):
     if not _normalize_enabled():
         return web.json_response({"error": "audio_normalize ist deaktiviert"}, status=400)
     try:
-        proc = subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5)
+        proc = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5))
         if proc.returncode != 0:
             return web.json_response({"error": "ffmpeg nicht verfügbar"}, status=500)
     except FileNotFoundError:
         return web.json_response({"error": "ffmpeg nicht installiert"}, status=500)
+    except subprocess.TimeoutExpired:
+        return web.json_response({"error": "ffmpeg antwortet nicht"}, status=500)
+    if not _normalize_all_lock.acquire(blocking=False):
+        return web.json_response({"error": "Das Angleichen läuft schon"}, status=409)
 
     def _run():
+        summary = {"total": 0, "done": 0, "skipped": 0, "failed": 1}
+        try:
+            summary = _normalize_all()
+        except Exception as e:
+            print(f"[norm] batch broke off: {e}", flush=True)
+        finally:
+            _normalize_all_lock.release()      # before the end is told: who asks then hears the same
+        sse_broadcast("normalize_progress", {"status": "complete", **summary})
+        print(f"[norm] batch complete: {summary}", flush=True)
+
+    def _normalize_all():
         import shutil as _sh
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
         files = sorted(f for f in os.listdir(SOUNDS_DIR) if f.lower().endswith(".mp3"))
@@ -3584,11 +3628,14 @@ async def api_normalize_all_sounds(request):
                 except Exception: pass
                 failed += 1
                 sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error"})
-        summary = {"total": total, "done": done, "skipped": skipped, "failed": failed}
-        sse_broadcast("normalize_progress", {"status": "complete", **summary})
-        print(f"[norm] batch complete: {summary}", flush=True)
+        return {"total": total, "done": done, "skipped": skipped, "failed": failed}
 
-    threading.Thread(target=_run, daemon=True).start()
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except RuntimeError as e:
+        _normalize_all_lock.release()
+        print(f"[norm] batch not started: {e}", flush=True)
+        return web.json_response({"error": "Das Angleichen konnte nicht starten"}, status=500)
     return web.json_response({"ok": True, "message": "Normalisierung läuft — siehe SSE normalize_progress."})
 
 
@@ -3815,6 +3862,13 @@ async def api_upload_image(request):
     return web.json_response({"ok": True, "file": name})
 
 
+async def api_stop(request):
+    """Stop what plays on the device (the page's "Alles stoppen", FUNK-130). No key press: whatever the space bar is
+    assigned to, right after a start too, and neither a key to learn nor activity in the quiz, which goes on."""
+    stop_all_sounds()
+    return web.json_response({"ok": True, "quiz": quiz_engine.active})
+
+
 async def api_test_key(request):
     letter = keymap.norm_letter(request.match_info["letter"])
     handle_key(letter, _raw_for_key(letter), virtual=True)
@@ -3952,6 +4006,8 @@ async def api_progress_config(request):
         data = await request.json()
         if not isinstance(data, dict) or "mastery" not in data:
             raise progress.ProgressError("body must be {\"mastery\": n}")
+        if _overtaken(request, "mastery"):
+            return web.json_response(_OVERTAKEN, status=409)
         letter_progress.set_mastery(data["mastery"])
     except ValueError as e:         # ProgressError, and a body that is not JSON
         return web.json_response({"error": str(e)}, status=400)
@@ -3959,6 +4015,8 @@ async def api_progress_config(request):
 
 
 async def api_progress_reset(request):
+    if _overtaken(request, "reset"):                # reset again meanwhile, and played since
+        return web.json_response(_OVERTAKEN, status=409)
     letter_progress.reset()
     print("[progress] reset by the parent page", flush=True)
     return await _progress_saved_snapshot()
@@ -5262,6 +5320,19 @@ def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
     _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
 
 
+def _job_start(job_id, worker, *args):
+    """Run a registered job in a thread of its own; without one it has failed, and nothing waits for it (FUNK-130)."""
+    try:
+        threading.Thread(target=worker, args=(job_id, *args), daemon=True).start()
+        return True
+    except RuntimeError as e:
+        gen_jobs[job_id].update({"status": "error", "error": "Konnte nicht starten. Versuch es gleich nochmal.", "error_code": None,
+                                 "error_detail": str(e)[:300], "finished": time.time()})
+        print(f"[gen] {job_id}: no thread: {e}", flush=True)
+        sse_broadcast("gen_update", gen_jobs[job_id])
+        return False
+
+
 class _TargetError(Exception):
     def __init__(self, status, msg):
         super().__init__(msg)
@@ -5627,9 +5698,46 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
     _job_finished(job_id)
 
 
+def _job_op(data):
+    """The page's own id of this start (FUNK-130) and the id of the job that already has it: (op, job id). A page whose answer got
+    lost finds its job by it ("ops"), and a start sent again starts nothing twice: one id, one job, also one that
+    failed (the page then shows why, and asks with a new id). Raises ValueError."""
+    op = data.get("op")
+    if op is None:
+        return None, None
+    if not isinstance(op, str) or not 6 <= len(op) <= 40:
+        raise ValueError("op must be an id")
+    return op, gen_ops.get(op)
+
+
+def _job_takes(op, job):
+    """This start's id belongs to this job."""
+    if op is None:
+        return
+    job["ops"] = job.get("ops", []) + [op]
+    gen_ops[op] = job["id"]
+    while len(gen_ops) > GEN_OPS_KEEP:
+        gen_ops.pop(next(iter(gen_ops)))
+
+
+def _job_again(job_id):
+    job = gen_jobs.get(job_id)
+    if job is None:                         # long ago: no longer in the activity list
+        return web.json_response({"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken.",
+                                  "error_code": "job_gone"}, status=409)
+    # as it is now: the page may have missed its end
+    return web.json_response({"ok": True, "job_id": job_id, "filename": job.get("filename"), "existing": True, "job": job})
+
+
 async def api_generate_image(request):
     """Start async image generation — returns job ID immediately."""
     data = await request.json()
+    try:
+        op, again = _job_op(data)
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    if again is not None:
+        return _job_again(again)
     word = data.get("word", "")
     description = data.get("description", word)
     prompt = data.get("prompt", _get_image_prompt().format(description=description))
@@ -5646,9 +5754,10 @@ async def api_generate_image(request):
     job_id = f"img_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "image", "kind": "IMG", "word": word, "filename": filename,
                    "status": "queued", "started": time.time(), "target": target})
+    _job_takes(op, gen_jobs[job_id])
     sse_broadcast("gen_update", gen_jobs[job_id])
-    import threading
-    threading.Thread(target=_gen_image_worker, args=(job_id, word, prompt, filename, model), daemon=True).start()
+    if not _job_start(job_id, _gen_image_worker, word, prompt, filename, model):
+        return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
 
@@ -5781,6 +5890,12 @@ async def api_generate_track(request):
     Returns {ok, job_id, filename} — generation runs in background, listen to SSE.
     """
     data = await request.json()
+    try:
+        op, again = _job_op(data)
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    if again is not None:
+        return _job_again(again)
     kind = (data.get("kind") or "").upper()
     if kind not in TRACK_KINDS:
         return web.json_response({"error": f"Unbekannte Art: {kind!r}"}, status=400)
@@ -5806,7 +5921,8 @@ async def api_generate_track(request):
         running = next((j for j in _slot_jobs(target["set_id"], target["letter"], target["entry_id"], kind)
                         if j.get("text") == want), None)
         if running is not None:
-            return web.json_response({"ok": True, "job_id": running["id"], "filename": running.get("filename"), "existing": True})
+            _job_takes(op, running)
+            return _job_again(running["id"])
     filename = _claim_media_name(data.get("filename"), base, "mp3", SOUND_DIRS)
     if not filename:
         return web.json_response({"error": "invalid filename"}, status=400)
@@ -5819,8 +5935,10 @@ async def api_generate_track(request):
         job_id = f"trk_{uuid.uuid4().hex[:8]}"
         _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
                        "status": "queued", "started": time.time(), "target": target, "text": want})
+        _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
-        threading.Thread(target=_gen_sound_worker, args=(job_id, word, prompt, duration, filename), daemon=True).start()
+        if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename):
+            return _job_again(job_id)               # with what went wrong
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     if meta["generator"] == "tts":
@@ -5840,8 +5958,10 @@ async def api_generate_track(request):
         job_id = f"trk_{uuid.uuid4().hex[:8]}"
         _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
                        "status": "queued", "started": time.time(), "target": target, "text": want})
+        _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
-        threading.Thread(target=_gen_tts_worker, args=(job_id, text, profile, filename), daemon=True).start()
+        if not _job_start(job_id, _gen_tts_worker, text, profile, filename):
+            return _job_again(job_id)               # with what went wrong
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     return web.json_response({"error": f"Generator nicht implementiert: {meta['generator']}"}, status=500)
@@ -5881,6 +6001,8 @@ async def api_patch_voice_language(request):
         return web.json_response({"error": "Ungültige Anfrage"}, status=400)
     if not isinstance(data, dict):
         return web.json_response({"error": "Ungültige Anfrage"}, status=400)
+    if _overtaken(request, "voice " + code):
+        return web.json_response(_OVERTAKEN, status=409)
     vl = settings.get("voice_languages") or {}          # read after the await: another save may have landed
     if code not in vl:
         return web.json_response({"error": "Unbekannte Sprache"}, status=404)
@@ -6529,9 +6651,15 @@ async def api_fill_start(request):
 
 async def api_fill_stop(request):
     """Stop the running fill after the word it is on (that word still lands). A run waiting on its first
-    word stops at once; that word stays in the library."""
+    word stops at once; that word stays in the library. Body (optional) {run_id}: only that run, so a request
+    that arrives late never stops a later one (FUNK-130)."""
+    try:
+        data = await request.json()
+    except Exception:
+        data = None
+    only = data.get("run_id") if isinstance(data, dict) else None
     run = fill_run
-    if run is not None and run["status"] == "running":
+    if run is not None and run["status"] == "running" and only in (None, run["id"]):
         changed = not run["stopping"]
         run["stopping"] = True
         fut = run.get("_decide")
@@ -6680,8 +6808,10 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                 data=payload,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                d = json.load(resp)
+            def ask(req=req):                                      # off the event loop: everything else goes on (FUNK-130)
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return json.load(resp)
+            d = await asyncio.get_running_loop().run_in_executor(None, ask)
             cost = _or_cost(d)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
@@ -7189,10 +7319,12 @@ def create_app():
     app.router.add_get("/api/sounds", api_get_sounds)
     app.router.add_post("/api/sounds/upload", api_upload_sound)
     app.router.add_post("/api/sounds/normalize-all", api_normalize_all_sounds)
+    app.router.add_get("/api/sounds/normalize-all", api_normalize_all_state)
     app.router.add_get("/api/images", api_get_images)
     app.router.add_post("/api/images/upload", api_upload_image)
     # Test
     app.router.add_post("/api/test/{letter}", api_test_key)
+    app.router.add_post("/api/stop", api_stop)
     app.router.add_get("/api/layout/{name}", api_get_layout)
     app.router.add_get("/api/keymap", api_get_keymap)
     app.router.add_post("/api/keymap-suggestions", api_apply_suggestions)

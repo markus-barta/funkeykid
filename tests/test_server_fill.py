@@ -260,7 +260,8 @@ def test_the_editor_asking_for_a_slot_a_run_fills_gets_that_job(st, monkeypatch)
     server.gen_jobs["trk_run1"] = {"id": "trk_run1", "status": "generating", "batch": "fill_1", "text": "Ball",
                                    "filename": "b_ball_de.mp3", "kind": "DE", "target": dict(target, kind="DE")}
     status, body = track(st, {"kind": "DE", "word": "Ball", "slug_prefix": "b", "target": target})
-    assert status == 200 and body == {"ok": True, "job_id": "trk_run1", "filename": "b_ball_de.mp3", "existing": True}
+    assert status == 200 and body.pop("job")["status"] == "generating"          # as it is now (FUNK-130)
+    assert body == {"ok": True, "job_id": "trk_run1", "filename": "b_ball_de.mp3", "existing": True}
     assert started == [] and len(server.gen_jobs) == 1
     # another text is what the parent asked for: its own job
     status, body = track(st, {"kind": "DE", "word": "Ball", "prompt": "Bällchen", "slug_prefix": "b", "target": target})
@@ -280,6 +281,7 @@ def test_a_repeated_request_finds_its_job_behind_another(st, monkeypatch):
                                    "filename": "b_ball_de.mp3", "kind": "DE", "target": dict(target, kind="DE")}
     _, first = track(st, {"kind": "DE", "word": "Ball", "prompt": "Bällchen", "slug_prefix": "b", "target": target})
     _, again = track(st, {"kind": "DE", "word": "Ball", "prompt": "Bällchen", "slug_prefix": "b", "target": target})
+    assert again.pop("job")["id"] == first["job_id"]
     assert again == {"ok": True, "job_id": first["job_id"], "filename": first["filename"], "existing": True}
     assert len(started) == 1
 

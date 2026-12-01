@@ -3602,7 +3602,7 @@ function funkeykid() {
       if (d.config !== undefined && this._quizEdits === 0) this.quiz.config = d.config;
       return wasActive && !this.quiz.active;
     },
-    async _quizRequest(method, url, body) {
+    async _quizRequest(method, url, body, quiet = false) {
       const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-FK-Client': FK_CLIENT }, signal: AbortSignal.timeout(15000),
                                      body: body === undefined ? undefined : JSON.stringify(body) });
       const data = await res.json().catch((err) => { if (err?.name === 'TimeoutError') throw err; return {}; });
@@ -3610,12 +3610,12 @@ function funkeykid() {
       if (ok) { this._quizInstall(data); this.quizOk = true; }
       const error = res.ok ? (ok ? '' : 'keine gültige Antwort') : data.error || 'Fehler ' + res.status;
       this.quizErr = this.quizOk ? '' : error;                        // without data the page says it (FUNK-109)
-      if (error && this.quizOk) this.showToast('Quiz: ' + error, 'error');
+      if (error && this.quizOk && !quiet) this.showToast('Quiz: ' + error, 'error');
       return res.ok && ok;
     },
-    loadQuiz() {
+    loadQuiz(quiet = false) {
       return this.quizQueue(async () => {
-        try { return await this._quizRequest('GET', '/api/quiz'); }
+        try { return await this._quizRequest('GET', '/api/quiz', undefined, quiet); }
         catch (err) { this.quizErr = this._netErr(err); if (this.quizOk) throw err; return false; }
       });
     },
@@ -3690,13 +3690,13 @@ function funkeykid() {
       if (this._progEdits > 0) this.prog.mastery = mastery;
     },
     // false on any failure, also when the server cannot be reached: callers then recover
-    async _progRequest(method, url, body) {
+    async _progRequest(method, url, body, quiet = false) {
       const r = await this._call(url, { method, json: body, headers: method === 'GET' ? {} : this._seq() }, { ok: d => typeof d.rev === 'number' });
       if (r.ok) { this._progInstall(r.d); return true; }
-      this.showToast('Fortschritt' + (r.answered || method === 'GET' ? ': ' : ', nicht bestätigt: ') + r.error, 'error');
+      if (!quiet) this.showToast('Fortschritt' + (r.answered || method === 'GET' ? ': ' : ', nicht bestätigt: ') + r.error, 'error');
       return false;
     },
-    loadProgress() { return this.progQueue(() => this._progRequest('GET', '/api/progress')); },
+    loadProgress(quiet = false) { return this.progQueue(() => this._progRequest('GET', '/api/progress', undefined, quiet)); },
     progSetMastery(n) {
       this.prog.mastery = n;                               // shown at once
       this._progEdits++;
@@ -5086,13 +5086,14 @@ function funkeykid() {
     // ══ Stimmen neu erzeugen + erstes Wort zum Anhören (FUNK-87) ══
     async loadOutdated() {
       const setId = this.activeSetId;
-      if (!setId) return;
+      if (!setId) return true;
       const seq = ++this._outdatedSeq;
       try {
         const res = await fetch('/api/voices/outdated?set_id=' + encodeURIComponent(setId), { signal: AbortSignal.timeout(15000) });
         const d = await res.json();
         if (seq === this._outdatedSeq && res.ok) this.outdated = d;
-      } catch { /* the button just stays as it was */ }
+        return res.ok || res.status === 404 || seq !== this._outdatedSeq;
+      } catch { return seq !== this._outdatedSeq; }      // the button just stays as it was
     },
     redoOfferInBar() {
       const o = this.outdated;
@@ -5224,16 +5225,18 @@ function funkeykid() {
     async loadFill() {
       try {
         const d = await this._getJson('/api/fill', x => this._isObj(x));
-        if (!d || typeof d.seq !== 'number' || d.seq < this._fillSeq) return;
+        if (!d || typeof d.seq !== 'number') return false;
+        if (d.seq < this._fillSeq) return true;
         if (!d.run && this.fill && this.fill.status === 'running') {   // a run only vanishes in a restart
           this._fillSeq = d.seq;
           this.fill = Object.assign({}, this.fill, { status: 'error', stopping: false, current: '', current_letter: '',
             error: 'Unterbrochen: funkeykid wurde neu gestartet. „Weiter“ erzeugt nur, was noch fehlt.' });
           this._refreshLists(); this._scheduleSetReload();
-          return;
+          return true;
         }
         this._fillInstall(d.run, d.seq);
-      } catch {}
+        return true;
+      } catch { return false; }              // not read (FUNK-142: a new connection tries again)
     },
     // queued behind the editor's writes: a word renamed a moment ago is on the server before the run reads it
     fillStart(mode) {
@@ -6443,7 +6446,8 @@ function funkeykid() {
       try {
         this.vlangs = await this._getJson('/api/voice-languages', d => this._okVoices(d));
         this.vlangsError = '';
-      } catch (err) { this.vlangsError = this._netErr(err); }
+        return true;
+      } catch (err) { this.vlangsError = this._netErr(err); return false; }
     },
     voiceNameFor(kind) {
       const l = (this.vlangs.languages || []).find(x => x.kind === kind);
@@ -6915,8 +6919,17 @@ function funkeykid() {
         this._esAt = Date.now();
         this._esTold = this._esPinged = false;      // whether this one tells its status, and whether its server pings
         this._favGen++;                      // FUNK-117: what was asked before may come from the server before a restart
-        this.loadQuiz(); this.loadProgress(); if (this.tab === 'overview') this.loadDashboard();
-        this.loadCosts();                    // FUNK-52: another page may have spent meanwhile
+        // FUNK-142: one that fails is tried again while this connection counts; the others below try again by themselves
+        const mine = opened;
+        const read = async (fn, wait = 2000) => {
+          let ok = false;
+          try { ok = await fn(wait > 2000); } catch {}
+          if (!ok) setTimeout(() => { if (this._es === es && opened === mine) read(fn, Math.min(wait * 2, 30000)); }, wait);
+        };
+        read(again => this.loadQuiz(again));
+        read(again => this.loadProgress(again));
+        read(async () => { if (this.tab === 'overview') await this.loadDashboard(); return this.tab !== 'overview' || !this.dashError; });
+        read(() => this.loadCosts());        // FUNK-52: another page may have spent meanwhile
         this.loadFavs();                     // FUNK-117
         this._kbFollowSoon();                // FUNK-128: a key or a keyboard may have changed meanwhile
         // FUNK-72: job ends and letter changes may have been missed while disconnected
@@ -6924,11 +6937,11 @@ function funkeykid() {
         if (this.ed && !this.ed.loading) this._edRefreshSoon();
         if (this._esAgain) this._setMoved();           // reconnected: maybe another set, other settings by now (FUNK-117)
         else { this._scheduleSetReload(); this._setReload(); this._listSoon(); }      // what came between the load and now was not told (FUNK-120)
-        this.loadFill();                     // FUNK-75: a fill run's steps may have been missed, or the server restarted
-        this.loadVoiceLangs(); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
+        read(() => this.loadFill());         // FUNK-75: a fill run's steps may have been missed, or the server restarted
+        read(() => this.loadVoiceLangs()); read(() => this.loadOutdated());   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
         this._normAllRead();                 // FUNK-130: its end may have come while no event did
-        if (this.tab === 'ailog') this.loadAiLog();       // FUNK-142
+        read(() => this.tab !== 'ailog' || this.loadAiLog());       // FUNK-142
         this._esAgain = true;
       };
       es.addEventListener('status', (e) => {
@@ -7442,7 +7455,8 @@ function funkeykid() {
       try {
         const d = await this._getJson('/api/ai-costs', d => this._okCosts(d));
         if (seq === this._costsSeq) { this.costs = d; this.costsErr = ''; }
-      } catch (err) { if (seq === this._costsSeq) this.costsErr = this._netErr(err); }
+      } catch (err) { if (seq === this._costsSeq) { this.costsErr = this._netErr(err); return false; } }
+      return true;
     },
     // What counts, in its field. Not while it is being edited or saved; after a refusal even then.
     costShow(input, key, always = false) {
@@ -7539,11 +7553,12 @@ function funkeykid() {
       try {
         const list = [];
         for (const e of await this._getJson('/api/ai-log', Array.isArray)) this._aiLogAdd(list, e);
-        if (n !== this._aiLogN) return;        // a later one is on its way
+        if (n !== this._aiLogN) return true;   // a later one is on its way
         for (const e of added) if (!list.some(x => x.k.startsWith(this._aiLogKey(e)))) this._aiLogAdd(list, e);
         if (list.length > 200) list.length = 200;
         this.aiLogEntries = list;
-      } catch {}
+        return true;
+      } catch { return n !== this._aiLogN; }
       finally { if (n === this._aiLogN) this._aiLogNew = null; }
     },
     // A request keeps its row (FUNK-125): its key is its time and what it says, not its place in the list. Requests

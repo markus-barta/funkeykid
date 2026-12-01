@@ -4221,7 +4221,7 @@ function funkeykid() {
       });
     },
     // ── FUNK-135: a key's sound ──
-    kmGenOpen: false, kmGenText: '', kmGens: {}, _kmGenFor: '', _jobsTick: 0, _kmUpFor: null,
+    kmGenOpen: false, kmGenText: '', kmGens: {}, _kmGenFor: '', _jobsTick: 0, _jobsRead: 0, _jobTold: {}, _kmUpFor: null,
     kmGenIdeas: { cut: 'Eine Schere schneidet Papier: schnipp, schnapp', copy: 'Ein Kopierer summt und wirft ein Blatt aus',
                   paste: 'Klebeband wird von der Rolle abgezogen', globe: 'Zauberhaftes Glitzern, wie ein Flug um die Welt',
                   search: 'Eine Lupe sucht: geheimnisvolles Huschen, dann ein helles Ping', screen: 'Ein alter Fernseher geht an: plopp und Rauschen' },
@@ -6716,6 +6716,8 @@ function funkeykid() {
         const boot = res.headers.get('X-FK-Boot') || '';
         const list = await res.json();
         if (!res.ok || !Array.isArray(list)) throw new Error('keine gültige Antwort');
+        if (asked < this._jobsRead) return;      // one that started later is shown already (FUNK-142)
+        this._jobsRead = asked;
         const restarted = !!(this._jobsBoot && boot && boot !== this._jobsBoot);
         if (boot) this._jobsBoot = boot;
         const ended = j => j && (j.status === 'done' || j.status === 'error');
@@ -6723,6 +6725,7 @@ function funkeykid() {
         for (const j of list || []) {
           if (!j || !j.id) continue;
           const had = merged[j.id];
+          if (had && this._jobTold[j.id] > asked) continue;      // an event told it meanwhile
           if (!had || ended(j) || !ended(had)) merged[j.id] = j;   // a job only moves toward its end
           const review = j.target && j.status === 'done' && j.applied === false;   // a replacement nobody reviewed
           if (initial && ended(j) && !had && !review) hidden[j.id] = true;        // finished before this page: not news
@@ -6869,7 +6872,7 @@ function funkeykid() {
     // looks at holds one: it is closed the moment the page is hidden (a frozen tab could not do it later). The server
     // pings every 15 s: silence means the connection is dead (asleep, another Wi-Fi), not that nothing happens.
     // Every new connection reads what the page may have missed.
-    _es: null, _esAt: 0, _esTold: false, _esPinged: false, _esBusy: false, _esAgain: false,
+    _es: null, _esAt: 0, _esTold: false, _esPinged: false, _esProbe: null, _esAgain: false,
     _esStart() {
       const look = () => this._esLook();
       document.addEventListener('visibilitychange', look);
@@ -6880,9 +6883,9 @@ function funkeykid() {
       else this._esAgain = true;             // opened in the background: much may change before it is looked at
     },
     _esLook() {
+      if (document.visibilityState !== 'visible') { this._esDrop(); return; }
+      if (this._esProbe) return;             // at it
       const es = this._es;
-      if (document.visibilityState !== 'visible') { if (es) this._esDrop(); return; }
-      if (this._esBusy) return;
       // given up by the browser; not there yet, or open but without its first status; alive as long as it pings (an older server does not)
       const wait = !es ? 0 : es.readyState === 2 ? 3000 : es.readyState === 0 || !this._esTold ? 20000 : this._esPinged ? 45000 : Infinity;
       if (!es || Math.abs(Date.now() - this._esAt) > wait) this._esRenew();
@@ -6890,14 +6893,18 @@ function funkeykid() {
     _esDrop() {
       if (this._es) { this._es.close(); this._esAgain = true; }      // also one that never opened: from here on events are missed
       this._es = null;
+      if (this._esProbe) this._esProbe.abort();
+      this._esProbe = null;
       this._kbWas = null;                    // whether the keyboard came or went meanwhile is not news any more
     },
     async _esRenew() {
-      this._esBusy = true;
       this._esDrop();
       // the browser's idle connections are probably as dead: short requests use them up, so the real ones need not wait for them
-      await Promise.allSettled([1, 2, 3, 4, 5, 6].map(n => fetch('/api/version?live=' + n, { cache: 'no-store', signal: AbortSignal.timeout(2500) }).then(r => r.text())));
-      this._esBusy = false;
+      const probe = this._esProbe = new AbortController(), late = setTimeout(() => probe.abort(), 2500);
+      await Promise.allSettled([1, 2, 3, 4, 5, 6].map(n => fetch('/api/version?live=' + n, { cache: 'no-store', signal: probe.signal }).then(r => r.text())));
+      clearTimeout(late);
+      if (this._esProbe !== probe) return;   // hidden meanwhile
+      this._esProbe = null;
       if (document.visibilityState === 'visible') this.connectSSE();
     },
 
@@ -7022,6 +7029,7 @@ function funkeykid() {
       es.addEventListener('gen_update', (e) => {
         const d = JSON.parse(e.data);
         this.genJobs = Object.assign({}, this.genJobs, { [d.id]: d });
+        this._jobTold[d.id] = ++this._jobsTick;
         if (!this.jobSeen[d.id]) this.jobSeen[d.id] = Date.now();
         // FUNK-72: a job the entry editor started goes to its slot (by job id, never by word);
         // the activity list shows it, no toast

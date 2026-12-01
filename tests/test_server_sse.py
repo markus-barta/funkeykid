@@ -46,20 +46,20 @@ def with_client(fn):
     return asyncio.run(go())
 
 
-def test_a_new_connection_hears_the_status_and_that_this_server_pings(monkeypatch):
+def test_a_new_connection_hears_that_this_server_pings_and_then_the_status(monkeypatch):
     monkeypatch.setattr(server, "SSE_PING_SECONDS", 60)
 
     async def fn(c):
         async with c.get("/api/events") as r:
             return r.content_type, [(await event(r))[0] for _ in range(2)]
-    assert with_client(fn) == ("text/event-stream", ["status", "ping"])
+    assert with_client(fn) == ("text/event-stream", ["ping", "status"])
 
 
 def test_pings_go_on_although_nothing_happens():
     async def fn(c):
         async with c.get("/api/events") as a, c.get("/api/events") as b:
             return [(await event(x))[0] for x in (a, b) for _ in range(5)]
-    assert with_client(fn) == ["status", "ping", "ping", "ping", "ping"] * 2
+    assert with_client(fn) == ["ping", "status", "ping", "ping", "ping"] * 2
 
 
 def test_events_come_between_the_pings_in_their_order(monkeypatch):

@@ -2385,7 +2385,8 @@ async def api_sse(request):
     status = _keyboard_status()
     status["volume"] = current_volume
     status["mqtt_connected"] = display._mqtt_connected if display else False
-    await resp.write(f"event: status\ndata: {json.dumps(status)}\n\n{SSE_PING}".encode())   # the ping: this server sends them
+    # the ping first: a page that has the status knows whether this server pings, whatever comes after it
+    await resp.write(f"{SSE_PING}event: status\ndata: {json.dumps(status)}\n\n".encode())
 
     try:
         while True:

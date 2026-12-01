@@ -6882,7 +6882,7 @@ function funkeykid() {
     // looks at holds one: it is closed the moment the page is hidden (a frozen tab could not do it later). The server
     // pings every 15 s: silence means the connection is dead (asleep, another Wi-Fi), not that nothing happens.
     // Every new connection reads what the page may have missed.
-    _es: null, _esAt: 0, _esTold: false, _esPinged: false, _esProbe: null, _esAgain: false,
+    _es: null, _esAt: 0, _esTold: false, _esPinged: false, _esProbe: null, _esAgain: false, _esDropAt: 0,
     _esStart() {
       const look = () => this._esLook();
       document.addEventListener('visibilitychange', look);
@@ -6906,6 +6906,7 @@ function funkeykid() {
       if (this._esProbe) this._esProbe.abort();
       this._esProbe = null;
       this._kbWas = null;                    // whether the keyboard came or went meanwhile is not news any more
+      this._esDropAt = performance.now();
     },
     async _esRenew() {
       this._esDrop();
@@ -7290,6 +7291,7 @@ function funkeykid() {
         const r = await fetch('/api/status', { signal: AbortSignal.timeout(5000) });
         if (!r.ok) throw new Error('Fehler ' + r.status);
         const st = await r.json();
+        if (asked < this._esDropAt) return;    // from before the page was hidden or cut off: no news either (FUNK-142)
         this.kbApply(st, asked);
         this.kbFails = 0;
         this.updateAgo();

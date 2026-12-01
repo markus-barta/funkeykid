@@ -552,10 +552,10 @@ def valid_code(code):
 
 def _norm_key(key):
     if not isinstance(key, dict):
-        raise ProfileError("a key must be an object")
+        raise ProfileError("Eine Taste ist unlesbar")
     slot = key.get("slot")
     if not isinstance(slot, str) or not _SLOT.fullmatch(slot):
-        raise ProfileError(f"invalid key slot {slot!r}")
+        raise ProfileError("Eine Taste hat keine gültige Kennung")
     out = {"slot": slot, "code": valid_code(key.get("code", "")),
            "label": _text(key.get("label"), LEGEND_MAX["label"], "Beschriftung"),
            "name": _text(key.get("name"), NAME_MAX, "Name")}
@@ -564,23 +564,23 @@ def _norm_key(key):
             out[f] = _text(key[f], LEGEND_MAX[f], {"shift": "Oben links", "altgr": "Unten links", "fn": "Rot"}.get(f, f))
     if key.get("icon"):
         if key["icon"] not in ICONS:
-            raise ProfileError(f"icon must be one of {', '.join(ICONS)}")
+            raise ProfileError("Dieses Symbol gibt es nicht")
         out["icon"] = key["icon"]
     if "w" in key:
         out["w"] = _num(key["w"], W_RANGE, "Breite")
     if "h" in key:
-        out["h"] = _num(key["h"], H_RANGE, "height")
+        out["h"] = _num(key["h"], H_RANGE, "Höhe")
     if "dy" in key:
-        out["dy"] = _num(key["dy"], DY_RANGE, "offset")
+        out["dy"] = _num(key["dy"], DY_RANGE, "Versatz")
     if key.get("guess"):
         out["guess"] = True
     if key.get("suggest") is not None:
         try:
             sug = keymap.validate(key["suggest"])
         except keymap.KeymapError as e:
-            raise ProfileError(f"invalid suggestion: {e}") from None
+            raise ProfileError(f"Vorschlag: {e}") from None
         if sug["action"] not in SUGGEST_ACTIONS:
-            raise ProfileError("a suggestion must be a function, a letter or nothing")
+            raise ProfileError("Vorschlag: nur eine Funktion, ein Buchstabe oder nichts")
         out["suggest"] = sug
     also = _norm_also(key.get("also"), out["code"])
     if also:
@@ -592,11 +592,11 @@ def _norm_also(also, code):
     if also is None:
         return []
     if not isinstance(also, list) or len(also) > MAX_ALSO:
-        raise ProfileError(f"further codes must be a list of at most {MAX_ALSO} key ids")
+        raise ProfileError(f"Eine Taste kann höchstens {MAX_ALSO} weitere Codes haben")
     out = []
     for kid in also:
         if not isinstance(kid, str) or not kid or kid in SHIFT_CODES:
-            raise ProfileError(f"invalid further key code {kid!r}")
+            raise ProfileError("Ein weiterer Code einer Taste ist kein Tastencode")
         valid_code(kid)
         if kid != code and kid not in out:
             out.append(kid)
@@ -606,54 +606,54 @@ def _norm_also(also, code):
 def validate(profile):
     """Normalize a custom profile (only known fields survive); raise ProfileError if invalid."""
     if not isinstance(profile, dict):
-        raise ProfileError("a profile must be an object")
+        raise ProfileError("Das ist keine Tastatur")
     pid = profile.get("id")
     if not isinstance(pid, str) or not _CUSTOM_ID.fullmatch(pid):
-        raise ProfileError(f"invalid custom profile id {pid!r}")
+        raise ProfileError("Die Tastatur hat keine gültige Kennung")
     name = _text(profile.get("name"), PROFILE_NAME_MAX, "Name").strip()
     if not name:
         raise ProfileError("Die Tastatur braucht einen Namen")
     rows = profile.get("rows")
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
-        raise ProfileError(f"a profile needs 1..{MAX_ROWS} rows")
+        raise ProfileError(f"Eine Tastatur braucht 1 bis {MAX_ROWS} Reihen")
     out_rows, slots = [], set()
 
     def key(k):
         nk = _norm_key(k)
         if nk["slot"] in slots:
-            raise ProfileError(f"duplicate key slot {nk['slot']!r}")
+            raise ProfileError("Zwei Tasten haben dieselbe Kennung")
         slots.add(nk["slot"])
         return nk
 
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("keys"), list):
-            raise ProfileError("a row must be an object with a key list")
+            raise ProfileError("Eine Reihe der Tastatur ist unlesbar")
         out = {"keys": []}
         if "h" in row:
-            out["h"] = _num(row["h"], H_RANGE, "row height")
+            out["h"] = _num(row["h"], H_RANGE, "Höhe einer Reihe")
         if "before" in row:
-            out["before"] = _num(row["before"], DY_RANGE, "row spacing")
+            out["before"] = _num(row["before"], DY_RANGE, "Abstand einer Reihe")
         for item in row["keys"]:
             if isinstance(item, dict) and "gap" in item:
-                out["keys"].append({"gap": _num(item["gap"], GAP_RANGE, "gap")})
+                out["keys"].append({"gap": _num(item["gap"], GAP_RANGE, "Lücke")})
             elif isinstance(item, dict) and "stack" in item:
                 stack = item["stack"]
                 if not isinstance(stack, list) or not 2 <= len(stack) <= 3:
-                    raise ProfileError("a stack holds 2 or 3 keys")
+                    raise ProfileError("Übereinander gehen nur 2 oder 3 Tasten")
                 out["keys"].append({"stack": [key(k) for k in stack],
                                     "w": _num(item.get("w", 1.0), W_RANGE, "Breite")})
             else:
                 out["keys"].append(key(item))
         out_rows.append(out)
     if not slots or len(slots) > MAX_KEYS:
-        raise ProfileError(f"a profile needs 1..{MAX_KEYS} keys")
+        raise ProfileError(f"Eine Tastatur braucht 1 bis {MAX_KEYS} Tasten")
     base = profile.get("base", "")
     rev = profile.get("rev", 0)
     return {"id": pid, "name": name, "kind": "custom",
             "rev": rev if isinstance(rev, int) and not isinstance(rev, bool) and rev >= 0 else 0,
             "base": base if isinstance(base, str) and len(base) <= 60 else "",
-            "note": _text(profile.get("note"), NOTE_MAX, "note"),
-            "hint": _text(profile.get("hint"), NOTE_MAX, "hint"),
+            "note": _text(profile.get("note"), NOTE_MAX, "Notiz"),
+            "hint": _text(profile.get("hint"), NOTE_MAX, "Hinweis"),
             "rows": out_rows}
 
 
@@ -727,10 +727,10 @@ def rename(profile, name=None, note=None):
 def edit_key(profile, slot, patch):
     """Change a key's legends, code, icon or width; a new code is no longer a guess."""
     if not isinstance(patch, dict) or not patch:
-        raise ProfileError("nothing to change")
+        raise ProfileError("Es gibt nichts zu ändern")
     unknown = set(patch) - set(EDITABLE)
     if unknown:
-        raise ProfileError(f"cannot edit {', '.join(sorted(unknown))}")
+        raise ProfileError("Das lässt sich an einer Taste nicht ändern. Bitte die Seite neu laden.")
     out = _next_rev(profile)
     for key in iter_keys(out):
         if key["slot"] == slot:
@@ -740,7 +740,7 @@ def edit_key(profile, slot, patch):
     in_stack = any(slot in [k["slot"] for k in item["stack"]]
                    for row in out["rows"] for item in row["keys"] if "stack" in item)
     if "w" in patch and in_stack:
-        raise ProfileError("keys in a stack share the stack's width")
+        raise ProfileError("Tasten übereinander haben eine gemeinsame Breite")
     if "code" in patch and patch["code"] != key.get("code"):
         key.pop("guess", None)
         key.pop("also", None)               # the user says what it sends
@@ -784,7 +784,7 @@ def import_bundle(bundle, pid, name=None):
     prof = validate(prof)
     entries = bundle.get("keymap") or {}
     if not isinstance(entries, dict) or len(entries) > MAX_IMPORT_KEYMAP:
-        raise ProfileError(f"the key map must be an object with at most {MAX_IMPORT_KEYMAP} entries")
+        raise ProfileError(f"Die Belegung in der Datei ist unlesbar oder zu groß (höchstens {MAX_IMPORT_KEYMAP} Tasten)")
     out = {}
     for kid, action in entries.items():
         try:

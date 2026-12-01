@@ -704,6 +704,44 @@ class _SaveUncertain(Exception):
     """The save reported an error, and settings.json may hold the new settings."""
 
 
+class _Refused(ValueError):
+    """What the server does not take. The text is for the parent: German, what is wrong or what to do (FUNK-131)."""
+
+
+_BAD_REQUEST = "Ungültige Anfrage. Bitte die Seite neu laden."
+
+
+class _BadRequest(_Refused):
+    """What no page of this version sends: the parent reads what to do, "detail" is for whoever wrote the request."""
+
+    def __init__(self, detail):
+        super().__init__(_BAD_REQUEST)
+        self.detail = detail
+
+
+# Their texts are written for the parent. Every other ValueError is Python's own (a body that is not JSON).
+_REFUSALS = (_Refused, keymap.KeymapError, profiles.ProfileError, progress.ProgressError, quiz.QuizError, setbundle.BundleError)
+
+
+def _refused(e):
+    """The answer to a request that was refused with e (400)."""
+    if not isinstance(e, _REFUSALS):
+        e = _BadRequest(str(e)[:200])
+    return web.json_response({"error": str(e), **({"detail": e.detail} if isinstance(e, _BadRequest) else {})}, status=400)
+
+
+def _bad_request(detail):
+    return _refused(_BadRequest(detail))
+
+
+_NO_WORD = {"error": "Das Wort gibt es nicht mehr", "error_code": "entry_gone"}      # the page goes by the code
+_NO_SET = {"error": "Das Set gibt es nicht mehr"}
+
+
+def _no_key(provider):
+    return f"Für {provider} ist kein Schlüssel hinterlegt. Mehr unter KI & Dienste."
+
+
 _SAVE_FAILED = {"error": "Die Einstellungen konnten nicht gespeichert werden; nichts wurde geändert"}
 _SAVE_UNCERTAIN = {"error": "Das Speichern meldete einen Fehler und ließ sich nicht zurücknehmen; die Änderung gilt jetzt. Bitte prüfen."}
 
@@ -769,13 +807,15 @@ def _save_ids():
 
 @web.middleware
 async def _save_errors(request, handler):
-    """A change that could not be saved answers 500 with the reason (FUNK-111)."""
+    """A change that could not be saved answers 500 with the reason (FUNK-111); a body nobody can read, 400."""
     try:
         return await handler(request)
     except _SaveFailed:
         return web.json_response(_SAVE_FAILED, status=500)
     except _SaveUncertain:
         return web.json_response(_SAVE_UNCERTAIN, status=500)
+    except _Refused as e:
+        return _refused(e)
 
 
 def _settings_bytes():
@@ -1974,7 +2014,7 @@ async def api_put_favorite(request):
             raise ValueError
         op, undo = _fav_op(data.get("op")), _fav_op(data.get("undo"))
     except ValueError:
-        return web.json_response({"error": "letter, id und on erwartet"}, status=400)
+        return _bad_request("letter, id and on expected")
     fav = {"set": set_id, "letter": keymap.norm_letter(data["letter"]), "id": data["id"], "entry_index": 0}
     key, on = _fav_key(fav), data["on"]
     with _settings_write_lock:
@@ -1993,10 +2033,10 @@ async def api_put_favorite(request):
             elif done["changed"] and on:
                 cfg = settings.get("sets", {}).get(set_id)
                 if not isinstance(cfg, dict):
-                    return web.json_response({"error": "Dieses Set gibt es nicht mehr"}, status=404)
+                    return web.json_response(_NO_SET, status=404)
                 word = _fav_word(cfg, fav)
                 if not word:
-                    return web.json_response({"error": "entry not found"}, status=404)
+                    return web.json_response(_NO_WORD, status=404)
                 if len(_favorites_there(set_id, cfg)) >= FAVORITES_MAX:
                     return web.json_response({"error": f"Es gibt schon {FAVORITES_MAX} Favoriten. Nimm zuerst einen weg."}, status=409)
                 fav["entry_index"] = sum(1 for i, _, e_on in _entries(fav["letter"], cfg) if e_on and i < word[0])
@@ -2085,7 +2125,7 @@ async def api_get_status(request):
 
 async def api_get_diagnostics(request):
     """Detailed keyboard + BT diagnostics for troubleshooting."""
-    diag = keyboard.get_diagnostics() if keyboard else {"error": "no keyboard listener"}
+    diag = keyboard.get_diagnostics() if keyboard else {"error": "Kein Tastatur-Dienst"}
     diag = dict(diag)
     km = _active_keymap()
     seen = [kid for kid, _, _ in _seen_unassigned(km)]
@@ -2114,7 +2154,7 @@ PROMPT_MAX = 8000
 def _setting_number(label, low, high, whole=False):
     def check(v):
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
-            raise ValueError(f"{label}: Zahl von {low} bis {high} erwartet")
+            raise _Refused(f"{label}: Zahl von {low} bis {high} erwartet")
         return int(v) if whole else v
     return check
 
@@ -2122,7 +2162,7 @@ def _setting_number(label, low, high, whole=False):
 def _setting_bool(label):
     def check(v):
         if not isinstance(v, bool):
-            raise ValueError(f"{label}: an oder aus erwartet")
+            raise _Refused(f"{label}: an oder aus erwartet")
         return v
     return check
 
@@ -2132,7 +2172,7 @@ def _setting_text(label, limit):
         if v is None:
             return ""
         if not isinstance(v, str) or len(v) > limit:
-            raise ValueError(f"{label}: Text mit höchstens {limit} Zeichen erwartet")
+            raise _Refused(f"{label}: Text mit höchstens {limit} Zeichen erwartet")
         return v
     return check
 
@@ -2140,7 +2180,7 @@ def _setting_text(label, limit):
 def _setting_object(label):
     def check(v):
         if not isinstance(v, dict):
-            raise ValueError(f"{label}: Objekt erwartet")
+            raise _BadRequest(f"{label}: object expected")
         return v
     return check
 
@@ -2148,7 +2188,7 @@ def _setting_object(label):
 def _setting_prompts(v):
     """The prompt fields that are sent, others stay (FUNK-108). A blank one means "the default"."""
     if not isinstance(v, dict):
-        raise ValueError("KI-Anweisungen: Objekt erwartet")
+        raise _BadRequest("ai_prompts: object expected")
     out = {}
     for k, text in v.items():
         if k in PROMPT_FIELDS:
@@ -2186,13 +2226,13 @@ async def api_put_settings(request):
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        return web.json_response({"error": "Einstellungen: Objekt erwartet"}, status=400)
+        return _bad_request("body must be an object")
     if "error" in data:                  # a page from before FUNK-108 that took an error answer for the settings
         return web.json_response({"error": "Das sind keine Einstellungen. Bitte die Seite neu laden."}, status=400)
     try:
         new = {k: check(data[k]) for k, check in SETTING_CHECKS.items() if k in data}
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     prompts = new.pop("ai_prompts", None)
     lowered = False
 
@@ -2245,7 +2285,7 @@ async def api_get_set(request):
     set_id = request.match_info["set_id"]
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     s = sets[set_id]
     import copy as _copy
     # Normalize in-place, then deep-copy for output and decorate with legacy aliases.
@@ -2268,16 +2308,16 @@ async def api_get_set(request):
 
 
 async def api_create_set(request):
-    data = await request.json()
+    data = await _json_object(request)
     sets = settings.get("sets", {})
     # a new id never replaces an existing set: before, "Neues Set" twice (or "Maße"
     # next to "Masse") gave the same id and silently emptied the first set
     set_id = data.get("id")
     if set_id is not None:
         if not isinstance(set_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", set_id):
-            return web.json_response({"error": "id: lower-case letters, digits and -"}, status=400)
+            return _bad_request("id: lower-case letters, digits and -")
         if set_id in sets or set_id in _fav_sets():
-            return web.json_response({"error": f"set {set_id} exists"}, status=409)
+            return web.json_response({"error": "Ein Set mit dieser Kennung gibt es schon"}, status=409)
     else:
         set_id = _new_set_id(data.get("name") or "new-set", sets)
     # Duplicate from existing set if specified
@@ -2299,10 +2339,10 @@ async def api_create_set(request):
 
 async def api_update_set(request):
     set_id = request.match_info["set_id"]
-    data = await request.json()
+    data = await _json_object(request)
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     s = sets[set_id]
     new = {k: data[k] for k in ("name", "description") if k in data}
     if "track_order" in data:
@@ -2324,7 +2364,7 @@ async def api_delete_set(request):
     with _settings_write_lock:                # no key switches the set between the check and the deletion
         sets = settings.get("sets", {})
         if set_id not in sets:
-            return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+            return web.json_response(_NO_SET, status=404)
         if len(sets) <= 1:
             return web.json_response({"error": "Das letzte Set kann nicht gelöscht werden"}, status=400)
         try:
@@ -2405,10 +2445,10 @@ async def api_set_backup_restore(request):
     try:
         sid = (await _json_object(request)).get("set")
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     state_id = request.match_info["state_id"]
     if not isinstance(sid, str):
-        return web.json_response({"error": "set fehlt"}, status=400)
+        return _bad_request("set missing")
     try:
         data = await asyncio.get_running_loop().run_in_executor(None, set_backups.get, state_id, sid)
         if data is None:
@@ -2469,7 +2509,7 @@ def _active_set_changed():
 async def api_activate_set(request):
     set_id = request.match_info["set_id"]
     if set_id not in settings.get("sets", {}):
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     _activate_set(set_id)
     return web.json_response({"ok": True, "active_set": set_id})
 
@@ -2597,7 +2637,7 @@ async def api_export_set(request):
     set_id = request.match_info["set_id"]
     stored = settings.get("sets", {}).get(set_id)
     if stored is None:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     data = _export_copy(stored)               # snapshot now; the ZIP is built off the event loop
     body = await asyncio.get_running_loop().run_in_executor(
         None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION)
@@ -2614,9 +2654,9 @@ async def api_import_set_preview(request):
         reader = await request.multipart()
         field = await reader.next()
     except Exception:
-        return web.json_response({"error": "upload the ZIP as multipart field 'file'"}, status=400)
+        return _bad_request("upload the ZIP as multipart field 'file'")
     if field is None or field.name != "file":
-        return web.json_response({"error": "upload the ZIP as multipart field 'file'"}, status=400)
+        return _bad_request("upload the ZIP as multipart field 'file'")
     os.makedirs(IMPORT_DIR, exist_ok=True)
     if _pending_imports() >= MAX_PENDING_IMPORTS:
         return web.json_response({"error": "Zu viele Importe gleichzeitig offen: erst einen importieren oder abbrechen"}, status=429)
@@ -2636,15 +2676,15 @@ async def api_import_set_preview(request):
                 size += len(chunk)
                 _uploading[token] = size
                 if size > setbundle.MAX_UPLOAD_BYTES:
-                    raise setbundle.BundleError("the file is too large")
+                    raise setbundle.BundleError(f"Die Datei ist zu groß (höchstens {setbundle.MAX_UPLOAD_BYTES >> 20} MB)")
                 if _staged_bytes() > MAX_STAGING_BYTES:
-                    raise setbundle.BundleError("too much import data waiting: import or cancel an open import first")
+                    raise setbundle.BundleError("Zu viele Importe gleichzeitig offen: erst einen importieren oder abbrechen")
                 f.write(chunk)
         set_data, members = await loop.run_in_executor(None, setbundle.read_zip, path)
         files = await loop.run_in_executor(None, setbundle.plan, path, set_data, members, SOUNDS_DIR, IMAGES_DIR)
     except setbundle.BundleError as e:
         _remove_quiet(path)
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     except BaseException:
         _remove_quiet(path)
         raise
@@ -2668,15 +2708,15 @@ async def api_import_set_commit(request):
         token, name = body.get("token"), body.get("name")
         resolutions = body.get("resolutions") or {}
         if not isinstance(token, str):
-            raise ValueError("token missing")
+            raise _BadRequest("token missing")
         if name is not None and (not isinstance(name, str) or len(name) > setbundle.NAME_MAX
                                  or not setbundle._utf8(name)):
-            raise ValueError(f"name must be text of at most {setbundle.NAME_MAX} characters")
+            raise _Refused(f"Der Name ist zu lang oder unlesbar (höchstens {setbundle.NAME_MAX} Zeichen)")
         if not isinstance(resolutions, dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                          for k, v in resolutions.items()):
-            raise ValueError("resolutions must map file paths to rename, keep or overwrite")
+            raise _BadRequest("resolutions must map file paths to rename, keep or overwrite")
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     imp = set_imports.pop(token, None)        # claimed now: a second commit of the same preview finds nothing
     if imp is None:
         return web.json_response({"error": "Diese Vorschau ist abgelaufen oder schon importiert. Ist das Set nicht in der Liste, lade die Datei nochmal hoch."},
@@ -2700,7 +2740,7 @@ async def _commit_import(imp, name, resolutions, activate, stands=lambda sid: No
         data, summary, txn = await asyncio.get_running_loop().run_in_executor(
             None, setbundle.apply, imp["path"], imp["set"], imp["members"], SOUNDS_DIR, IMAGES_DIR, resolutions)
     except setbundle.BundleError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     # no await from here on: choose the id, add the set and save in one step, or undo everything
     if name and name.strip():
         data["name"] = name.strip()
@@ -2742,7 +2782,7 @@ async def api_import_set_cancel(request):
     try:
         token = (await _json_object(request)).get("token")
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     imp = set_imports.pop(token, None) if isinstance(token, str) else None
     if imp:
         _remove_quiet(imp["path"])
@@ -2756,7 +2796,7 @@ async def api_get_letter(request):
     letter = keymap.norm_letter(request.match_info["letter"])
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     letter_cfg = sets[set_id].get("letters", {}).get(letter, {"entries": []})
     if _ensure_entry_ids(letter_cfg.get("entries")):
         _save_ids()                          # FUNK-72
@@ -2784,13 +2824,13 @@ async def api_put_letter(request):
     try:
         data = await request.json()
     except ValueError:
-        return web.json_response({"error": "invalid JSON"}, status=400)
+        return _bad_request("body is not JSON")
     entries = data.get("entries") if isinstance(data, dict) else None
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-        return web.json_response({"error": "entries must be a list of objects"}, status=400)
+        return _bad_request("entries must be a list of objects")
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     cleaned = []
     for e in entries:
         _normalize_letter_entry(e)
@@ -2840,49 +2880,49 @@ def _entry_patch(data, require_files=True):
     {KIND: {file ("" or a sound in the library), enabled, prompt, volume 0-200}}.
     """
     if not isinstance(data, dict):
-        raise ValueError("body must be an object")
+        raise _BadRequest("body must be an object")
     unknown = set(data) - {"word", "enabled", "image", "_imageDesc", "tracks"}
     if unknown:
-        raise ValueError(f"unknown field: {sorted(unknown)[0]}")
+        raise _BadRequest(f"unknown field: {sorted(unknown)[0]}")
     out = {}
     if "word" in data:
         if not isinstance(data["word"], str) or len(data["word"]) > word_max:
-            raise ValueError(f"word must be text (at most {word_max} characters)")
+            raise _Refused(f"Wort: höchstens {word_max} Zeichen")
         out["word"] = data["word"]
     if "enabled" in data:
         if not isinstance(data["enabled"], bool):
-            raise ValueError("enabled must be true or false")
+            raise _BadRequest("enabled must be true or false")
         out["enabled"] = data["enabled"]
     if "_imageDesc" in data:
         if not isinstance(data["_imageDesc"], str) or len(data["_imageDesc"]) > text_max[0]:
-            raise ValueError(f"_imageDesc must be text (at most {text_max[0]} characters)")
+            raise _Refused(f"Bildidee: höchstens {text_max[0]} Zeichen")
         out["_imageDesc"] = data["_imageDesc"]
     if "image" in data:
         out["image"] = _library_name(data["image"], IMAGES_DIR, "image", require_files)
     if "tracks" in data:
         if not isinstance(data["tracks"], dict):
-            raise ValueError("tracks must be an object")
+            raise _BadRequest("tracks must be an object")
         tracks = {}
         for kind, t in data["tracks"].items():
             if kind not in TRACK_KINDS or not isinstance(t, dict):
-                raise ValueError(f"tracks: unknown kind {kind!r}")
+                raise _BadRequest("tracks: unknown kind")
             if set(t) - {"file", "enabled", "prompt", "volume"}:
-                raise ValueError(f"tracks.{kind}: unknown field")
+                raise _BadRequest(f"tracks.{kind}: unknown field")
             tt = {}
             if "file" in t:
                 tt["file"] = _library_name(t["file"], SOUNDS_DIR, f"tracks.{kind}.file", require_files)
             if "enabled" in t:
                 if not isinstance(t["enabled"], bool):
-                    raise ValueError(f"tracks.{kind}.enabled must be true or false")
+                    raise _BadRequest(f"tracks.{kind}.enabled must be true or false")
                 tt["enabled"] = t["enabled"]
             if "prompt" in t:
                 if not isinstance(t["prompt"], str) or len(t["prompt"]) > text_max[1]:
-                    raise ValueError(f"tracks.{kind}.prompt must be text (at most {text_max[1]} characters)")
+                    raise _Refused(f"{'Geräusch' if kind == 'FX' else 'Stimme'}: Text mit höchstens {text_max[1]} Zeichen")
                 tt["prompt"] = t["prompt"]
             if "volume" in t:
                 v = t["volume"]
                 if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 200:
-                    raise ValueError(f"tracks.{kind}.volume must be 0-200")
+                    raise _Refused("Lautstärke: ganze Zahl von 0 bis 200")
                 tt["volume"] = v
             tracks[kind] = tt
         out["tracks"] = tracks
@@ -2895,9 +2935,9 @@ def _library_name(value, folder, what, require=True):
     if value == "":
         return ""
     if not isinstance(value, str) or not _MEDIA_NAME.fullmatch(value) or value.startswith("."):
-        raise ValueError(f"{what}: invalid file name")
+        raise _BadRequest(f"{what}: invalid file name")
     if require and not os.path.isfile(os.path.join(folder, value)):
-        raise ValueError(f"{what}: no such file in the library")
+        raise _Refused(("Das Bild gibt es nicht mehr: " if folder == IMAGES_DIR else "Den Ton gibt es nicht mehr: ") + value)
     return value
 
 
@@ -3001,11 +3041,11 @@ async def api_patch_entry(request):
             data = {k: v for k, v in data.items() if k != "restore"}
         patch = _entry_patch(data, require_files=not restore)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     entries = _letter_entries(set_id, letter)
     _, entry = _find_entry(entries, entry_id)
     if entry is None:
-        return web.json_response({"error": "entry not found"}, status=404)
+        return web.json_response(_NO_WORD, status=404)
     import copy as _copy
     snapshot = _copy.deepcopy(entries)
     try:
@@ -3027,7 +3067,7 @@ async def api_delete_entry_by_id(request):
     entries = _letter_entries(set_id, letter)
     i, entry = _find_entry(entries, request.match_info["entry_id"])
     if entry is None:
-        return web.json_response({"error": "entry not found"}, status=404)
+        return web.json_response(_NO_WORD, status=404)
     snapshot = list(entries)
     try:
         with _entries_saving(entries, snapshot):
@@ -3064,7 +3104,7 @@ async def api_archive_entry(request):
     entries = _letter_entries(set_id, letter)
     i, entry = _find_entry(entries, request.match_info["entry_id"])
     if entry is None:
-        return web.json_response({"error": "entry not found"}, status=404)
+        return web.json_response(_NO_WORD, status=404)
     _normalize_letter_entry(entry)
     files = ([("image", entry["image"])] if entry.get("image") else []) + \
             [("sound", t["file"]) for t in entry["tracks"].values() if t.get("file")]
@@ -3109,26 +3149,26 @@ async def api_entry_media(request):
     try:
         data = await request.json()
     except ValueError:
-        return web.json_response({"error": "invalid JSON"}, status=400)
+        return _bad_request("body is not JSON")
     if not isinstance(data, dict):
-        return web.json_response({"error": "body must be an object"}, status=400)
+        return _bad_request("body must be an object")
     kind, fname = data.get("kind"), data.get("file")
     if "if_empty" in data and not isinstance(data["if_empty"], bool):
-        return web.json_response({"error": "if_empty must be true or false"}, status=400)
+        return _bad_request("if_empty must be true or false")
     if kind not in MEDIA_KINDS:
-        return web.json_response({"error": f"kind must be one of {', '.join(MEDIA_KINDS)}"}, status=400)
+        return _bad_request(f"kind must be one of {', '.join(MEDIA_KINDS)}")
     if not isinstance(fname, str) or not _MEDIA_NAME.fullmatch(fname) or fname.startswith("."):
-        return web.json_response({"error": "invalid file name"}, status=400)
+        return _bad_request("invalid file name")
     if not os.path.isfile(os.path.join(IMAGES_DIR if kind == "IMG" else SOUNDS_DIR, fname)):
-        return web.json_response({"error": "file not found"}, status=404)
+        return web.json_response({"error": f"{'Das Bild' if kind == 'IMG' else 'Den Ton'} gibt es nicht mehr: {fname}"}, status=404)
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     cfg = sets[set_id].get("letters", {}).get(letter)
     entries = cfg.get("entries") if isinstance(cfg, dict) else None
     entry = next((e for e in entries or [] if isinstance(e, dict) and e.get("id") == entry_id), None)
     if entry is None:
-        return web.json_response({"error": "entry not found"}, status=404)
+        return web.json_response(_NO_WORD, status=404)
     _normalize_letter_entry(entry)
     if kind == "IMG":
         current = entry.get("image") or ""
@@ -3164,21 +3204,21 @@ async def api_add_entry(request):
     try:
         data = await request.json()
     except ValueError:
-        return web.json_response({"error": "invalid JSON"}, status=400)
+        return _bad_request("body is not JSON")
     if not isinstance(data, dict):
-        return web.json_response({"error": "body must be an object"}, status=400)
+        return _bad_request("body must be an object")
     data = dict(data)
     eid, index = data.pop("id", None), data.pop("index", None)
     restore = data.pop("restore", None) is True             # an undo: the entry as it was, files may be missing
     if index is not None and (isinstance(index, bool) or not isinstance(index, int)):
-        return web.json_response({"error": "index must be a number"}, status=400)
+        return _bad_request("index must be a number")
     try:
         patch = _entry_patch(data, require_files=not restore)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     entries = _letter_entries(set_id, letter, create=True)
     if entries is None:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     if isinstance(eid, str) and _ENTRY_ID.fullmatch(eid):
         i, have = _find_entry(entries, eid)
         if have is not None:                    # a repeat of an add whose answer got lost: nothing twice
@@ -3208,7 +3248,7 @@ async def api_get_numbers(request):
     set_id = request.match_info["set_id"]
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     nums = sets[set_id].get("numbers", {})
     import copy as _copy
     out = {}
@@ -3229,11 +3269,11 @@ async def api_put_number(request):
     set_id = request.match_info["set_id"]
     digit = request.match_info["digit"]
     if digit not in NUMBER_KEYS:
-        return web.json_response({"error": "Invalid digit"}, status=400)
-    data = await request.json()
+        return _bad_request("no such digit")
+    data = await _json_object(request)
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     new_cfg = {
         "word": data.get("word", ""),
         "image_subject": data.get("image_subject", ""),
@@ -3338,9 +3378,9 @@ def _number_save_or_restore(nums, digit, snapshot):
 def _number_route(request):
     set_id, digit = request.match_info["set_id"], request.match_info["digit"]
     if digit not in NUMBER_KEYS:
-        return None, None, web.json_response({"error": "Invalid digit"}, status=400)
+        return None, None, _bad_request("no such digit")
     if set_id not in settings.get("sets", {}):
-        return None, None, web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return None, None, web.json_response(_NO_SET, status=404)
     return set_id, digit, None
 
 
@@ -3361,7 +3401,7 @@ async def api_patch_number(request):
     if err:
         return err
     if request.match_info["entry_id"] != NUMBER_ENTRY_ID:
-        return web.json_response({"error": "entry not found"}, status=404)
+        return web.json_response(_NO_WORD, status=404)
     try:
         data = await request.json()
         restore = isinstance(data, dict) and data.get("restore") is True
@@ -3369,9 +3409,9 @@ async def api_patch_number(request):
             data = {k: v for k, v in data.items() if k != "restore"}
         patch = _entry_patch(data, require_files=not restore)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     if "image" in patch or "enabled" in patch:
-        return web.json_response({"error": "a number has backgrounds, not one picture, and is always on"}, status=400)
+        return _bad_request("a number has backgrounds, not one picture, and is always on")
     nums, n, snapshot = _number_for_write(set_id, digit)
     if "word" in patch:
         n["word"] = patch["word"]
@@ -3406,22 +3446,22 @@ async def api_number_bg_add(request):
     try:
         data = await request.json()
     except ValueError:
-        return web.json_response({"error": "invalid JSON"}, status=400)
+        return _bad_request("body is not JSON")
     if not isinstance(data, dict) or set(data) - {"image", "enabled", "index", "restore", "op"}:
-        return web.json_response({"error": "body must be {image, enabled?, index?, restore?, op?}"}, status=400)
+        return _bad_request("body must be {image, enabled?, index?, restore?, op?}")
     op = data.get("op")
     if op is not None and (not isinstance(op, str) or not 6 <= len(op) <= 40):
-        return web.json_response({"error": "op must be an id"}, status=400)
+        return _bad_request("op must be an id")
     if op is not None and op in _bg_ops:
         return web.json_response(_bg_ops[op])          # the same add again (a retry): its first answer
     restore = data.get("restore") is True
     try:
         image = _library_name(data.get("image"), IMAGES_DIR, "image", require=not restore)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     enabled, index = data.get("enabled", True), data.get("index")
     if not image or not isinstance(enabled, bool) or (index is not None and (isinstance(index, bool) or not isinstance(index, int))):
-        return web.json_response({"error": "image, enabled (true/false) and index (a number) please"}, status=400)
+        return _bad_request("image, enabled (true/false) and index (a number) please")
     nums, n, snapshot = _number_for_write(set_id, digit)
     if _bg_index(n, image) >= 0:
         return web.json_response(_bg_answer(op, {"ok": True, "existed": True}))
@@ -3455,20 +3495,20 @@ async def api_number_bg_patch(request):
     try:
         data = await request.json()
     except ValueError:
-        return web.json_response({"error": "invalid JSON"}, status=400)
+        return _bad_request("body is not JSON")
     if (not isinstance(data, dict) or not {"enabled"} <= set(data) <= {"enabled", "op", "if_enabled", "if_token"}
             or not isinstance(data["enabled"], bool) or not isinstance(data.get("if_enabled", True), bool)
             or not isinstance(data.get("if_token", ""), str)):
-        return web.json_response({"error": "body must be {enabled: true|false, op?, if_enabled?, if_token?}"}, status=400)
+        return _bad_request("body must be {enabled: true|false, op?, if_enabled?, if_token?}")
     op = data.get("op")
     if op is not None and (not isinstance(op, str) or not 6 <= len(op) <= 40):
-        return web.json_response({"error": "op must be an id"}, status=400)
+        return _bad_request("op must be an id")
     if op is not None and op in _bg_ops:
         return web.json_response(_bg_ops[op])          # a retry never re-applies a choice made since
     nums, n = _number_slot(set_id, digit)
     i = _bg_index(n, request.match_info["image"]) if n is not None else -1
     if i < 0:
-        return web.json_response({"error": "background not found"}, status=404)
+        return web.json_response({"error": "Den Hintergrund gibt es nicht mehr"}, status=404)
     image = request.match_info["image"]
     tok = _bg_tokens.get((set_id, digit, image)) or _bg_token_new(set_id, digit, image)   # its identity
     was = n["backgrounds"][i].get("enabled", True) is not False
@@ -3499,12 +3539,12 @@ async def api_number_bg_delete(request):
         data = None
     op = data.get("op") if isinstance(data, dict) else None
     if op is not None and (not isinstance(op, str) or not 6 <= len(op) <= 40):
-        return web.json_response({"error": "op must be an id"}, status=400)
+        return _bad_request("op must be an id")
     if op is not None and op in _bg_ops:
         return web.json_response(_bg_ops[op])
     if_token = data.get("if_token") if isinstance(data, dict) else None
     if if_token is not None and not isinstance(if_token, str):
-        return web.json_response({"error": "if_token must be text"}, status=400)
+        return _bad_request("if_token must be text")
     image = request.match_info["image"]
     nums, n = _number_slot(set_id, digit)
     i = _bg_index(n, image) if n is not None else -1
@@ -3528,14 +3568,14 @@ async def api_delete_entry(request):
     index = int(request.match_info["index"])
     sets = settings.get("sets", {})
     if set_id not in sets:
-        return web.json_response({"error": "Das Set gibt es nicht mehr"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     cfg = sets[set_id].get("letters", {}).get(letter, {})
     entries = cfg.get("entries", [])
     if 0 <= index < len(entries):
         with _saving((cfg, "entries")):
             cfg["entries"] = entries[:index] + entries[index + 1:]
         return web.json_response({"ok": True})
-    return web.json_response({"error": "Index out of range"}, status=400)
+    return web.json_response(_NO_WORD, status=400)
 
 
 # ── Files ────────────────────────────────────────────────────────────────────
@@ -3565,7 +3605,7 @@ async def api_normalize_all_sounds(request):
     as a summary when complete.
     """
     if not _normalize_enabled():
-        return web.json_response({"error": "audio_normalize ist deaktiviert"}, status=400)
+        return web.json_response({"error": "„Gleiche Lautheit“ ist ausgeschaltet (Einstellungen → Ton)"}, status=400)
     try:
         proc = await asyncio.get_running_loop().run_in_executor(
             None, lambda: subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5))
@@ -3621,7 +3661,7 @@ async def api_normalize_all_sounds(request):
                     sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "done"})
                 except Exception as e:
                     failed += 1
-                    sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error", "error": str(e)})
+                    sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error", "error": "Die angeglichene Datei konnte nicht gespeichert werden"})
             else:
                 try:
                     if os.path.exists(tmp): os.remove(tmp)
@@ -3771,7 +3811,7 @@ async def _receive_upload(request, kind):
         reader = await request.multipart()
         field = await reader.next()
     except Exception:
-        return None, None, web.json_response({"error": "multipart upload expected"}, status=400)
+        return None, None, _bad_request("multipart upload expected")
     want = _upload_name(getattr(field, "filename", None), kind) if field is not None else None
     if not want:
         allowed = ", ".join(UPLOAD_EXTS[kind])
@@ -3908,10 +3948,7 @@ def _quiz_payload():
 async def _quiz_body(request):
     if not request.can_read_body:
         return {}
-    data = await request.json()
-    if not isinstance(data, dict):
-        raise quiz.QuizError("body must be an object")
-    return data
+    return await _json_object(request)
 
 
 async def api_quiz_get(request):
@@ -3932,7 +3969,7 @@ async def api_quiz_config(request):
             body = {k: v for k, v in body.items() if k in change}
         cfg = quiz.validate_config({**_quiz_config(), **body}, keymap.LETTERS)
     except (quiz.QuizError, ValueError) as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     with _saving("quiz", after=lambda: _quiz_config_changed(request)):
         settings["quiz"] = cfg
     return web.json_response(_quiz_payload())
@@ -3944,7 +3981,7 @@ async def api_quiz_start(request):
         body = await _quiz_body(request)
         cfg = quiz.validate_config(body["config"], keymap.LETTERS) if "config" in body else _quiz_config()
     except (quiz.QuizError, ValueError) as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     if "config" in body:
         with _saving("quiz", after=lambda: _quiz_config_changed(request)):
             settings["quiz"] = cfg
@@ -4005,12 +4042,12 @@ async def api_progress_config(request):
     try:
         data = await request.json()
         if not isinstance(data, dict) or "mastery" not in data:
-            raise progress.ProgressError("body must be {\"mastery\": n}")
+            raise _BadRequest("body must be {\"mastery\": n}")
         if _overtaken(request, "mastery"):
             return web.json_response(_OVERTAKEN, status=409)
         letter_progress.set_mastery(data["mastery"])
     except ValueError as e:         # ProgressError, and a body that is not JSON
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     return await _progress_saved_snapshot()
 
 
@@ -4152,7 +4189,7 @@ async def api_put_keymap(request):
         keymap.parse_key_id(kid)
         action = keymap.validate(await request.json())
     except (keymap.KeymapError, ValueError) as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     # checked after the body is read: no await between here and the write
     mismatch = _profile_mismatch(request) or _key_mismatch(request, kid)
     if mismatch:
@@ -4172,7 +4209,7 @@ async def api_delete_keymap(request):
     try:
         keymap.parse_key_id(kid, allow_reserved=True)   # an old Shift entry can still be removed
     except keymap.KeymapError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     mismatch = _profile_mismatch(request) or _key_mismatch(request, kid)
     if mismatch:
         return mismatch
@@ -4193,9 +4230,9 @@ async def api_apply_suggestions(request):
         data = None
     shown = data.get("suggestions") if isinstance(data, dict) else None
     if not isinstance(shown, dict) or not shown or not all(isinstance(a, dict) for a in shown.values()):
-        return web.json_response({"error": "suggestions: {key id: action} expected"}, status=400)
+        return _bad_request("suggestions: {key id: action} expected")
     if not request.query.get("profile"):
-        return web.json_response({"error": "profile missing"}, status=400)
+        return _bad_request("profile missing")
     # from here on no await: what is still open is decided in the same step as the write
     mismatch = _profile_mismatch(request)
     if mismatch:
@@ -4217,7 +4254,7 @@ async def api_press(request):
     try:
         raw, mods = keymap.parse_key_id(kid)
     except keymap.KeymapError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     key_name = _key_name(raw)
     dry = request.query.get("dry") in ("1", "true")
     _, matched, action, _ = _resolve_press(key_name, raw, mods, request.query.get("without") if dry else None)
@@ -4257,11 +4294,11 @@ async def _json_object(request, optional=False):
     try:
         body = await request.json()
     except ValueError:
-        raise ValueError("body must be JSON") from None
+        raise _BadRequest("body is not JSON") from None
     if body is None and optional:
         return {}
     if not isinstance(body, dict):
-        raise ValueError("body must be a JSON object")
+        raise _BadRequest("body must be an object")
     return body
 
 
@@ -4322,7 +4359,7 @@ async def api_duplicate_keyboard(request):
     try:
         body = await _json_object(request, optional=True)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     # from here on no await: read, allocate the id and write in one step (FUNK-63 review)
     custom = _custom_profiles()
     source = profiles.get(request.match_info["profile_id"], custom)
@@ -4333,10 +4370,10 @@ async def api_duplicate_keyboard(request):
     try:
         name = body.get("name") or profiles.copy_name(source["name"])
         if not isinstance(name, str):
-            raise ValueError("name must be text")
+            raise _BadRequest("name must be text")
         prof = profiles.duplicate(source, profiles.new_id(name, set(custom) | set(settings.get("keyboard_profiles") or {})), name)
     except ValueError as e:      # ProfileError is a ValueError
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     # "activate_if_active": the copy becomes active only if its source still is, decided
     # here in the same step as the copy (another browser may have switched meanwhile)
     follow = body.get("activate_if_active") is True and _keymap_profile() == source["id"]
@@ -4354,14 +4391,14 @@ async def api_put_keyboard(request):
     try:
         body = await _json_object(request)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     prof, err = _custom_or_error(request.match_info["profile_id"])   # current state, after the await
     if err:
         return err
     try:
         prof = profiles.rename(prof, name=body.get("name"), note=body.get("note"))
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     _store_custom(prof, after=_keyboards_changed(request, prof["id"] == _keymap_profile()))
     return web.json_response(_keyboards_payload())
 
@@ -4370,14 +4407,14 @@ async def api_put_keyboard_key(request):
     try:
         patch = await _json_object(request)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     prof, err = _custom_or_error(request.match_info["profile_id"])   # current state, after the await
     if err:
         return err
     try:
         prof = profiles.edit_key(prof, request.match_info["slot"], patch)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     _store_custom(prof, after=_keyboards_changed(request))
     print(f"[keyboard] {prof['id']}: key {request.match_info['slot']} edited", flush=True)
     return web.json_response(profiles.render(prof))
@@ -4412,13 +4449,13 @@ async def api_put_language(request):
         family = body.get("family", profiles.family_of(settings))
         numpad = body.get("numpad", profiles.numpad_of(settings))
         if not isinstance(lang, str) or lang not in profiles.LANGUAGES:
-            raise ValueError(f"language must be one of {', '.join(profiles.LANGUAGES)}")
+            raise _BadRequest(f"language must be one of {', '.join(profiles.LANGUAGES)}")
         if not isinstance(family, str) or family not in profiles.FAMILIES:
-            raise ValueError(f"family must be one of {', '.join(profiles.FAMILIES)}")
+            raise _BadRequest(f"family must be one of {', '.join(profiles.FAMILIES)}")
         if not isinstance(numpad, bool):
-            raise ValueError("numpad must be true or false")
+            raise _BadRequest("numpad must be true or false")
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     # no await from here on: read, write and announce in one step
     from keyboard import LAYOUTS
     # keyboard_layout is kept in step: an older image (rollback) reads it
@@ -4450,10 +4487,10 @@ async def api_import_keyboard(request):
         body = await _json_object(request)
         name = body.get("name")
         if name is not None and not isinstance(name, str):
-            raise ValueError("name must be text")
+            raise _BadRequest("name must be text")
         bundle = body.get("bundle")
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     # no await from here on: validate, allocate the id and write in one step
     if len(settings.get("keyboard_profiles") or {}) >= profiles.MAX_CUSTOM:
         return web.json_response({"error": f"Höchstens {profiles.MAX_CUSTOM} eigene Tastaturen: bitte zuerst eine löschen"}, status=400)
@@ -4465,7 +4502,7 @@ async def api_import_keyboard(request):
         prof, entries = profiles.import_bundle(
             bundle, profiles.new_id(wanted, set(custom) | set(settings.get("keyboard_profiles") or {})), wanted)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     # sounds and images must exist here; entries pointing elsewhere are skipped, not fatal
     kept, skipped = {}, []
     for kid, action in entries.items():
@@ -5190,9 +5227,9 @@ async def api_put_ai_costs_config(request):
     try:
         data = await request.json()
     except Exception:
-        return web.json_response({"error": "kein JSON"}, status=400)
+        return _bad_request("body is not JSON")
     if not isinstance(data, dict) or not set(data) <= set(_COST_SETTINGS):
-        return web.json_response({"error": "nur " + " und ".join(_COST_SETTINGS)}, status=400)
+        return _bad_request("only " + " and ".join(_COST_SETTINGS))
     old = settings.get("ai_costs", _UNSET)
     cfg = dict(old) if isinstance(old, dict) else {}
     for k, v in data.items():
@@ -5220,7 +5257,7 @@ async def api_put_ai_costs_config(request):
             else:
                 settings["ai_costs"] = on_disk
             sse_broadcast("ai_costs", {})
-            return web.json_response({"error": f"nicht sicher gespeichert: {e}", "costs": _costs_summary()}, status=500)
+            return web.json_response({"error": "Das Speichern meldete einen Fehler. Es gilt, was jetzt hier steht.", "costs": _costs_summary()}, status=500)
     sse_broadcast("ai_costs", {})
     return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
 
@@ -5307,8 +5344,10 @@ def _provider_error(provider, exc):
         return msg, code, detail
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
         return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, str(exc)[:300]
-    if isinstance(exc, ValueError):                 # our own checks: empty result, no image data
+    if isinstance(exc, _Refused):                   # our own checks: empty result, no image data
         return f"{name}: {exc}", None, str(exc)[:300]
+    if isinstance(exc, ValueError):                 # not the JSON or the picture it should be
+        return f"{name} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal.", None, str(exc)[:300]
     return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, str(exc)[:300]
 
 
@@ -5347,10 +5386,10 @@ def _job_target(raw, kind):
     if raw is None:
         return None
     if not isinstance(raw, dict) or not all(isinstance(raw.get(k), str) for k in ("set_id", "letter", "entry_id")):
-        raise _TargetError(400, "target must be {set_id, letter, entry_id}")
+        raise _TargetError(400, _BAD_REQUEST)       # target: {set_id, letter, entry_id}
     letter = keymap.norm_letter(raw["letter"])
     if _slot_entry(raw["set_id"], letter, raw["entry_id"]) is None:
-        raise _TargetError(404, "entry not found")
+        raise _TargetError(404, _NO_WORD["error"])
     if letter in NUMBER_KEYS and kind == "IMG":
         kind = "BG"                          # a number's picture job adds a background (FUNK-76)
         bgs = _slot_entry(raw["set_id"], letter, raw["entry_id"]).get("backgrounds")
@@ -5505,7 +5544,7 @@ async def api_job_detach(request):
     file only lands in the library. Runs on the event loop like _apply_job_target: never both at once."""
     job = gen_jobs.get(request.match_info["job_id"])
     if job is None:
-        return web.json_response({"error": "job not found"}, status=404)
+        return web.json_response({"error": "Den Auftrag gibt es nicht mehr"}, status=404)
     running = job.get("status") in ("queued", "generating")
     had = job.get("target") is not None
     # finished: the parent took or discarded its file ("reviewed"), so no page offers it again
@@ -5538,13 +5577,13 @@ def _to_english_ex(text, what="sound"):
     executor."""
     import urllib.request
     if not isinstance(text, str) or not text.strip():
-        return None, ValueError("leere Anweisung")
+        return None, _Refused("leere Anweisung")
     key = (what, text.strip())
     if key in _en_cache:
         return _en_cache[key], None
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     if not api_key:
-        return None, ValueError("OPENROUTER_API_KEY nicht gesetzt")
+        return None, _Refused(_no_key("OpenRouter"))
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     kind = "a sound effect (for a sound-effect generator)" if what == "sound" else "a picture (for an image generator)"
     prompt = (f"Rewrite this description of {kind} as short, concrete English. If it is already English, "
@@ -5563,7 +5602,7 @@ def _to_english_ex(text, what="sound"):
         _ai_log_entry("translate", TRANSLATE_MODEL, text, f"failed: {type(e).__name__}", "error", cost_usd=cost)
         return None, e
     if not out or len(out) > 400:
-        return None, ValueError("keine brauchbare Übersetzung erhalten")
+        return None, _Refused("keine brauchbare Übersetzung erhalten")
     if len(_en_cache) >= _EN_CACHE_KEEP:
         _en_cache.pop(next(iter(_en_cache)))
     _en_cache[key] = out
@@ -5607,7 +5646,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename):
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
             audio_data = resp.read()
         if len(audio_data) < 1000:
-            raise ValueError("Generierung fehlgeschlagen (zu klein)")
+            raise _Refused("Generierung fehlgeschlagen (zu klein)")
         normed = _store_generated_sound(audio_data, filename)      # FUNK-73: staged, published exclusively
         gen_jobs[job_id].update({"_done": True, "size": len(audio_data), "path": f"/sounds/{filename}",
                                  "normalized": normed, "finished": time.time()})
@@ -5621,15 +5660,15 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename):
 
 async def api_generate_sound(request):
     """Start async sound generation — returns job ID immediately."""
-    data = await request.json()
+    data = await _json_object(request)
     word = data.get("word", "")
     prompt = data.get("prompt", _get_sound_prompt().format(word=word))
     duration = data.get("duration", 4)
     filename = _claim_media_name(data.get("filename"), _slugify(word), "mp3", SOUND_DIRS)
     if not filename:
-        return web.json_response({"error": "invalid filename"}, status=400)
+        return _bad_request("invalid filename")
     if not os.environ.get("ELEVENLABS_API_KEY"):
-        return web.json_response({"error": "ELEVENLABS_API_KEY nicht gesetzt"}, status=500)
+        return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"snd_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
@@ -5662,7 +5701,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
         images = d["choices"][0]["message"].get("images", [])
         if not images:
-            raise ValueError("Keine Bilddaten erhalten")
+            raise _Refused("Keine Bilddaten erhalten")
         b64 = images[0]["image_url"]["url"].split(",", 1)[1]
         img_data = base64.b64decode(b64)
         # FUNK-73: staged first, then published exclusively (never over a file, never through a link)
@@ -5706,7 +5745,7 @@ def _job_op(data):
     if op is None:
         return None, None
     if not isinstance(op, str) or not 6 <= len(op) <= 40:
-        raise ValueError("op must be an id")
+        raise _BadRequest("op must be an id")
     return op, gen_ops.get(op)
 
 
@@ -5731,11 +5770,11 @@ def _job_again(job_id):
 
 async def api_generate_image(request):
     """Start async image generation — returns job ID immediately."""
-    data = await request.json()
+    data = await _json_object(request)
     try:
         op, again = _job_op(data)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     if again is not None:
         return _job_again(again)
     word = data.get("word", "")
@@ -5743,14 +5782,14 @@ async def api_generate_image(request):
     prompt = data.get("prompt", _get_image_prompt().format(description=description))
     filename = _claim_media_name(data.get("filename"), _slugify(word), "png", IMAGE_DIRS)
     if not filename:
-        return web.json_response({"error": "invalid filename"}, status=400)
+        return _bad_request("invalid filename")
     model = data.get("model")
     try:
         target = _job_target(data.get("target"), "IMG")
     except _TargetError as e:
         return web.json_response({"error": e.msg}, status=e.status)
     if not os.environ.get("OPENROUTER_API_KEY"):
-        return web.json_response({"error": "OPENROUTER_API_KEY nicht gesetzt"}, status=500)
+        return web.json_response({"error": _no_key("OpenRouter")}, status=500)
     job_id = f"img_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "image", "kind": "IMG", "word": word, "filename": filename,
                    "status": "queued", "started": time.time(), "target": target})
@@ -5787,7 +5826,7 @@ def _tts_bytes(text, profile, timeout=30):
         _cost_record("elevenlabs", "tts", chars=len(text), units=_el_units(resp, est))
         audio = resp.read()
     if len(audio) < 1000:
-        raise ValueError("TTS-Ausgabe zu klein")
+        raise _Refused("TTS-Ausgabe zu klein")
     return audio
 
 
@@ -5855,19 +5894,19 @@ def _gen_tts_worker(job_id, text, voice, filename):
 
 async def api_generate_tts(request):
     """Start TTS generation — returns job ID immediately. Uses ElevenLabs multilingual v2."""
-    data = await request.json()
+    data = await _json_object(request)
     text = (data.get("text") or "").strip()
     if not text:
-        return web.json_response({"error": "text fehlt"}, status=400)
+        return _bad_request("text missing")
     profile = _voice_profile("de")                  # FUNK-85: the German voice, not numbers_tts
     if data.get("voice_id") and _VOICE_ID_RE.match(str(data["voice_id"])):
         profile = dict(profile, voice_id=data["voice_id"], voice_name=KNOWN_VOICE_NAMES.get(data["voice_id"], ""))
     filename = _claim_media_name(data.get("filename"), _slugify(text), "mp3", SOUND_DIRS)
     if not filename:
-        return web.json_response({"error": "invalid filename"}, status=400)
+        return _bad_request("invalid filename")
     word = data.get("word", text)
     if not os.environ.get("ELEVENLABS_API_KEY"):
-        return web.json_response({"error": "ELEVENLABS_API_KEY nicht gesetzt"}, status=500)
+        return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"tts_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
@@ -5889,20 +5928,20 @@ async def api_generate_track(request):
 
     Returns {ok, job_id, filename} — generation runs in background, listen to SSE.
     """
-    data = await request.json()
+    data = await _json_object(request)
     try:
         op, again = _job_op(data)
     except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
+        return _refused(e)
     if again is not None:
         return _job_again(again)
     kind = (data.get("kind") or "").upper()
     if kind not in TRACK_KINDS:
-        return web.json_response({"error": f"Unbekannte Art: {kind!r}"}, status=400)
+        return _bad_request("unknown kind")
     meta = TRACK_KIND_META[kind]
     word = (data.get("word") or "").strip()
     if not word:
-        return web.json_response({"error": "word fehlt"}, status=400)
+        return web.json_response({"error": "Es fehlt das Wort"}, status=400)
     prefix = (data.get("slug_prefix") or "").strip().lower()
     slug = _slugify(word)
     base = f"{prefix}_{slug}_{kind.lower()}" if prefix else f"{slug}_{kind.lower()}"
@@ -5925,11 +5964,11 @@ async def api_generate_track(request):
             return _job_again(running["id"])
     filename = _claim_media_name(data.get("filename"), base, "mp3", SOUND_DIRS)
     if not filename:
-        return web.json_response({"error": "invalid filename"}, status=400)
+        return _bad_request("invalid filename")
 
     if meta["generator"] == "sfx":
         if not os.environ.get("ELEVENLABS_API_KEY"):
-            return web.json_response({"error": "ELEVENLABS_API_KEY nicht gesetzt"}, status=500)
+            return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
         prompt = want
         duration = data.get("duration", 4)
         job_id = f"trk_{uuid.uuid4().hex[:8]}"
@@ -5943,7 +5982,7 @@ async def api_generate_track(request):
 
     if meta["generator"] == "tts":
         if not os.environ.get("ELEVENLABS_API_KEY"):
-            return web.json_response({"error": "ELEVENLABS_API_KEY nicht gesetzt"}, status=500)
+            return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
         # For TTS the `prompt` IS the text to speak. If caller didn't pass one,
         # fall back to the word (works for DE; EN callers should send an English word).
         text = want
@@ -5998,9 +6037,9 @@ async def api_patch_voice_language(request):
     try:
         data = await request.json()
     except Exception:
-        return web.json_response({"error": "Ungültige Anfrage"}, status=400)
+        return _bad_request("body is not a JSON object")
     if not isinstance(data, dict):
-        return web.json_response({"error": "Ungültige Anfrage"}, status=400)
+        return _bad_request("body is not a JSON object")
     if _overtaken(request, "voice " + code):
         return web.json_response(_OVERTAKEN, status=409)
     vl = settings.get("voice_languages") or {}          # read after the await: another save may have landed
@@ -6070,7 +6109,7 @@ async def api_voice_list(request):
     source = q.get("source", "library")
     lang = (q.get("lang") or "de").lower()[:3]
     if not os.environ.get("ELEVENLABS_API_KEY"):
-        return web.json_response({"error": "ELEVENLABS_API_KEY nicht gesetzt"}, status=500)
+        return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     if source == "mine":
         path = "/v1/voices"
     else:
@@ -6111,7 +6150,8 @@ async def api_voice_test(request):
         data = await request.json()
     except Exception:
         data = {}
-    lang = str((data or {}).get("lang") or "de").lower()
+    data = data if isinstance(data, dict) else {}
+    lang = str(data.get("lang") or "de").lower()
     if lang not in (settings.get("voice_languages") or {}):
         return web.json_response({"error": "Unbekannte Sprache"}, status=404)
     profile = _voice_profile(lang)
@@ -6131,7 +6171,7 @@ async def api_voice_test(request):
     if _safe_file(_voice_test_dir(), name):
         return web.json_response({"ok": True, "url": url, "text": text, "cached": True, **used})
     if not os.environ.get("ELEVENLABS_API_KEY"):
-        return web.json_response({"error": "ELEVENLABS_API_KEY nicht gesetzt"}, status=500)
+        return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     task = _voice_test_inflight.get(name)
     shared = task is not None
     if task is None:                        # the same test already running (card and picker): wait for that one
@@ -6203,7 +6243,7 @@ async def api_voice_outdated(request):
     """?set_id=: how many voices of the set an older voice made (FUNK-87): what "Stimmen neu erzeugen" would redo."""
     set_id = request.query.get("set_id") or settings.get("active_set") or ""
     if set_id not in settings.get("sets", {}):
-        return web.json_response({"error": "Set nicht gefunden"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     kind = "DE"
     profile = _profile_for_kind(kind)
     items = _fill_items(set_id, kind, "redo", profile)
@@ -6622,12 +6662,12 @@ async def api_fill_start(request):
         return web.json_response({"error": "Unbekannte Art"}, status=400)
     sets = settings.get("sets", {})
     if set_id not in sets or not isinstance(sets[set_id], dict):
-        return web.json_response({"error": "Set nicht gefunden"}, status=404)
+        return web.json_response(_NO_SET, status=404)
     if fill_run is not None and fill_run["status"] == "running":
         return web.json_response({"error": "Es werden schon Stimmen erzeugt.", "run": _fill_public(fill_run),
                                   "seq": _fill_seq}, status=409)
     if not os.environ.get("ELEVENLABS_API_KEY"):
-        return web.json_response({"error": "ELEVENLABS_API_KEY nicht gesetzt"}, status=500)
+        return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     profile = _profile_for_kind(kind)
     items = _fill_items(set_id, kind, mode, profile)
     replace = {}
@@ -6716,7 +6756,7 @@ def _fits_letter(word, letter):
 
 async def api_suggest_word(request):
     """AI-suggest a fitting German word for a letter, not already used."""
-    data = await request.json()
+    data = await _json_object(request)
     letter = keymap.norm_letter(data.get("letter") or "A")
 
     # Collect ALL used words for this letter (from all sets)
@@ -6730,7 +6770,7 @@ async def api_suggest_word(request):
 
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     if not api_key:
-        return web.json_response({"error": "OPENROUTER_API_KEY nicht gesetzt"}, status=500)
+        return web.json_response({"error": _no_key("OpenRouter")}, status=500)
 
     excluded_str = ", ".join(all_excluded) if all_excluded else "keine"
 
@@ -6871,7 +6911,7 @@ async def api_integrations_status(request):
     def _check_elevenlabs():
         api_key = os.environ.get("ELEVENLABS_API_KEY", "")
         if not api_key:
-            return {"status": "not_configured", "error": "ELEVENLABS_API_KEY nicht gesetzt"}
+            return {"status": "not_configured", "error": _no_key("ElevenLabs")}
         try:
             req = urllib.request.Request("https://api.elevenlabs.io/v1/user/subscription",
                 headers={"xi-api-key": api_key})
@@ -6890,12 +6930,12 @@ async def api_integrations_status(request):
                 "next_reset": d.get("next_character_count_reset_unix"),
             }
         except Exception as e:
-            return {"status": "error", "error": str(e)}
+            return {"status": "error", "error": _provider_error("elevenlabs", e)[0]}
 
     def _check_openrouter():
         api_key = os.environ.get("OPENROUTER_API_KEY", "")
         if not api_key:
-            return {"status": "not_configured", "error": "OPENROUTER_API_KEY nicht gesetzt"}
+            return {"status": "not_configured", "error": _no_key("OpenRouter")}
         try:
             req = urllib.request.Request("https://openrouter.ai/api/v1/auth/key",
                 headers={"Authorization": f"Bearer {api_key}"})
@@ -6903,7 +6943,7 @@ async def api_integrations_status(request):
                 d = json.load(resp)
             return _openrouter_view(d.get("data", {}))
         except Exception as e:
-            return {"status": "error", "error": str(e)}
+            return {"status": "error", "error": _provider_error("openrouter", e)[0]}
 
     el, orr = await asyncio.gather(
         loop.run_in_executor(None, _check_elevenlabs),
@@ -6971,7 +7011,7 @@ async def api_put_blacklist(request):
     if letter not in keymap.LETTERS:
         return web.json_response({"error": "Unbekannter Buchstabe"}, status=404)
     if not isinstance(data, dict) or len(data.keys() & {"add", "remove", "words"}) != 1:
-        return web.json_response({"error": "Abgelehnte Wörter: add, remove oder words erwartet"}, status=400)
+        return _bad_request("one of add, remove or words expected")
     if "words" in data:
         ok = isinstance(data["words"], list) and all(isinstance(w, str) for w in data["words"])
     else:
@@ -7010,7 +7050,7 @@ def _archive_one(file_type, filename):
     """
     import stat
     if not isinstance(filename, str) or not _MEDIA_NAME.fullmatch(filename) or filename.startswith("."):
-        raise _ArchiveError(400, "ungültiger Dateiname")
+        raise _ArchiveError(400, "Ungültiger Dateiname")
     archive_dir = os.path.join(DATA_DIR, "archive", f"{file_type}s")
     os.makedirs(archive_dir, exist_ok=True)
     src = os.path.join(SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, filename)
@@ -7131,13 +7171,13 @@ async def api_archive_file(request):
     try:
         data = await request.json()
     except ValueError:
-        return web.json_response({"error": "invalid JSON"}, status=400)
+        return _bad_request("body is not JSON")
     if not isinstance(data, dict):
-        return web.json_response({"error": "type und filename erforderlich"}, status=400)
+        return _bad_request("type and filename expected")
     file_type = data.get("type")  # "sound" or "image"
     filename = data.get("filename", "")
     if not filename or file_type not in ("sound", "image"):
-        return web.json_response({"error": "type und filename erforderlich"}, status=400)
+        return _bad_request("type and filename expected")
     if isinstance(filename, str) and filename in _referenced_names():
         # an entry, a digit or a key still points at it: archiving would leave it pointing at nothing
         uses = _file_usage()["sounds" if file_type == "sound" else "images"].get(filename, [])

@@ -238,7 +238,7 @@ def test_an_undo_never_marks_a_word_of_another_set_with_the_same_name(st, monkey
     create(name="Kopie", duplicate_from="eins")
     put("Affe", on=False, op="away")
     assert asyncio.run(server._save_errors(Req(None, "eins"), server.api_delete_set)).status == 200
-    assert "exists" in create(id="eins", name="Eins", duplicate_from="kopie")["error"]
+    assert "gibt es schon" in create(id="eins", name="Eins", duplicate_from="kopie")["error"]
     assert create(name="Eins", duplicate_from="kopie")["id"] == "eins-2"
     monkeypatch.setattr(server, "_fav_ops", {})         # a restart: nobody names it any more
     assert create(name="Eins", duplicate_from="kopie")["id"] == "eins"
@@ -341,8 +341,8 @@ def test_what_the_page_may_not_send(st):
                  {"letter": "A", "id": "id-Affe", "on": True, "op": "x" * 65}, {"letter": "A", "id": "id-Affe", "on": True, "undo": []}):
         r = asyncio.run(server._save_errors(Req(body), server.api_put_favorite))
         assert r.status == 400, body
-    assert put("weg") == (404, {"error": "entry not found"})
-    assert put("Affe", letter="B") == (404, {"error": "entry not found"})
+    assert put("weg") == (404, {"error": "Das Wort gibt es nicht mehr", "error_code": "entry_gone"})
+    assert put("Affe", letter="B") == (404, {"error": "Das Wort gibt es nicht mehr", "error_code": "entry_gone"})
     assert put("Affe", set_id="weg")[0] == 404
     assert "favorites" not in st or st["favorites"] == []
     st["favorites"] = [favorite("weg", 0)]

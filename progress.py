@@ -98,7 +98,7 @@ def _date(v):
 
 def validate_mastery(v):
     if not isinstance(v, int) or isinstance(v, bool) or v not in MASTERY_CHOICES:
-        raise ProgressError(f"mastery must be a whole number from {MASTERY_CHOICES[0]} to {MASTERY_CHOICES[-1]}")
+        raise ProgressError(f"Ziel: eine ganze Zahl von {MASTERY_CHOICES[0]} bis {MASTERY_CHOICES[-1]}")
     return v
 
 

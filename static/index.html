@@ -840,8 +840,9 @@
     .ui-job .jm b { display: block; font-size: 13px; }
     .ui-job .jm span { font-size: 12px; color: var(--ui-tx3); display: block; }
     .ui-job .jm span.e { color: #ff9aa4; }
-    .ui-toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px;
-      border-radius: 14px; background: #f2f3f7; color: #16181d; font-size: 14px; font-weight: 600; box-shadow: 0 16px 40px rgba(0,0,0,.5); max-width: calc(100vw - 32px); }
+    .ui-toast { position: fixed; left: 16px; right: 16px; bottom: 26px; margin-inline: auto; width: fit-content; max-width: min(560px, calc(100% - 32px)); z-index: 90; display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px;
+      border-radius: 14px; background: #f2f3f7; color: #16181d; font-size: 14px; font-weight: 600; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+    .ui-toast > span { overflow-wrap: anywhere; }
     .ui-toast.err { background: #ffe1e4; color: #5c0a14; }
     .ui-toast .ui-btn { color: #4a3fe0; height: 32px; }
     .ui-toast .ui-btn:hover { background: rgba(74,63,224,.1); }
@@ -4946,7 +4947,7 @@ function funkeykid() {
         const r = await res.json().catch(() => null);
         if (res.ok && r && r.ok) { if (onOk) onOk(r); return true; }
         if (res.status === 400 || res.status === 404 || res.status === 409) {
-          if (onOk && res.status === 404 && r && r.error === 'entry not found') onOk(null);
+          if (onOk && res.status === 404 && r && r.error_code === 'entry_gone') onOk(null);
           else {
             this.showToast('Nicht gespeichert: ' + ((r && r.error) || 'Fehler ' + res.status), 'error');
             this._edNeedRefresh = true;                        // show what the server has, not the refused change
@@ -5343,7 +5344,7 @@ function funkeykid() {
         let res;
         try { res = await this._api(this._edUrl(setId, L, '/entries/' + encodeURIComponent(id) + '/archive'), { method: 'POST', json: {} }); } catch { return false; }
         const r = await res.json().catch(() => null);
-        const gone = res.status === 404 && r && r.error === 'entry not found';
+        const gone = res.status === 404 && r && r.error_code === 'entry_gone';
         if ((res.ok && r && r.ok) || gone) {
           const i = this.ed && this.ed.setId === setId && this.ed.L === L ? this.ed.entries.findIndex(x => x.id === id) : -1;
           if (i >= 0) {
@@ -7594,7 +7595,7 @@ function funkeykid() {
       const keepUndo = !undo && undoOpen;
       this.toast = msg; this.toastType = type; this.toastUndo = !!undo || keepUndo;
       clearTimeout(this._toastTimer);
-      const ms = Math.max(undo || type === 'error' ? 6000 : 3000, keepUndo ? this._undoUntil - now : 0);
+      const ms = Math.max(undo || type === 'error' ? 6000 : 3000, keepUndo ? this._undoUntil - now : 0, Math.min(12000, String(msg).length * 70));   // time to read it (FUNK-131)
       this._toastTimer = setTimeout(() => {
         this.toast = ''; this.toastUndo = false; this._undoUntil = 0;
         const next = this._toastNext;

@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T04:52:26Z",
+  "generated_at": "2026-12-01T06:27:32Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201045223.0.0.json",
+        "source": "release-notes/261201062729.0.0.json",
+        "snapshot_sha256": "f4663217e9f110f7c0e62484fe88611b6f434dde1f5aa66eae630209308b0b66",
+        "captured_at": "2026-12-01T06:27:29Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-134",
+            "pill_en": "Back from archive",
+            "pill_de": "Archiv mit Rückweg",
+            "benefit_en": "Archived sounds and pictures can be heard, seen and brought back.",
+            "benefit_de": "Archivierte Töne und Bilder lassen sich anhören, ansehen und zurückholen.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Back from archive",
+        "intro": ""
+      },
+      "version": "261201062729.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 70,
+      "state": "reserved",
+      "reserved_at": "2026-12-01T06:27:29Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Back from archive",
+      "tickets": [
+        "FUNK-134"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201045223.0.0:release-notes/261201045223.0.0.json",
         "snapshot_sha256": "f4d3d9759464694b5aaacda0d1ad24aac2130c2d495a14f966b94c690ec97874",
         "captured_at": "2026-12-01T04:52:23Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201045223.0.0",
-      "tag": "",
+      "tag": "v261201045223.0.0",
       "release_channel": "stable",
       "release_sequence": 69,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T04:52:23Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T04:53:24Z",
       "published_at": null,
       "headline": "Keyboard on phones",
       "tickets": [
         "FUNK-133"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "e21208c361b0bd38cb2cb4db10d971def20b1bd4",
+          "subject": "feat: Tastatur page on the phone: all test keys in sight, a tap shows the key's settings (FUNK-133) (#77)",
+          "type": "feat",
+          "scope": "",
+          "tickets": [
+            "FUNK-133"
+          ],
+          "at": "2026-12-01T05:53:20+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-133",
+              "pill_en": "Keyboard on phones",
+              "pill_de": "Tastatur am Handy",
+              "benefit_en": "On the phone all test keys are in sight, and a tapped key shows its settings at once.",
+              "benefit_de": "Am Handy sind alle Testtasten zu sehen, und eine angetippte Taste zeigt sofort ihre Einstellungen.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "e21208c361b0bd38cb2cb4db10d971def20b1bd4",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/e21208c361b0bd38cb2cb4db10d971def20b1bd4",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5069,7 +5141,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201045223.0.0",
+    "base_version": "261201062729.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

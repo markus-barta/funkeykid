@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261201062729.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-01T06:27:29Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-134",
+      "pill_en": "Back from archive",
+      "pill_de": "Archiv mit Rückweg",
+      "benefit_en": "Archived sounds and pictures can be heard, seen and brought back.",
+      "benefit_de": "Archivierte Töne und Bilder lassen sich anhören, ansehen und zurückholen.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

@@ -1831,7 +1831,7 @@
                       <div class="text-sm text-error" x-show="!kmGenBusy() && kmGen()?.err" x-text="'Nicht erzeugt: ' + (kmGen()?.err || '')"></div>
                     </div>
                     <div class="fk-kmfile" x-show="!kmGenBusy() && kmGen()?.file">
-                      <button type="button" class="ui-pbtn" :class="kmGen()?.file && pl.f === 'taste/' + kmGen().file && 'on'" @click="kmPlay(kmGen()?.file)" :aria-label="'Anhören: ' + (kmGen()?.file || '')"><span x-html="kmGen()?.file && pl.f === 'taste/' + kmGen().file ? ui.ic.pause : ui.ic.play"></span></button>
+                      <button type="button" class="ui-pbtn" :class="kmGen()?.file && pl.f === 'taste/' + kmGen().file && 'on'" @click="kmPlay(kmGen()?.file)" :aria-label="(pl.f === 'taste/' + kmGen()?.file ? 'Stopp: ' : 'Anhören: ') + (kmGen()?.file || '')"><span x-html="kmGen()?.file && pl.f === 'taste/' + kmGen().file ? ui.ic.pause : ui.ic.play"></span></button>
                       <span class="ui-trunc" x-text="'Neu: ' + (kmGen()?.file || '')" :title="kmGen()?.file"></span>
                       <button type="button" class="ui-btn xs ui-btn-soft" @click="kmGenTake()">Nehmen</button>
                     </div>
@@ -3996,6 +3996,7 @@ function funkeykid() {
       this.kmSel = id;
       const prof = this.kmSelProfile = this.km.profile;
       this.kmEdit = this._kmForm(id);
+      this._kmAct('file'); this._kmAct('image');
       if (this._kmGenFor !== prof + '|' + id) {                // another key: its own sentence
         this._kmGenFor = prof + '|' + id;
         this.kmGenText = this.kmGen()?.text || this.kmGenIdeas[this.kbFindKey(id)?.icon] || '';
@@ -4096,19 +4097,22 @@ function funkeykid() {
       this.lib = { kind: k, q: '', key: { id: this.kmSel, profile: this.kmSelProfile } };
       this._refreshLists();
     },
+    // the newest act counts: choosing, starting an upload or a generation, selecting the key again (another page's map, too)
+    _kmRev: { file: 0, image: 0 },
+    _kmAct(field) { return ++this._kmRev[field]; },
     _kmHere(g) { return this.kmSel === g.id && this.kmSelProfile === g.profile && this.km.profile === g.profile; },
     async kmUpload(ev, field) {
       const file = ev.target.files && ev.target.files[0];
       ev.target.value = '';
       if (!file || !this.kmSel || !this.kmSelValid()) return;
-      const g = { id: this.kmSel, profile: this.kmSelProfile, had: this.kmEdit[field] };
+      const g = { id: this.kmSel, profile: this.kmSelProfile, rev: this._kmAct(field) };
       const form = new FormData();
       form.append('file', file);
       this.showToast('Lädt hoch …');
       const a = await this._uploadCall(field === 'image' ? 'images' : 'sounds', form);
       if (!a.ok) return;
       this._refreshLists();
-      if (!this._kmHere(g) || this.kmEdit[field] !== g.had) { this.showToast(`Hochgeladen als ${a.d.file}: liegt in der Bibliothek`); return; }   // a newer choice wins
+      if (!this._kmHere(g) || this._kmRev[field] !== g.rev) { this.showToast(`Hochgeladen als ${a.d.file}: liegt in der Bibliothek`); return; }   // a newer choice wins
       this.kmEdit[field] = a.d.file;
       this.showToast('Hochgeladen: noch speichern');
     },
@@ -4126,7 +4130,7 @@ function funkeykid() {
       const body = { kind: 'FX', word: name.replace(/\(.*?\)/g, ' ').replace(/[^\p{L}\p{N} -]+/gu, ' ').replace(/ +/g, ' ').trim() || 'Taste', slug_prefix: 'taste', prompt: text, duration: 3 };
       // FUNK-130: one id, one paid job, however often the start arrives: the same sentence again after a lost answer has the same id
       const op = was && was.lost && was.text === text ? was.op : this._newId();
-      const g = { op, id, profile, name, text, t0: Date.now(), had: this.kmEdit.file, job: null, jobAt: 0, wanted: '', sending: true, lost: false, err: '', file: '' };
+      const g = { op, id, profile, name, text, t0: Date.now(), rev: this._kmAct('file'), job: null, jobAt: 0, wanted: '', sending: true, lost: false, err: '', file: '' };
       this.kmGens = Object.assign({}, this.kmGens, { [k]: g });
       const r = await this._call('/api/generate/track', { method: 'POST', json: Object.assign(body, { op }) }, { ms: 60000, ok: d => d.ok === true && !!d.job_id });
       const now = this.kmGens[k];
@@ -4141,7 +4145,7 @@ function funkeykid() {
       } else if (!now.job) {                                   // (its event was faster than a lost answer)
         this._kmGenSet(g, { sending: false, lost: !r.answered, err: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`) });
         if (!r.answered) this.loadJobs();
-      } else this._kmGenSet(g, { sending: false });
+      } else { this._kmGenSet(g, { sending: false }); this.loadJobs(); }      // its job is known: is it still there?
     },
     // an event or a listed job: true if it was made here for a key
     _kmGenSee(j) {
@@ -4152,7 +4156,7 @@ function funkeykid() {
       if (j.status === 'error') this._kmGenSet(g, { sending: false, err: j.error || 'Unbekannter Fehler' });
       if (j.status === 'done') {
         this._refreshLists();
-        const here = this._kmHere(g), free = here && this.kmEdit.file === g.had && (this.kmEdit.action === 'sound' || this.kmEdit.action === 'imgsound');
+        const here = this._kmHere(g), free = here && this._kmRev.file === g.rev && (this.kmEdit.action === 'sound' || this.kmEdit.action === 'imgsound');
         this._kmGenSet(g, { sending: false, err: '', done: true, file: free ? '' : j.filename });
         if (free) {                                            // nothing else was chosen meanwhile: it is heard and taken
           this.kmEdit.file = j.filename;
@@ -4183,6 +4187,7 @@ function funkeykid() {
     kmGenTake() {
       const g = this.kmGen();
       if (!g || !g.file) return;
+      this._kmAct('file');
       this.kmEdit.file = g.file;
       this._kmGenSet(g, { file: '' });
     },
@@ -5998,6 +6003,7 @@ function funkeykid() {
       this.libClose();
       if (l && l.key) {                                        // FUNK-135: for a key, if it is still the selected one
         if (this.kmSel !== l.key.id || this.kmSelProfile !== l.key.profile) return;
+        this._kmAct(l.kind === 'IMG' ? 'image' : 'file');
         this.kmEdit[l.kind === 'IMG' ? 'image' : 'file'] = f;
         return;
       }

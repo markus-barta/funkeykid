@@ -225,7 +225,7 @@ Every key of the kids' keyboard can do something. The pure logic is in `keymap.p
 
 - **A key's sound (FUNK-135).** The panel of the chosen key takes a file from the library sheet (`lib.key`), an upload, or a sound made by the AI (`kmGenStart`: `/api/generate/track`
   kind FX without a target, 3 s, `taste_<name>_fx.mp3`; the special keys have a prepared sentence, `kmGenIdeas`). `kmGens` holds one per keyboard and key; a start has an id (FUNK-130), its job
-  is found by it (`_kmGenSee`: events and the job list). The result is taken into the panel and heard if the key is still the chosen one and nothing else was chosen meanwhile; else it waits there
+  is found by it (`_kmGenSee`: events and the job list). The result is taken into the panel and heard if the key is still the chosen one and starting it was the newest act there (`_kmRev`); else it waits there
   ("Neu: …", "Nehmen") and lies in the library. Nothing is assigned before "Speichern".
 
 ### Keyboard profiles (FUNK-63)

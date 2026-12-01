@@ -31,6 +31,8 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "gen_jobs", {})
     monkeypatch.setattr(server, "_issued_media_names", set())
     monkeypatch.setattr(server.set_backups, "names", lambda: set())
+    monkeypatch.setattr(server, "_refs_seen", None)
+    monkeypatch.setattr(server, "_refs_left", {})
     return d
 
 
@@ -81,7 +83,7 @@ def test_all_of_them_go_and_come_back(data):
 def test_dry_moves_nothing_and_counts_the_same(data):
     put(data, "a.mp3"), put(data, "b.mp3", age=10)
     st, r = many(["a.mp3", "b.mp3", "gone.mp3"], dry=True)
-    assert (st, r["n"], r["kept"], r["archived"]) == (200, 1, {"new": 1, "gone": 1}, [])
+    assert (st, r["n"], r["kept"], r["archived"], r["would"]) == (200, 1, {"new": 1, "gone": 1}, [], ["a.mp3"])
     assert files(data, "sounds") == ["a.mp3", "b.mp3"] and files(data, "archive/sounds") == []
     assert many(["a.mp3", "b.mp3", "gone.mp3"])[1]["kept"] == {"new": 1, "gone": 1}
 
@@ -141,6 +143,69 @@ def test_not_while_a_set_is_imported(data, monkeypatch):
     put(data, "a.mp3"), put(data, "a.png", folder="images")
     assert many(["a.mp3"])[0] == 409 and many(["a.png"], "image")[0] == 409 and many(["a.mp3"], dry=True)[0] == 409
     assert files(data, "sounds") == ["a.mp3"]
+
+
+def test_not_while_a_set_is_uploaded_or_a_quiz_runs(data, monkeypatch):
+    put(data, "a.mp3")
+    monkeypatch.setattr(server, "_uploading", {"t": 5})
+    assert many(["a.mp3"])[0] == 409
+    monkeypatch.setattr(server, "_uploading", {})
+
+    class Quiz:
+        active = True
+    monkeypatch.setattr(server, "quiz_engine", Quiz())
+    st, r = many(["a.mp3"])
+    assert st == 409 and "Quiz" in r["error"] and files(data, "sounds") == ["a.mp3"]
+
+
+def test_what_a_previewed_import_needs_stays(data, monkeypatch):
+    put(data, "local.mp3"), put(data, "a.mp3")
+    monkeypatch.setattr(server, "set_imports", {"t": {"path": "x.zip", "created": time.time(), "members": {}, "set":
+                        {"letters": {"A": {"entries": [{"tracks": {"DE": {"file": "local.mp3"}}}]}}, "numbers": {}}}})
+    r = many(["local.mp3", "a.mp3"])[1]
+    assert (r["n"], r["kept"]) == (1, {"import": 1}) and files(data, "sounds") == ["local.mp3"]
+
+
+def entry(file):
+    return {"s": {"name": "S", "letters": {"A": {"entries": [{"id": "e1", "word": "Affe", "image": "", "tracks": {"DE": {"file": file, "enabled": True}}}]}}}}
+
+
+def test_what_was_in_use_until_now_stays_for_the_undo(data, monkeypatch):
+    """The editor's "Rückgängig" puts the old name back without asking whether the file is there."""
+    server.settings["sets"] = entry("was.mp3")
+    put(data, "was.mp3"), put(data, "a.mp3")
+    call(("/api/archive/many", {"type": "sound", "filenames": ["x.mp3"]}))       # any request that writes: what is used is known
+    server.settings["sets"] = entry("other.mp3")
+    r = many(["was.mp3", "a.mp3"])[1]
+    assert (r["n"], r["kept"]) == (1, {"left": 1}) and files(data, "sounds") == ["was.mp3"]
+    now = time.monotonic()
+    monkeypatch.setattr(server.time, "monotonic", lambda: now + server.ARCHIVE_LEFT_S + 1)
+    assert many(["was.mp3"])[1]["n"] == 1
+
+
+def test_what_came_back_is_used_again(data):
+    server.settings["sets"] = entry("was.mp3")
+    put(data, "was.mp3")
+    server._note_refs()
+    server.settings["sets"] = entry("")
+    server._note_refs()
+    assert "was.mp3" in server._refs_left
+    server.settings["sets"] = entry("was.mp3")
+    server._note_refs()
+    assert server._refs_left == {} and many(["was.mp3"])[1]["kept"] == {"used": 1}
+
+
+def test_a_real_request_that_takes_a_file_off_is_noted(data, monkeypatch):
+    monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
+    server.settings["sets"] = entry("was.mp3")
+    put(data, "was.mp3")
+
+    async def go():
+        async with TestClient(TestServer(server.create_app())) as c:
+            r = await c.delete("/api/sets/s/letters/A/entries/id/e1")
+            return r.status
+    assert asyncio.run(go()) == 200 and "was.mp3" in server._refs_left
+    assert many(["was.mp3"])[1]["kept"] == {"left": 1}
 
 
 def test_sounds_not_while_they_are_levelled_pictures_yes(data):

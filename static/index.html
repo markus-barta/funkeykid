@@ -4854,7 +4854,8 @@ function funkeykid() {
     fileUndoShown() { return !!this.files.undo && this.files.undo.kind === this.files.kind; },
     _fileN(kind, n) { return n + (kind === 'sounds' ? (n === 1 ? ' Ton' : ' Töne') : (n === 1 ? ' Bild' : ' Bilder')); },
     _fileStays(kept) {
-      const t = { used: ['wird inzwischen benutzt', 'werden inzwischen benutzt'], state: ['gehört zu einem früheren Stand eines Sets', 'gehören zu einem früheren Stand eines Sets'],
+      const t = { used: ['wird inzwischen benutzt', 'werden inzwischen benutzt'], left: ['wurde bis vor Kurzem benutzt', 'wurden bis vor Kurzem benutzt'],
+        import: ['gehört zu einem Set, das gerade importiert wird', 'gehören zu einem Set, das gerade importiert wird'], state: ['gehört zu einem früheren Stand eines Sets', 'gehören zu einem früheren Stand eines Sets'],
         new: ['ist noch keine Stunde alt', 'sind noch keine Stunde alt'], job: ['ist in Arbeit oder wartet aufs Prüfen', 'sind in Arbeit oder warten aufs Prüfen'],
         gone: ['ist nicht mehr da', 'sind nicht mehr da'], failed: ['ging nicht', 'gingen nicht'] };
       return Object.keys(t).filter(k => kept[k] > 0).map(k => kept[k] + ' ' + t[k][kept[k] === 1 ? 0 : 1]).join(', ');
@@ -4862,18 +4863,19 @@ function funkeykid() {
     _okMany(d) { return Number.isInteger(d.n) && Array.isArray(d.archived) && this._isObj(d.kept); },
     async fileArchiveMany() {
       if (this.files.manyBusy || !this.fileManyN()) return;
-      const kind = this.files.kind, type = kind === 'sounds' ? 'sound' : 'image', filenames = this.fileListAll().slice(0, 5000);
-      const ok = { ok: d => this._okMany(d) };
+      const kind = this.files.kind, type = kind === 'sounds' ? 'sound' : 'image', filenames = this.fileListAll().slice(0, 5000), q = this.files.q.trim();
+      const ok = { ok: d => this._okMany(d) }, where = () => [this.tab, this.files.kind, this.files.use, this.files.q.trim()].join('|'), here = where();
       this.files.manyBusy = 'archive';
       try {
-        const look = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames, dry: true } }, ok);
+        const look = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames, dry: true } }, { ok: d => this._okMany(d) && Array.isArray(d.would) });
+        if (where() !== here) return;        // another list is shown meanwhile: this is not asked about it
         if (!look.ok) { this.showToast('Nichts archiviert: ' + look.error, 'error'); this._filesAgain(); return; }
         const stays = this._fileStays(look.d.kept);
         if (!look.d.n) { this.showToast('Jetzt kann nichts davon ins Archiv: ' + stays, 'error'); this._filesAgain(); return; }
         const yes = await this.ask({ title: this._fileN(kind, look.d.n) + ' archivieren?', ok: 'Archivieren',
-          text: 'Gelöscht wird nichts: Was aus der Bibliothek verschwindet, liegt danach im Archiv.' + (stays ? ' Es bleiben: ' + stays + '.' : '') });
+          text: (q ? 'Alle mit „' + q + '“ im Namen. ' : '') + 'Gelöscht wird nichts: Was aus der Bibliothek verschwindet, liegt danach im Archiv.' + (stays ? ' Es bleiben: ' + stays + '.' : '') });
         if (!yes) return;
-        const r = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames } }, { ...ok, ms: 60000 });
+        const r = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames: look.d.would } }, { ...ok, ms: 60000 });      // what the question was about, and no more
         if (!r.ok) { this.showToast(this._callErr('Nichts archiviert', r), 'error'); await this._filesAgain(); return; }
         const went = new Set(r.d.archived.map(a => a.file)), left = this._fileStays(r.d.kept);
         if (went.has(this.pl.f)) this.plStop();

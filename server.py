@@ -818,6 +818,33 @@ async def _save_errors(request, handler):
         return _refused(e)
 
 
+_refs_seen = None       # what the sets and key maps referred to when a page last changed something (FUNK-137)
+_refs_left = {}         # name → when it was seen to be referred to no more (time.monotonic)
+
+
+def _note_refs():
+    """Remember when a file name leaves the sets and key maps: a page's "Rückgängig" may want it back soon."""
+    global _refs_seen
+    refs, now = _referenced_names(), time.monotonic()
+    for name in (_refs_seen or set()) - refs:
+        _refs_left[name] = now
+    for name in [n for n, at in _refs_left.items() if n in refs or now - at > ARCHIVE_LEFT_S]:
+        del _refs_left[name]
+    _refs_seen = refs
+
+
+@web.middleware
+async def _note_changes(request, handler):
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return await handler(request)
+    if _refs_seen is None:
+        _note_refs()
+    try:
+        return await handler(request)
+    finally:
+        _note_refs()
+
+
 def _settings_bytes():
     """What settings.json holds (None: there is none, or it cannot be read)."""
     try:
@@ -5476,6 +5503,7 @@ def _finalize_job(job_id):
                     job["save_failed"] = True      # its file waits for review; a fill run stops (FUNK-75)
                     print(f"[gen] {job_id}: could not save the file on its entry: {ex}", flush=True)
                 if applied:
+                    _note_refs()
                     sse_broadcast("letter", {"set_id": t["set_id"], "letter": t["letter"], "entry_id": t["entry_id"], "origin": "job"})
             elif kind == "BG" and current == fname:
                 applied = True               # that background is already on the digit
@@ -5525,6 +5553,7 @@ def _fill_apply_held(job):
         e.update(json.loads(before))
         print(f"[fill] sample {job.get('id')} not saved on its word: {ex}", flush=True)
         raise _SaveFailed() from ex
+    _note_refs()
     job["target"], job["applied"] = t, True
     job.pop("held_target", None)
     sse_broadcast("letter", {"set_id": t["set_id"], "letter": t["letter"], "entry_id": t["entry_id"], "origin": "job"})
@@ -7127,29 +7156,34 @@ def _archive_not_now(file_type):
 
 
 ARCHIVE_NEW_S = 3600        # a file younger than this may be one that is not saved on a word or a key yet
+ARCHIVE_LEFT_S = 600        # one that was in use until now may come back with a page's "Rückgängig"
 ARCHIVE_MANY_MAX = 5000
 ARCHIVE_STEP = 20           # files between two looks at what is used (other requests are answered in between)
 
 
 def _archive_stays(file_type):
     """Archiving many at once (FUNK-137): a function that says why a file stays ("" if it can go), as things are now.
-    "used": a set or a key has it; "job": a job that runs or waits for review; "state": an earlier state of a set that
-    may be brought back; "new": just added; "gone": not in the library. Raises _ArchiveError if that cannot be told."""
+    "used": a set or a key has it; "left": one had it until a moment ago; "job": a job that runs or waits for review;
+    "state": an earlier state of a set that may be brought back; "import": a set that is being imported; "new": just
+    added; "gone": not in the library. Raises _ArchiveError if it is not the time, or that cannot be told."""
     _archive_not_now(file_type)
+    if _uploading:          # what that set needs is being looked up
+        raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
+    if quiz_engine.active:  # its question keeps the files it began with
+        raise _ArchiveError(409, "Gerade läuft ein Quiz. Versuch es danach nochmal.")
+    _note_refs()
     used, kept = _referenced_names(), set_backups.names()
     if kept is None:
         raise _ArchiveError(409, "Die früheren Stände der Sets lassen sich gerade nicht ganz lesen. Einzeln archivieren geht.")
     busy = {j.get("filename") for j in gen_jobs.values()
             if j.get("status") in ("queued", "generating") or ((j.get("target") or j.get("held_target")) and not j.get("applied"))}
+    coming = _referenced_names(*[imp["set"] for imp in set_imports.values()]) if set_imports else set()
     folder, now = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, time.time()
 
     def why(name):
-        if name in used:
-            return "used"
-        if name in busy:
-            return "job"
-        if name in kept:
-            return "state"
+        for reason, names in (("used", used), ("left", _refs_left), ("job", busy), ("state", kept), ("import", coming)):
+            if name in names:
+                return reason
         try:
             age = now - os.lstat(os.path.join(folder, name)).st_mtime
         except (OSError, ValueError):
@@ -7317,9 +7351,10 @@ def _archived_as(dst):
 async def api_archive_many(request):
     """Archive every one of these files that nothing needs (FUNK-137). Body: {"type", "filenames", "dry"?}.
 
-    Each file is looked at again right before it goes (see _archive_stays). Answers {"n": how many went, or would
-    with dry, "archived": [{"file", "name", "id"}], "kept": {reason: how many}, "error": why some failed, or ""}.
-    name and id: the file in the archive, as /api/archive/restore/many takes them.
+    Each file is looked at again right before it goes (see _archive_stays). Answers {"n": how many went, "archived":
+    [{"file", "name", "id"}], "kept": {reason: how many}, "error": why some failed, or ""}; with dry nothing goes,
+    n is how many would and "would" their names. name and id: the file in the archive, as /api/archive/restore/many
+    takes them.
     """
     try:
         data = await _json_object(request)
@@ -7332,7 +7367,7 @@ async def api_archive_many(request):
     if len(names) > ARCHIVE_MANY_MAX:
         return web.json_response({"error": f"Höchstens {ARCHIVE_MANY_MAX} Dateien auf einmal"}, status=400)
     await asyncio.get_running_loop().run_in_executor(None, set_backups.names)      # read off the event loop; remembered
-    n, archived, kept, error = 0, [], {}, ""
+    n, archived, would, kept, error = 0, [], [], {}, ""
     for i, name in enumerate(names):
         if i % ARCHIVE_STEP == 0:
             if i:
@@ -7360,9 +7395,11 @@ async def api_archive_many(request):
             kept[reason] = kept.get(reason, 0) + 1
         else:
             n += 1
+            if dry:
+                would.append(name)
     if archived:
         print(f"[archive] {len(archived)} {file_type}s archived, stayed: {kept}", flush=True)
-    return web.json_response({"ok": True, "n": n, "archived": archived, "kept": kept, "error": error})
+    return web.json_response({"ok": True, "n": n, "archived": archived, "kept": kept, "error": error, **({"would": would} if dry else {})})
 
 
 async def api_restore_many(request):
@@ -7491,10 +7528,10 @@ def _free_media_name(base, ext, folders):
 _issued_media_names = set()
 
 
-def _referenced_names():
-    """Every string in the sets and key maps: any file name an entry, track or key refers to."""
+def _referenced_names(*things):
+    """Every string in the sets and key maps (or in these things): any file name an entry, track or key refers to."""
     out = set()
-    stack = [settings.get("sets"), settings.get("keymaps")]
+    stack = list(things) or [settings.get("sets"), settings.get("keymaps")]
     while stack:
         v = stack.pop()
         if isinstance(v, dict):
@@ -7558,7 +7595,7 @@ def _reload_runtime():
 
 
 def create_app():
-    app = web.Application(middlewares=[_save_errors])
+    app = web.Application(middlewares=[_note_changes, _save_errors])
     # Status
     app.router.add_get("/api/events", api_sse)
     app.router.add_get("/api/status", api_get_status)

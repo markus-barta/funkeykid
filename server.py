@@ -452,7 +452,23 @@ def _register_job(job):
     done = [j for j in gen_jobs.values() if j.get("status") in ("done", "error")]
     for j in sorted(done, key=lambda j: j.get("finished") or j.get("started") or 0)[:max(0, len(done) - GEN_JOBS_KEEP)]:
         gen_jobs.pop(j["id"], None)
+        if _job_open(j):
+            _forgotten_open.add(j.get("filename"))
     return job
+
+
+_forgotten_open = set()     # files of forgotten jobs that a page may still offer for review (FUNK-137)
+
+
+def _job_open(j):
+    """Runs, or its file waits for review."""
+    return j.get("status") in ("queued", "generating") or bool((j.get("target") or j.get("held_target")) and not j.get("applied"))
+
+
+def _open_job_names():
+    return _forgotten_open | {j.get("filename") for j in gen_jobs.values() if _job_open(j)}
+
+
 # AI request/response log: the newest AI_LOG_MAX entries, kept in DATA_DIR/ai-log.jsonl so a restart or a
 # roll does not empty "KI-Anfragen & Antworten" (FUNK-90). Prompts and short answers only, never keys.
 ai_log = []
@@ -816,6 +832,35 @@ async def _save_errors(request, handler):
         return web.json_response(_SAVE_UNCERTAIN, status=500)
     except _Refused as e:
         return _refused(e)
+    except _NotNow as e:
+        return web.json_response({"error": e.msg}, status=e.status)
+
+
+_refs_seen = None       # what the sets, key maps and open jobs referred to at the last look (FUNK-137)
+_refs_left = {}         # name → when it was seen to be referred to no more (time.monotonic)
+
+
+def _note_refs():
+    """Remember when a file name leaves the sets, key maps and open jobs: a page's "Rückgängig" may want it back soon,
+    or a reviewed file is about to be put on its word."""
+    global _refs_seen
+    refs, now = _referenced_names() | _open_job_names(), time.monotonic()
+    for name in (_refs_seen or set()) - refs:
+        _refs_left[name] = now
+    for name in [n for n, at in _refs_left.items() if n in refs or now - at > ARCHIVE_LEFT_S]:
+        del _refs_left[name]
+    _refs_seen = refs
+
+
+@web.middleware
+async def _note_changes(request, handler):
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return await handler(request)
+    _note_refs()            # also what came in without a request: a file a job or a fill run put on a word
+    try:
+        return await handler(request)
+    finally:
+        _note_refs()
 
 
 def _settings_bytes():
@@ -1027,6 +1072,9 @@ def stop_all_sounds():
     return gen
 
 
+_sequences = {}         # a sequence that starts or plays → its files: some are opened later (FUNK-137)
+
+
 def play_sound_sequence(paths, gap_ms=120, on_done=None):
     """Play sound files back-to-back in a daemon thread. Stops when a newer sound starts.
 
@@ -1039,8 +1087,6 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
     `on_done()` (FUNK-39) is called once when the sequence has ended, however it
     ended: played through, failed, or cut short by stop_all_sounds or a newer sound.
     """
-    # the generation comes with the stop, atomically: two sequences started at once never share one
-    gen = stop_all_sounds()
     # Normalize to list of (path, vol_pct) tuples
     norm = []
     for p in paths or ():
@@ -1048,7 +1094,20 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
             norm.append((p[0], int(p[1]) if len(p) > 1 else 100))
         else:
             norm.append((p, 100))
+    me = object()
+    _sequences[me] = [str(p) for p, _ in norm]          # from now on, until it has ended or could not start
+    try:
+        _start_sequence(me, norm, gap_ms, on_done)
+    except BaseException:
+        _sequences.pop(me, None)
+        raise
+
+
+def _start_sequence(me, norm, gap_ms, on_done):
+    # the generation comes with the stop, atomically: two sequences started at once never share one
+    gen = stop_all_sounds()
     if not norm:
+        _sequences.pop(me, None)
         if on_done:
             threading.Thread(target=on_done, daemon=True).start()
         return
@@ -1095,6 +1154,7 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None):
                 if i < len(file_list) - 1 and gap_ms > 0:
                     time.sleep(gap_ms / 1000.0)
         finally:
+            _sequences.pop(me, None)
             if on_done:
                 try:
                     on_done()
@@ -1335,15 +1395,20 @@ def _resolve_press(key_name, raw_key, mods=(), without=None, pid=None):
     return kid, matched, action, aliases.get(kid)
 
 
+_pressed_at = float("-inf")     # the last press (time.monotonic): for a moment it holds the files it found (FUNK-137)
+
+
 def handle_key(key_name, raw_key=None, mods=(), virtual=False):
     """Handle a key press: a key-map entry wins (FUNK-62), else the built-in behaviour.
 
     ``virtual`` presses (test keyboard, /api/press) behave the same, but never
     confirm a guessed key code: only the real keyboard can do that (FUNK-63).
     """
+    global _pressed_at
     raw_key = raw_key or key_name
     if time.time() - startup_time < STARTUP_GRACE_SECONDS:
         return
+    _pressed_at = time.monotonic()
     pid = _keymap_profile()                # the profile this press belongs to
     kid, matched, action, code = _resolve_press(key_name, raw_key, mods, pid=pid)
     has_content = bool(get_enabled_entries(key_name)) if action is None and len(key_name) <= 2 else False
@@ -3046,6 +3111,8 @@ async def api_patch_entry(request):
     _, entry = _find_entry(entries, entry_id)
     if entry is None:
         return web.json_response(_NO_WORD, status=404)
+    if restore:
+        _bring_back(_patch_files(patch))
     import copy as _copy
     snapshot = _copy.deepcopy(entries)
     try:
@@ -3224,6 +3291,8 @@ async def api_add_entry(request):
         if have is not None:                    # a repeat of an add whose answer got lost: nothing twice
             import copy as _copy
             return web.json_response({"ok": True, "id": eid, "index": i, "existed": True, "entry": _copy.deepcopy(have)})
+    if restore:
+        _bring_back(_patch_files(patch))
     entry = {"word": "", "image": "", "enabled": True, "tracks": {}}
     if isinstance(eid, str) and _ENTRY_ID.fullmatch(eid):
         entry["id"] = eid
@@ -3412,6 +3481,8 @@ async def api_patch_number(request):
         return _refused(e)
     if "image" in patch or "enabled" in patch:
         return _bad_request("a number has backgrounds, not one picture, and is always on")
+    if restore:
+        _bring_back(_patch_files(patch))
     nums, n, snapshot = _number_for_write(set_id, digit)
     if "word" in patch:
         n["word"] = patch["word"]
@@ -3462,6 +3533,8 @@ async def api_number_bg_add(request):
     enabled, index = data.get("enabled", True), data.get("index")
     if not image or not isinstance(enabled, bool) or (index is not None and (isinstance(index, bool) or not isinstance(index, int))):
         return _bad_request("image, enabled (true/false) and index (a number) please")
+    if restore:
+        _bring_back([("image", image)])
     nums, n, snapshot = _number_for_write(set_id, digit)
     if _bg_index(n, image) >= 0:
         return web.json_response(_bg_answer(op, {"ok": True, "existed": True}))
@@ -5476,6 +5549,7 @@ def _finalize_job(job_id):
                     job["save_failed"] = True      # its file waits for review; a fill run stops (FUNK-75)
                     print(f"[gen] {job_id}: could not save the file on its entry: {ex}", flush=True)
                 if applied:
+                    _note_refs()
                     sse_broadcast("letter", {"set_id": t["set_id"], "letter": t["letter"], "entry_id": t["entry_id"], "origin": "job"})
             elif kind == "BG" and current == fname:
                 applied = True               # that background is already on the digit
@@ -5525,6 +5599,7 @@ def _fill_apply_held(job):
         e.update(json.loads(before))
         print(f"[fill] sample {job.get('id')} not saved on its word: {ex}", flush=True)
         raise _SaveFailed() from ex
+    _note_refs()
     job["target"], job["applied"] = t, True
     job.pop("held_target", None)
     sse_broadcast("letter", {"set_id": t["set_id"], "letter": t["letter"], "entry_id": t["entry_id"], "origin": "job"})
@@ -7118,6 +7193,77 @@ def _unarchive(file_type, filename, dst):
         print(f"[archive] could not restore {filename}: {e}", flush=True)
 
 
+class _NotNow(_ArchiveError):
+    """An undo that has to wait: 503, the page tries again."""
+
+
+def _bring_back(files):
+    """An undo names files as they were: one that was archived since comes back with it (FUNK-137). files: (type, name).
+    It has its own name again: no other file was given that meanwhile (see _free_media_name)."""
+    for file_type, name in files:
+        if not name or os.path.lexists(os.path.join(SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, name)):
+            continue
+        try:
+            _restore_one(file_type, name)
+            print(f"[archive] {name} brought back for an undo", flush=True)
+        except _ArchiveError as e:
+            if e.status not in (400, 404):          # it is there, and cannot come now
+                raise _NotNow(503, e.msg) from e
+
+
+def _patch_files(patch):
+    return [("image", patch.get("image"))] + [("sound", t.get("file")) for t in patch.get("tracks", {}).values()]
+
+
+def _archive_not_now(file_type):
+    """Raises _ArchiveError while others write library files by their names."""
+    if _committing:         # an import that fails takes the files away that it wrote; one that works needs those it found
+        raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
+    if file_type == "sound" and _normalize_all_lock.locked():       # it writes over the files it read
+        raise _ArchiveError(409, "Die Töne werden gerade angeglichen. Versuch es danach nochmal.")
+
+
+ARCHIVE_NEW_S = 3600        # a file younger than this may be one that is not saved on a word or a key yet
+ARCHIVE_LEFT_S = 600        # one that was in use until now may come back with a page's "Rückgängig"
+PLAYING_S = 15
+ARCHIVE_MANY_MAX = 1000     # its undo, with the names, stays below the 1 MiB a request may have
+ARCHIVE_STEP = 20           # files between two looks at what is used (other requests are answered in between)
+
+
+def _archive_stays(file_type):
+    """Archiving many at once (FUNK-137): a function that says why a file stays ("" if it can go), as things are now.
+    "used": a set or a key has it; "left": one, or a job, had it until a moment ago, or it is being played or was heard last;
+    "job": a job that runs or waits for review;
+    "state": an earlier state of a set that may be brought back; "import": a set that is being imported; "new": just
+    added; "gone": not in the library. Raises _ArchiveError if it is not the time, or that cannot be told."""
+    _archive_not_now(file_type)
+    if _uploading:          # what that set needs is being looked up
+        raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
+    if time.monotonic() - _pressed_at < PLAYING_S:
+        raise _ArchiveError(409, "Gerade wird gespielt. Versuch es gleich nochmal.")
+    if quiz_engine.active:  # its question keeps the files it began with
+        raise _ArchiveError(409, "Gerade läuft ein Quiz. Versuch es danach nochmal.")
+    _note_refs()
+    used, jobs, kept = _referenced_names(), _open_job_names(), set_backups.names()
+    if kept is None:
+        raise _ArchiveError(409, "Die früheren Stände der Sets lassen sich gerade nicht ganz lesen. Einzeln archivieren geht.")
+    plays = _referenced_names(list(_heard or ()), list(_sequences.values()))      # what "Nochmal" would play, and what plays
+    plays = {os.path.basename(n) for n in plays}
+    coming = _referenced_names(*[imp["set"] for imp in set_imports.values()]) if set_imports else set()
+    folder, now = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR, time.time()
+
+    def why(name):
+        for reason, names in (("used", used), ("left", _refs_left), ("left", plays), ("job", jobs), ("state", kept), ("import", coming)):
+            if name in names:
+                return reason
+        try:
+            age = now - os.lstat(os.path.join(folder, name)).st_mtime
+        except (OSError, ValueError):
+            return "gone"
+        return "new" if age < ARCHIVE_NEW_S else ""
+    return why
+
+
 def _restore_name(file_type, filename):
     """The library name for an archived file: its own (as it is in the archive, see _archive_one), or a free one if
     that is taken: by a file, or by a running job."""
@@ -7130,8 +7276,8 @@ def _restore_name(file_type, filename):
     return _free_media_name(stem, ext, folders)
 
 
-def _restore_one(file_type, filename):
-    """Put an archived file back into the library; returns its name there (FUNK-134).
+def _restore_one(file_type, filename, ino=None):
+    """Put an archived file back into the library; returns its name there (FUNK-134). ino: only if it is that one.
 
     Never over another file and never through a link. It is published first and leaves the archive then: whatever
     fails in between, it is in one of the two places. Raises _ArchiveError(status, message).
@@ -7146,12 +7292,9 @@ def _restore_one(file_type, filename):
         st = os.lstat(src)
     except (OSError, ValueError):
         st = None
-    if st is None or not stat.S_ISREG(st.st_mode):
+    if st is None or not stat.S_ISREG(st.st_mode) or (ino is not None and str(st.st_ino) != ino):
         raise _ArchiveError(404, f"Im Archiv gibt es diese Datei nicht mehr: {filename}")
-    if _committing:         # an import that fails takes the files away that it wrote, by their names: never this one
-        raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
-    if file_type == "sound" and _normalize_all_lock.locked():       # it writes over the files it read, by their names
-        raise _ArchiveError(409, "Die Töne werden gerade angeglichen. Versuch es danach nochmal.")
+    _archive_not_now(file_type)
     folder = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR
     name = None
     try:
@@ -7265,6 +7408,110 @@ async def api_archive_file(request):
     return web.json_response({"ok": True, "archived": filename, "to": dst})
 
 
+def _file_type_of(data):
+    return data.get("type") if data.get("type") in ("sound", "image") else None
+
+
+def _archived_as(dst):
+    try:
+        ino = str(os.lstat(dst).st_ino)
+    except OSError:         # gone again: nothing to undo
+        ino = ""
+    return {"name": os.path.basename(dst), "id": ino}
+
+
+async def api_archive_many(request):
+    """Archive every one of these files that nothing needs (FUNK-137). Body: {"type", "filenames", "dry"?}.
+
+    Each file is looked at again right before it goes (see _archive_stays). Answers {"n": how many went, "archived":
+    [{"file", "name", "id"}], "kept": {reason: how many}, "error": why some failed, or ""}; with dry nothing goes,
+    n is how many would and "would" their names. name and id: the file in the archive, as /api/archive/restore/many
+    takes them.
+    """
+    try:
+        data = await _json_object(request)
+    except ValueError as e:
+        return _refused(e)
+    file_type, names, dry = _file_type_of(data), data.get("filenames"), data.get("dry") is True
+    if not file_type or not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        return _bad_request("type and filenames expected")
+    names = list(dict.fromkeys(names))
+    if len(names) > ARCHIVE_MANY_MAX:
+        return web.json_response({"error": f"Höchstens {ARCHIVE_MANY_MAX} Dateien auf einmal"}, status=400)
+    await asyncio.get_running_loop().run_in_executor(None, set_backups.names)      # read off the event loop; remembered
+    n, archived, would, kept, error = 0, [], [], {}, ""
+    for i, name in enumerate(names):
+        if i % ARCHIVE_STEP == 0:
+            if i:
+                await asyncio.sleep(0)
+            try:
+                why = _archive_stays(file_type)
+            except _ArchiveError as e:
+                if not n:
+                    return web.json_response({"error": e.msg}, status=e.status)
+                error = e.msg
+                kept["failed"] = kept.get("failed", 0) + len(names) - i
+                break
+        reason = why(name)
+        if not reason and not dry:
+            try:
+                archived.append({"file": name, **_archived_as(_archive_one(file_type, name))})
+            except _ArchiveError as e:
+                reason = "gone" if e.status == 404 else "failed"
+                if reason == "failed":
+                    error = error or e.msg
+                if e.status == 507:             # the disk: the others stay where they are
+                    kept["failed"] = kept.get("failed", 0) + len(names) - i
+                    break
+        if reason:
+            kept[reason] = kept.get(reason, 0) + 1
+        else:
+            n += 1
+            if dry:
+                would.append(name)
+    if archived:
+        print(f"[archive] {len(archived)} {file_type}s archived, stayed: {kept}", flush=True)
+    return web.json_response({"ok": True, "n": n, "archived": archived, "kept": kept, "error": error, **({"would": would} if dry else {})})
+
+
+async def api_restore_many(request):
+    """Undo of api_archive_many: bring exactly these archived files back (FUNK-137).
+
+    Body: {"type", "files": [{"name", "id", "file"?}]}, as that answered. Answers {"n", "renamed": how many have another name now,
+    "failed": how many are not back, "error": why, or "", "rest": those of them that can be tried again}."""
+    try:
+        data = await _json_object(request)
+    except ValueError as e:
+        return _refused(e)
+    file_type, files = _file_type_of(data), data.get("files")
+    if (not file_type or not isinstance(files, list) or not files or len(files) > ARCHIVE_MANY_MAX
+            or not all(isinstance(f, dict) and isinstance(f.get("name"), str) and isinstance(f.get("id"), str) for f in files)):
+        return _bad_request("type and files expected")
+    n, renamed, failed, gone, error, rest = 0, 0, 0, 0, "", []
+    for i, f in enumerate(files):
+        if i and i % ARCHIVE_STEP == 0:
+            await asyncio.sleep(0)
+        try:
+            name = _restore_one(file_type, f["name"], f["id"])
+        except _ArchiveError as e:
+            error = error or e.msg
+            if e.status in (409, 507):          # not now, or the disk: that is so for the others, too
+                rest = files[i:]
+                failed += len(rest)
+                break
+            failed += 1
+            gone += e.status == 404
+            continue
+        n += 1
+        renamed += name != f.get("file", f["name"])
+    if gone == len(files):
+        return web.json_response({"error": "Keine davon ist noch im Archiv"}, status=404)
+    if not n:
+        return web.json_response({"error": error}, status=409)
+    print(f"[archive] {n} {file_type}s brought back, not: {failed}", flush=True)
+    return web.json_response({"ok": True, "n": n, "renamed": renamed, "failed": failed, "error": error, "rest": rest})
+
+
 async def api_restore_file(request):
     """Put an archived file back into the library. Body: {"type", "filename"}; answers the name it has there (FUNK-134)."""
     try:
@@ -7322,7 +7569,7 @@ async def serve_ai_file(request):
 
 
 def _free_media_name(base, ext, folders):
-    """base.ext, or base-2.ext …: a name no file in folders has, no job was given
+    """base.ext, or base-2.ext …: a name no file in folders or in the archive has, no job was given
     since start and nothing in the settings refers to.
 
     A generated file never replaces another one: "Busse" and "Buße" share a slug
@@ -7340,6 +7587,7 @@ def _free_media_name(base, ext, folders):
         suffix = f"-{n}" if n > 1 else ""
         return f"{base[:MEDIA_NAME_MAX - len(suffix) - len(ext) - 1]}{suffix}.{ext}"
 
+    folders = (*folders, _archive_dir("sound"), _archive_dir("image"))      # it may come back (FUNK-137)
     n = 1
     name = candidate(n)
     while name in taken or any(os.path.lexists(os.path.join(d, name)) for d in folders):   # a dangling link counts (FUNK-73)
@@ -7354,10 +7602,10 @@ def _free_media_name(base, ext, folders):
 _issued_media_names = set()
 
 
-def _referenced_names():
-    """Every string in the sets and key maps: any file name an entry, track or key refers to."""
+def _referenced_names(*things):
+    """Every string in the sets and key maps (or in these things): any file name an entry, track or key refers to."""
     out = set()
-    stack = [settings.get("sets"), settings.get("keymaps")]
+    stack = list(things) or [settings.get("sets"), settings.get("keymaps")]
     while stack:
         v = stack.pop()
         if isinstance(v, dict):
@@ -7421,7 +7669,7 @@ def _reload_runtime():
 
 
 def create_app():
-    app = web.Application(middlewares=[_save_errors])
+    app = web.Application(middlewares=[_note_changes, _save_errors])
     # Status
     app.router.add_get("/api/events", api_sse)
     app.router.add_get("/api/status", api_get_status)
@@ -7534,6 +7782,8 @@ def create_app():
     app.router.add_post("/api/archive", api_archive_file)
     app.router.add_get("/api/archive", api_list_archive)
     app.router.add_post("/api/archive/restore", api_restore_file)
+    app.router.add_post("/api/archive/many", api_archive_many)
+    app.router.add_post("/api/archive/restore/many", api_restore_many)
     app.router.add_get("/archive/{kind}/{filename}", serve_archive_file)
     app.router.add_get("/api/files/usage", api_file_usage)
     app.router.add_get("/ai/{path:.+}", serve_ai_file)

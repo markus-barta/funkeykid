@@ -198,7 +198,8 @@
     .dash-bar.is-today > i { box-shadow: 0 0 0 2px var(--c1); }
     .dash-bar.is-hover > i { filter: brightness(1.25); } .dash-bar.is-hover { background: rgba(255,255,255,.05); border-radius: 4px 4px 0 0; }
     .dash-x { display: flex; gap: 3px; margin-left: 2.4rem; margin-top: 0.35rem; font-size: 0.7rem; opacity: .55; }
-    .dash-x > span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; overflow: visible; }
+    .dash-x > span { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; white-space: nowrap; }   /* wider than its bar: to both sides */
+    .dash-x > span:last-child { justify-content: flex-end; }
     .dash-kb { container-type: inline-size; padding: 0.75rem 0.8rem 0.65rem; border-radius: 1rem; background: linear-gradient(180deg, #12161b, #0c0f12);
       border: 1px solid oklch(var(--b3)); box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 6px 18px rgba(0,0,0,.25); }
     .dash-kr { --u: calc(100cqw / 12.8); display: flex; gap: calc(var(--u) * 0.1); margin-bottom: calc(var(--u) * 0.1); }
@@ -386,6 +387,8 @@
     /* FUNK-78: Dateien */
     .ui-fsearch { width: 220px; max-width: 100%; height: 38px; }
     .ui-fnote { font-size: 12.5px; margin: -8px 0 14px; }
+    .ui-fmany { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; font-size: 13px; color: var(--ui-tx2); }
+    .ui-fmany > span { overflow-wrap: anywhere; }
     .ui-flist { padding: 6px; }
     .ui-frow { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; min-width: 0; }
     .ui-frow:hover { background: rgba(255,255,255,.03); }
@@ -2314,6 +2317,15 @@
       </div>
       <p class="ui-faint ui-fnote" x-text="filesNote()"></p>
 
+      <!-- everything unused at once (FUNK-137) -->
+      <div class="ui-fmany" x-show="fileManyN() || fileUndoShown()">
+        <button type="button" class="ui-btn sm ui-btn-line" id="ui-fmany" x-show="fileManyN()" @click="fileArchiveMany()" :aria-disabled="files.manyBusy ? 'true' : 'false'">
+          <span x-html="ui.ic.archive" aria-hidden="true"></span><span x-text="files.manyBusy === 'archive' ? 'Archiviert …' : files.q.trim() ? 'Alle ' + fileManyN() + ' gefundenen archivieren' : 'Alle ' + fileManyN() + ' archivieren'"></span></button>
+        <span x-show="fileUndoShown()" x-text="fileUndoShown() ? files.undo.text : ''"></span>
+        <button type="button" class="ui-btn sm ui-btn-line" id="ui-fundo" x-show="fileUndoShown()" @click="fileUndoMany()" :aria-disabled="files.manyBusy ? 'true' : 'false'">
+          <span x-html="ui.ic.undo" aria-hidden="true"></span><span x-text="files.manyBusy === 'undo' ? 'Holt …' : 'Rückgängig'"></span></button>
+      </div>
+
       <!-- archive (FUNK-134): hear, see, bring back -->
       <section class="ui-card ui-farch" id="ui-farch" x-show="files.archiveOpen" x-transition.opacity aria-labelledby="farch-h"
                x-effect="if (String(pl.f || '').startsWith('archiv/') && !(files.archiveOpen && archList().includes(pl.f.slice(7)))) plStop()">
@@ -3446,7 +3458,7 @@ function funkeykid() {
     fill: null, _fillSeq: 0, fillAsk: false, fillBusy: false, fillHidden: '',   // FUNK-75; fillAsk: false | 'missing' | 'redo' (FUNK-87)
     outdated: null, _outdatedSeq: 0, _fillSamplePlayed: '', _fillStartedHere: '', // FUNK-87
     rel: { loading: false, error: '', data: null, sel: '', lang: 'de', fresh: [], copied: '', seq: 0 },  // FUNK-88
-    files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, archErr: '', archLimit: 100, archBusy: '', confirm: '' },   // FUNK-78
+    files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, archErr: '', archLimit: 100, archBusy: '', confirm: '', manyBusy: '', undo: null },   // FUNK-78
     _fileUsageSeq: 0, _fileUsageBusy: 0,
     dlg: null, _dlgReturn: null,   // FUNK-80
     vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
@@ -4835,6 +4847,79 @@ function funkeykid() {
       if (kind === 'sounds') this.sounds = this.sounds.filter(x => x !== f); else this.images = this.images.filter(x => x !== f);
       if (this.files.archiveOpen) this._loadArchive(); else this.files.archive = null;
       this.showToast(`${f} archiviert`);
+    },
+    // everything unused that the search shows, in one step (FUNK-137). The server looks at each file again; what it
+    // would do is asked first, so the question has the real numbers.
+    fileManyN() { const n = this.files.use === 'unused' && this.files.usage ? this.fileListAll().length : 0; return n > 1 ? n : 0; },
+    fileUndoShown() { return !!this.files.undo && this.files.undo.kind === this.files.kind; },
+    _fileN(kind, n) { return n + (kind === 'sounds' ? (n === 1 ? ' Ton' : ' Töne') : (n === 1 ? ' Bild' : ' Bilder')); },
+    _fileStays(kept) {
+      const t = { used: ['wird inzwischen benutzt', 'werden inzwischen benutzt'], left: ['wurde bis vor Kurzem benutzt', 'wurden bis vor Kurzem benutzt'],
+        import: ['gehört zu einem Set, das gerade importiert wird', 'gehören zu einem Set, das gerade importiert wird'], state: ['gehört zu einem früheren Stand eines Sets', 'gehören zu einem früheren Stand eines Sets'],
+        new: ['ist noch keine Stunde alt', 'sind noch keine Stunde alt'], job: ['ist in Arbeit oder wartet aufs Prüfen', 'sind in Arbeit oder warten aufs Prüfen'],
+        gone: ['ist nicht mehr da', 'sind nicht mehr da'], failed: ['ging nicht', 'gingen nicht'] };
+      return Object.keys(t).filter(k => kept[k] > 0).map(k => kept[k] + ' ' + t[k][kept[k] === 1 ? 0 : 1]).join(', ');
+    },
+    _okMany(d) { return Number.isInteger(d.n) && Array.isArray(d.archived) && this._isObj(d.kept); },
+    async fileArchiveMany() {
+      if (this.files.manyBusy || !this.fileManyN()) return;
+      const kind = this.files.kind, type = kind === 'sounds' ? 'sound' : 'image', all = this.fileListAll(), q = this.files.q.trim(), max = 1000;
+      const ok = { ok: d => this._okMany(d) }, where = () => [this.tab, this.files.kind, this.files.use, this.files.q.trim()].join('|'), here = where();
+      this.files.manyBusy = 'archive';
+      try {
+        let filenames = [], kept = {};       // what would go: looked through in parts, until a batch is full
+        for (let i = 0; i < all.length && filenames.length < max; i += max) {
+          const look = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames: all.slice(i, i + max), dry: true } }, { ok: d => this._okMany(d) && Array.isArray(d.would) });
+          if (where() !== here) return;      // another list is shown meanwhile: this is not asked about it
+          if (!look.ok) { this.showToast('Nichts archiviert: ' + look.error, 'error'); this._filesAgain(); return; }
+          filenames = filenames.concat(look.d.would).slice(0, max);
+          for (const [k, n] of Object.entries(look.d.kept)) kept[k] = (kept[k] || 0) + n;
+        }
+        const stays = this._fileStays(kept);
+        if (!filenames.length) { this.showToast('Jetzt kann nichts davon ins Archiv: ' + stays, 'error'); this._filesAgain(); return; }
+        const yes = await this.ask({ title: this._fileN(kind, filenames.length) + ' archivieren?', ok: 'Archivieren',
+          text: (q ? 'Alle mit „' + q + '“ im Namen. ' : '') + 'Gelöscht wird nichts: Was aus der Bibliothek verschwindet, liegt danach im Archiv.' + (stays ? ' Es bleiben: ' + stays + '.' : '') });
+        if (!yes) return;
+        const r = await this._call('/api/archive/many', { method: 'POST', json: { type, filenames } }, { ...ok, ms: 60000 });      // what the question was about, and no more
+        if (!r.ok) { this.showToast(this._callErr('Nichts archiviert', r), 'error'); await this._filesAgain(); return; }
+        const went = new Set(r.d.archived.map(a => a.file)), left = this._fileStays(r.d.kept);
+        if (went.has(this.pl.f)) this.plStop();
+        if (kind === 'sounds') this.sounds = this.sounds.filter(x => !went.has(x)); else this.images = this.images.filter(x => !went.has(x));
+        const text = this._fileN(kind, r.d.n) + ' archiviert';
+        if (r.d.n) this.files.undo = { kind, files: r.d.archived, text: text + '.' };
+        this.showToast(r.d.n ? text + (left ? '. Es bleiben: ' + left : '') + (r.d.error ? ' (' + r.d.error + ')' : '') : 'Nichts archiviert: ' + (r.d.error || left), r.d.n && !r.d.error ? 'success' : 'error');
+        await this._filesAgain();
+      } finally { this.files.manyBusy = ''; this._filesFocus(['ui-fundo', 'ui-fmany']); }
+    },
+    async fileUndoMany() {
+      const u = this.files.undo;
+      if (this.files.manyBusy || !u) return;
+      this.files.manyBusy = 'undo';
+      try {
+        const r = await this._call('/api/archive/restore/many', { method: 'POST', json: { type: u.kind === 'sounds' ? 'sound' : 'image', files: u.files.map(f => f.file === f.name ? { name: f.name, id: f.id } : f) } },
+          { ms: 60000, ok: d => Number.isInteger(d.n) && Number.isInteger(d.renamed) && Number.isInteger(d.failed) });
+        if (!r.ok) {
+          this.showToast(this._callErr('Nicht zurückgeholt', r), 'error');
+          if (r.status === 404) this.files.undo = null;      // none of them is in the archive any more
+        } else {
+          const rest = Array.isArray(r.d.rest) ? r.d.rest : [];
+          this.files.undo = rest.length ? { kind: u.kind, files: rest, text: this._fileN(u.kind, rest.length) + ' noch im Archiv.' } : null;
+          this.showToast(this._fileN(u.kind, r.d.n) + (r.d.n === 1 ? ' ist' : ' sind') + ' wieder in der Bibliothek' + (r.d.renamed ? ', ' + r.d.renamed + ' unter neuem Namen' : '')
+            + (r.d.failed ? '; ' + r.d.failed + ' nicht: ' + r.d.error : ''), r.d.failed ? 'error' : 'success');
+        }
+        await this._filesAgain();
+      } finally { this.files.manyBusy = ''; this._filesFocus(['ui-fmany', 'ui-fundo']); }
+    },
+    async _filesAgain() {                    // what is in the library, what uses it, what is in the archive
+      if (!this.files.archiveOpen) this.files.archive = null;
+      await Promise.all([this._refreshLists(), this.loadFileUsage(), this.files.archiveOpen ? this._loadArchive() : null]);
+    },
+    _filesFocus(ids) {                       // the button that had it may be gone: never left on nothing
+      this.$nextTick(() => {
+        if (this.tab !== 'files' || this.dlg || (document.activeElement && document.activeElement !== document.body && document.activeElement.getClientRects().length)) return;
+        const seen = x => x && x.getClientRects().length;
+        (ids.map(id => document.getElementById(id)).find(seen) || [...document.querySelectorAll('[aria-label="Filter"] [aria-selected="true"]')].find(seen))?.focus();
+      });
     },
     filesArchiveToggle() {
       this.files.archiveOpen = !this.files.archiveOpen;

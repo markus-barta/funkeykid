@@ -400,14 +400,67 @@ def test_what_says_nothing_about_the_child_is_not_counted(play, monkeypatch):
     play.counted(0, 0)
 
 
-def test_a_sound_that_failed_is_not_counted(play, monkeypatch):
+def test_a_sound_that_failed_is_not_counted(play, monkeypatch, capsys):
     play.code = 1                                       # paplay found no device
     server.handle_key("A", "A")
     for n in (1, 2, 3):
         play.until(n).end()
+    play.counted(0, 0)
+    assert [l for l in capsys.readouterr().out.splitlines() if "paplay" in l] == [
+        f"[sound] {k}.mp3: paplay ended with 1" for k in ("FX", "DE", "EN")]
     server.handle_key("B", "B")
     play.until(4)
     play.counted(0, 0)
+
+    def none(*a, **k):
+        raise FileNotFoundError("paplay")
+    monkeypatch.setattr(server.subprocess, "Popen", none)
+    server.handle_key("A", "A")
+    play.counted(0, 0)
+
+
+def test_a_noise_that_failed_does_not_matter(play):
+    play.code = 1
+    server.handle_key("A", "A")
+    play.until(1)                                       # the noise fails
+    play.code = 0
+    play.until(1).end()
+    play.until(2).end()
+    play.counted(1, 1)
+
+
+def test_the_volume_a_spoken_track_was_started_with_decides(play, monkeypatch):
+    server.handle_key("1", "1")
+    play.until(1)                                       # heard: turned down in the middle, then cut off
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    server.handle_key("1", "1")
+    play.until(2)                                       # muted: turned up in the middle, it stays so
+    monkeypatch.setattr(server, "current_volume", 50)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("1", "1")
+    play.until(3)
+    monkeypatch.setattr(server, "current_volume", 50)
+    play.until(3).end()                                 # … also to its end
+    play.counted(1, 0)
+    server.handle_key("1", "1")
+    play.until(4)
+    monkeypatch.setattr(server, "current_volume", 0)
+    play.until(4).end()
+    play.counted(2, 1)
+
+
+def test_a_player_that_cannot_start_counts_nothing_whatever_comes_next(play, monkeypatch):
+    real = server._sequences.pop
+
+    class Sequences(dict):                              # a stop comes while the failed sequence ends
+        def pop(self, *a):
+            server.stop_all_sounds()
+            return real(*a)
+    monkeypatch.setattr(server, "_sequences", Sequences())
 
     def none(*a, **k):
         raise FileNotFoundError("paplay")

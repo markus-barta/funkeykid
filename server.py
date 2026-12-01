@@ -1225,7 +1225,7 @@ def play_sound_sequence(paths, gap_ms=120, on_done=None, voice=None, on_voice=No
 
     `voice` is the index of the spoken track (FUNK-141). `on_voice(heard)` is called once when it is known
     whether it was heard: True when it has ended, False when the sequence was cut short before that. Not
-    called if a sound failed to play or was muted: then nothing is known about the child.
+    called if the spoken track failed or was muted, or no player could be started: then nothing is known.
     """
     # Normalize to list of (path, vol_pct) tuples
     norm = []
@@ -1262,6 +1262,7 @@ def _start_sequence(me, norm, gap_ms, on_done, voice=None, on_voice=None):
 
     def _runner(file_list):
         waiting = on_voice is not None and voice is not None         # for the end of the spoken track
+        voice_vol = None                     # what the spoken track was started with: a later change is not heard in it
 
         def said(heard):
             nonlocal waiting
@@ -1286,7 +1287,10 @@ def _start_sequence(me, norm, gap_ms, on_done, voice=None, on_voice=None):
                     )
                 except Exception as e:
                     print(f"[sound] sequence error on {p}: {e}", flush=True)
+                    waiting = False
                     return
+                if i == voice:
+                    voice_vol = pa_vol
                 with _play_lock:
                     current = _play_gen == gen
                     if current:
@@ -1299,10 +1303,12 @@ def _start_sequence(me, norm, gap_ms, on_done, voice=None, on_voice=None):
                     active_processes.remove(proc)
                 except ValueError:
                     pass
-                if _play_gen != gen:
+                if _play_gen != gen:     # cut short: what paplay answers to a stop says nothing about the sound
                     return
+                if failed:
+                    print(f"[sound] {os.path.basename(str(p))}: paplay ended with {failed}", flush=True)
                 if waiting and i == voice:
-                    if failed or pa_vol <= 0:
+                    if failed or voice_vol <= 0:
                         waiting = False
                     else:
                         said(True)
@@ -1310,8 +1316,8 @@ def _start_sequence(me, norm, gap_ms, on_done, voice=None, on_voice=None):
                     time.sleep(gap_ms / 1000.0)
         finally:
             _sequences.pop(me, None)
-            # cut short (not failed) before the spoken track had ended, and it was not muted
-            if waiting and _play_gen != gen and current_volume > 0 and file_list[voice][1] > 0:
+            # cut short (not failed) before the spoken track had ended, and it was not muted or would not have been
+            if waiting and _play_gen != gen and (current_volume * file_list[voice][1] if voice_vol is None else voice_vol) > 0:
                 said(False)
             if on_done:
                 try:

@@ -1262,7 +1262,8 @@ def _start_sequence(me, norm, gap_ms, on_done, voice=None, on_voice=None):
 
     def _runner(file_list):
         waiting = on_voice is not None and voice is not None         # for the end of the spoken track
-        voice_vol = None                     # what the spoken track was started with: a later change is not heard in it
+        # what the spoken track is started with: a later change is not heard in it. Until then the volume at the start
+        voice_vol = current_volume * file_list[voice][1] if waiting else 0
 
         def said(heard):
             nonlocal waiting
@@ -1316,8 +1317,7 @@ def _start_sequence(me, norm, gap_ms, on_done, voice=None, on_voice=None):
                     time.sleep(gap_ms / 1000.0)
         finally:
             _sequences.pop(me, None)
-            # cut short (not failed) before the spoken track had ended, and it was not muted or would not have been
-            if waiting and _play_gen != gen and (current_volume * file_list[voice][1] if voice_vol is None else voice_vol) > 0:
+            if waiting and _play_gen != gen and voice_vol > 0:       # cut short before the spoken track had ended
                 said(False)
             if on_done:
                 try:

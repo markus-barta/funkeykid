@@ -453,6 +453,26 @@ def test_the_volume_a_spoken_track_was_started_with_decides(play, monkeypatch):
     play.counted(2, 1)
 
 
+def test_until_the_spoken_track_starts_the_volume_at_the_press_counts(play, monkeypatch):
+    server.handle_key("A", "A")
+    play.until(1)                                       # cut off in the noise, whatever the volume is by then
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    server.handle_key("A", "A")
+    play.until(2)                                       # pressed while muted, turned up, cut off in the noise
+    monkeypatch.setattr(server, "current_volume", 50)
+    server.handle_key("SPACE", "SPACE")
+    play.counted(1, 0)
+    monkeypatch.setattr(server, "current_volume", 0)
+    server.handle_key("A", "A")
+    play.until(3)                                       # turned up in the noise: the word is heard
+    monkeypatch.setattr(server, "current_volume", 50)
+    for n in (3, 4, 5):
+        play.until(n).end()
+    play.counted(2, 1)
+
+
 def test_a_player_that_cannot_start_counts_nothing_whatever_comes_next(play, monkeypatch):
     real = server._sequences.pop
 

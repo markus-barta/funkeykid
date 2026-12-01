@@ -3993,10 +3993,11 @@ function funkeykid() {
       return this.dashVoiceLater() ? early + ' Im Set „' + (this.activeSet.name || '') + '“ spielt zuerst das Geräusch und erst danach das Wort.' : early;
     },
     dashOrderGo() {
+      const from = document.activeElement;
       this.go('sets');
       const at = (frames) => {                // the page is shown a frame or two later
-        const el = document.getElementById('set-order');
-        if (this.tab !== 'sets') return;
+        const el = document.getElementById('set-order'), now = document.activeElement;
+        if (this.tab !== 'sets' || (now && now !== document.body && now !== from)) return;     // gone on meanwhile
         if (el?.getClientRects().length) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }
         else if (frames) requestAnimationFrame(() => at(frames - 1));
       };

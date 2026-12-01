@@ -158,6 +158,18 @@ def test_what_is_no_file_keeps_its_place_in_the_archive(data, tmp_path):
     assert (tmp_path / "secret.mp3").read_text() == "SECRET-CANARY"
 
 
+def test_beside_what_is_no_file_nobody_else_is_moved(data):
+    """Gate round 3: only the one that has the plain name steps aside, never one under a name of its own."""
+    (data / "archive/sounds/b_ball.mp3").mkdir()
+    put(data / "archive/sounds/b_ball~1.mp3", b"one")
+    put(data / "sounds/b_ball~2.mp3", b"in the library")
+    put(data / "archive/sounds/b_ball~3.mp3", b"three")
+    put(data / "sounds/b_ball.mp3", b"mp3")
+    assert away("b_ball.mp3")[0] == 200
+    arch = data / "archive/sounds"
+    assert {n: (arch / n).read_bytes() for n in os.listdir(arch) if n != "b_ball.mp3"} == {"b_ball~1.mp3": b"one", "b_ball~3.mp3": b"three", "b_ball~4.mp3": b"mp3"}
+
+
 def test_a_failure_while_the_older_one_steps_aside_loses_nothing(data, monkeypatch):
     put(data / "archive/sounds/b_ball.mp3", b"older")
     put(data / "sounds/b_ball.mp3", b"newer")

@@ -7075,7 +7075,7 @@ def _archive_one(file_type, filename):
     stem, dot, ext = filename.rpartition(".")
     dst = None
     try:
-        cand = os.path.join(archive_dir, filename)
+        cand, foreign = os.path.join(archive_dir, filename), False
         for n in range(1, 1000):
             try:
                 _publish_exact(held, cand)
@@ -7087,7 +7087,8 @@ def _archive_one(file_type, filename):
             if os.path.lexists(os.path.join(os.path.dirname(src), older)):
                 continue                                    # a library file's name (one that came back): not another file's
             aside = os.path.join(archive_dir, older)
-            if not stat.S_ISREG(os.lstat(cand).st_mode):    # not one of ours: it stays
+            foreign = foreign or not stat.S_ISREG(os.lstat(cand).st_mode)
+            if foreign:                                     # not one of ours has the name: it stays, and so does every other
                 cand = aside
                 continue
             try:

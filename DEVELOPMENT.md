@@ -408,8 +408,10 @@ Uses OpenRouter (gpt-4.1-nano) with a German-language prompt that:
 4. Entry removed from the letter's entries list
 5. Files are preserved forever in archive (never auto-deleted)
 6. Dateien › Archiv plays and shows them; "Zurückholen" puts one back into the library (FUNK-134): under its own name, or under a free one if that is taken
-   (a file, a running job) or may belong to another file (the archive holds several of that name, and a set or a kept state refers to it). Published first, then
-   taken out of the archive: whatever fails in between, the file is in one of the two places.
+   (a file, a running job). Published first, then taken out of the archive: whatever fails in between, the file is in one of the two places. Not while a set import
+   is under way: one that fails removes what it wrote, by name.
+7. A plain name in the archive is the last file that had it in the library, so the one a set or a kept state means (a generated or uploaded file never gets a name that one of them refers to).
+   When another file of that name is archived, the older one steps aside as `x~1.mp3`; it comes back under a free name only.
 
 ### API
 

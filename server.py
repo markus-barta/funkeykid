@@ -7049,7 +7049,9 @@ def _archive_one(file_type, filename):
 
     A plain name only, never a symlink; the file is taken away atomically first, so a set
     import writing the name right after keeps its new file; an archived file is never
-    overwritten. Raises _ArchiveError(status, message).
+    overwritten: an older one of that name steps aside ("x~1.mp3", FUNK-134). So a plain name in the archive
+    is the last file that had it in the library: the one a set or a kept state means, if any does
+    (a generated or uploaded file never gets a name that one of them refers to). Raises _ArchiveError(status, message).
     """
     import stat
     if not isinstance(filename, str) or not _MEDIA_NAME.fullmatch(filename) or filename.startswith("."):
@@ -7073,14 +7075,23 @@ def _archive_one(file_type, filename):
     stem, dot, ext = filename.rpartition(".")
     dst = None
     try:
+        cand = os.path.join(archive_dir, filename)
         for n in range(1, 1000):
-            cand = os.path.join(archive_dir, filename if n == 1 else (f"{stem}-{n}.{ext}" if dot and stem else f"{filename}-{n}"))
             try:
                 _publish_exact(held, cand)
                 dst = cand
                 break
             except FileExistsError:
+                pass
+            aside = os.path.join(archive_dir, f"{stem}~{n}.{ext}" if dot and stem else f"{filename}~{n}")
+            if not stat.S_ISREG(os.lstat(cand).st_mode):    # not one of ours: it stays
+                cand = aside
                 continue
+            try:
+                _publish_exact(cand, aside)
+            except FileExistsError:
+                continue
+            os.unlink(cand)
     except OSError:
         dst = None
     if dst is None:                                         # put it back where it was, if that name is still free
@@ -7104,21 +7115,16 @@ def _unarchive(file_type, filename, dst):
 
 
 def _restore_name(file_type, filename):
-    """The library name for an archived file: its own, or a free one if that name is taken (a file, a running job) or
-    if it may belong to another file: the archive holds several of that name, and a set or a kept state refers to it."""
+    """The library name for an archived file: its own, or a free one if that is taken (a file, a running job) or if a
+    later file had it, too ("x~1.mp3", see _archive_one): a set or a kept state that refers to x.mp3 means that one."""
     stem, _, ext = filename.rpartition(".")
+    older = re.fullmatch(r"(.+)~[0-9]+", stem)
     folder, folders = (SOUNDS_DIR, SOUND_DIRS) if file_type == "sound" else (IMAGES_DIR, IMAGE_DIRS)
     taken = os.path.lexists(os.path.join(folder, filename)) or any(
         j.get("filename") == filename and j.get("status") in ("queued", "generating") for j in gen_jobs.values())
-    if not taken and len(filename) <= MEDIA_NAME_MAX:
-        first = re.fullmatch(r"(.+)-[0-9]+", stem)
-        twins = [f"{stem}-2.{ext}"] + ([f"{first[1]}.{ext}"] if first else [])
-        if not any(os.path.lexists(os.path.join(_archive_dir(file_type), t)) for t in twins):
-            return filename
-        kept = set_backups.names()
-        if kept is not None and filename not in kept and filename not in _referenced_names():
-            return filename
-    return _free_media_name(stem, ext, folders)
+    if not taken and not older and len(filename) <= MEDIA_NAME_MAX:
+        return filename
+    return _free_media_name(older[1] if older else stem, ext, folders)
 
 
 def _restore_one(file_type, filename):
@@ -7139,6 +7145,8 @@ def _restore_one(file_type, filename):
         st = None
     if st is None or not stat.S_ISREG(st.st_mode):
         raise _ArchiveError(404, f"Im Archiv gibt es diese Datei nicht mehr: {filename}")
+    if _committing:         # an import that fails takes the files away that it wrote, by their names: never this one
+        raise _ArchiveError(409, "Gerade wird ein Set importiert. Versuch es gleich nochmal.")
     folder = SOUNDS_DIR if file_type == "sound" else IMAGES_DIR
     name = None
     try:

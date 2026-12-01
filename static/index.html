@@ -4476,6 +4476,7 @@ function funkeykid() {
     // FUNK-64: language, "Standard" (PC/Mac, number pad), export/import
     // ══ App shell (FUNK-72) ══
     go(t) {
+      if (this.tab === 'files' && t !== 'files') this.plStop();          // its stop button is gone
       this.tab = t;
       if (t === 'quiz') this.loadQuiz();
       if (t === 'overview') this.loadDashboard();
@@ -4571,7 +4572,7 @@ function funkeykid() {
       } catch (err) { if (my === this._fileUsageSeq) this.files.usageErr = this._netErr(err); }
       finally { this._fileUsageBusy--; }
     },
-    fileKind(k) { this.files.kind = k; this.files.limit = 200; this.files.archLimit = 100; this.files.confirm = ''; },
+    fileKind(k) { if (k !== this.files.kind) this.plStop(); this.files.kind = k; this.files.limit = 200; this.files.archLimit = 100; this.files.confirm = ''; },
     fileUses(f) { const u = this.files.usage; return (u && u[this.files.kind] && u[this.files.kind][f]) || []; },
     _fileUsesIn(kind, f) { const u = this.files.usage; return (u && u[kind] && u[kind][f]) || []; },
     fileListAll() {

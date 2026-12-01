@@ -93,19 +93,72 @@ def test_the_name_of_a_running_job_is_not_taken(data, monkeypatch, status, name)
     assert back("b_ball.mp3")[1]["file"] == name
 
 
-@pytest.mark.parametrize("which,other", [("b_ball-2.mp3", "b_ball.mp3"), ("b_ball.mp3", "b_ball-2.mp3")])
-@pytest.mark.parametrize("referenced", ["a set", "a kept state", "unknown", "nobody"])
-def test_one_of_several_of_a_name_never_becomes_the_file_a_set_means(data, monkeypatch, which, other, referenced):
-    """Two files of that name were archived: which of them a set or a kept state means is not known any more."""
-    put(data / f"archive/sounds/{which}")
-    put(data / f"archive/sounds/{other}", b"another")
-    if referenced == "a set":
-        server.settings["sets"] = {"s": {"letters": {"B": {"entries": [{"tracks": {"FX": {"file": which}}}]}}}}
-    monkeypatch.setattr(server.set_backups, "names", lambda: {"a kept state": {which}, "unknown": None}.get(referenced, set()))
-    status, out = back(which)
-    assert status == 200 and (data / "sounds" / out["file"]).read_bytes() == b"old"
-    assert out["renamed"] is (referenced != "nobody") and (out["file"] == which) is (referenced == "nobody")
-    assert (data / f"archive/sounds/{other}").read_bytes() == b"another"
+def away(name, kind="sound"):
+    ((status, raw, _),) = run([("POST", "/api/archive", {"json": {"type": kind, "filename": name}})])
+    return status, json.loads(raw)
+
+
+@pytest.mark.parametrize("first", ["b_ball.mp3", "b_ball~1.mp3"])
+def test_the_last_file_of_a_name_is_the_one_a_kept_state_means(data, monkeypatch, first):
+    """Before, the second file of a name went to the archive as x-2.mp3 and the older one kept the name: brought back,
+    it took the place of the newer one in the sets that had it (gate round 1)."""
+    for content in (b"older", b"newer"):
+        put(data / "sounds/b_ball.mp3", content)
+        assert away("b_ball.mp3")[0] == 200
+    assert sorted(listed()["sounds"]) == ["b_ball.mp3", "b_ball~1.mp3"]
+    assert (data / "archive/sounds/b_ball.mp3").read_bytes() == b"newer"
+    monkeypatch.setattr(server.set_backups, "names", lambda: {"b_ball.mp3"})
+    names = {}
+    for which in (first, "b_ball.mp3" if first == "b_ball~1.mp3" else "b_ball~1.mp3"):      # in either order
+        names[which] = back(which)[1]["file"]
+    assert names == {"b_ball.mp3": "b_ball.mp3", "b_ball~1.mp3": "b_ball-2.mp3"}
+    assert (data / "sounds/b_ball.mp3").read_bytes() == b"newer" and (data / "sounds/b_ball-2.mp3").read_bytes() == b"older"
+
+
+def test_three_of_a_name(data):
+    for content in (b"1", b"2", b"3"):
+        put(data / "sounds/b_ball.mp3", content)
+        assert away("b_ball.mp3")[0] == 200
+    arch = data / "archive/sounds"
+    assert {n: (arch / n).read_bytes() for n in os.listdir(arch)} == {"b_ball.mp3": b"3", "b_ball~2.mp3": b"2", "b_ball~1.mp3": b"1"}
+    assert back("b_ball~1.mp3")[1]["file"] == "b_ball.mp3"             # nobody refers to the name, and it is free
+    assert back("b_ball.mp3")[1]["file"] == "b_ball-2.mp3" and back("b_ball~2.mp3")[1]["file"] == "b_ball-3.mp3"
+    assert os.listdir(arch) == [] and {(data / "sounds" / n).read_bytes() for n in os.listdir(data / "sounds")} == {b"1", b"2", b"3"}
+
+
+def test_what_is_no_file_keeps_its_place_in_the_archive(data, tmp_path):
+    (data / "archive/sounds/b_ball.mp3").mkdir()
+    put(data / "sounds/b_ball.mp3", b"mp3")
+    assert away("b_ball.mp3")[0] == 200 and (data / "archive/sounds/b_ball~1.mp3").read_bytes() == b"mp3"
+    os.symlink(tmp_path / "secret.mp3", data / "archive/sounds/c.mp3")
+    put(data / "sounds/c.mp3", b"c")
+    assert away("c.mp3")[0] == 200 and (data / "archive/sounds/c~1.mp3").read_bytes() == b"c" and os.path.islink(data / "archive/sounds/c.mp3")
+    assert (tmp_path / "secret.mp3").read_text() == "SECRET-CANARY"
+
+
+def test_a_failure_while_the_older_one_steps_aside_loses_nothing(data, monkeypatch):
+    put(data / "archive/sounds/b_ball.mp3", b"older")
+    put(data / "sounds/b_ball.mp3", b"newer")
+    real = server._publish_exact
+
+    def fails(src, dst):
+        if "~" in dst:
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+    monkeypatch.setattr(server, "_publish_exact", fails)
+    assert away("b_ball.mp3")[0] == 507
+    assert (data / "archive/sounds/b_ball.mp3").read_bytes() == b"older" and (data / "sounds/b_ball.mp3").read_bytes() == b"newer"
+    assert os.listdir(data / ".staging") == []
+
+
+def test_not_while_a_set_import_may_still_take_its_files_away(data, monkeypatch):
+    """A failed import removes what it wrote by name: a file brought back under that name meanwhile would be lost (gate round 1)."""
+    put(data / "archive/sounds/b_ball.mp3")
+    monkeypatch.setattr(server, "_committing", {"token": "x.zip"})
+    assert back("b_ball.mp3") == (409, {"error": "Gerade wird ein Set importiert. Versuch es gleich nochmal."})
+    assert (data / "archive/sounds/b_ball.mp3").read_bytes() == b"old" and os.listdir(data / "sounds") == []
+    monkeypatch.setattr(server, "_committing", {})
+    assert back("b_ball.mp3")[0] == 200
 
 
 def test_a_file_that_a_set_still_names_comes_back_to_it(data):

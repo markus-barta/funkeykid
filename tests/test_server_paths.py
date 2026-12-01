@@ -205,7 +205,7 @@ def test_archive_moves_and_never_overwrites(data):
     (data / "sounds/b_ball.mp3").write_bytes(b"two")
     assert archive({"type": "sound", "filename": "b_ball.mp3"})[0] == 200
     arch = data / "archive/sounds"
-    assert (arch / "b_ball.mp3").read_bytes() == b"mp3" and (arch / "b_ball-2.mp3").read_bytes() == b"two"
+    assert (arch / "b_ball.mp3").read_bytes() == b"two" and (arch / "b_ball~1.mp3").read_bytes() == b"mp3"      # FUNK-134
     assert not (data / "sounds/b_ball.mp3").exists()
 
 

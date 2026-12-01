@@ -5708,7 +5708,8 @@ def _job_takes(op, job):
 def _job_again(job_id):
     job = gen_jobs.get(job_id)
     if job is None:                         # long ago: no longer in the activity list
-        return web.json_response({"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken."}, status=409)
+        return web.json_response({"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken.",
+                                  "error_code": "job_gone"}, status=409)
     # as it is now: the page may have missed its end
     return web.json_response({"ok": True, "job_id": job_id, "filename": job.get("filename"), "existing": True, "job": job})
 

@@ -5493,21 +5493,15 @@ function funkeykid() {
       const prompt = k === 'IMG' || k === 'BG' ? '' : (e.tracks[k].prompt || '').trim();
       const desc = (e._imageDesc || '').trim();
       const bgReq = k === 'BG' ? this._edBgRequest(L, word, desc, target) : null;
+      // FUNK-130: every start has an id. The server makes one job for it, however often it arrives: after a start that
+      // was not confirmed, the same request has the same id.
+      const want = JSON.stringify([word, prompt, desc, bgReq]);
+      const op = this._genLost[key] && this._genLost[key].want === want ? this._genLost[key].op : this._newId();
       // queued: after the entry and its prompt are on the server (a new word's add comes first)
       this._edEnqueue({ type: 'gen', run: async () => {
         if (this._slotRev[key] !== rev) return 'drop';        // the parent chose something else meanwhile
         let r;
-        // FUNK-130: every start has an id. One that got no answer is found by it (_edLost), and sent again as it was
-        // it has the same id: the server starts nothing twice.
-        const start = async (url, json) => {
-          const want = JSON.stringify([url, json]);
-          const again = Object.values(this._genLost).find(l => l.key === key && l.want === want);
-          const op = again ? again.op : this._newId();
-          delete this._genLost[op];                            // on its way again: this answer gives the job its slot
-          const a = await this._call(url, { method: 'POST', json: { ...json, op } }, { ms: 30000, ok: d => d.ok === true && !!d.job_id });
-          if (!a.answered) this._genLost[op] = { op, want, setId, L, entryId: e.id, kind: k, word, key, rev, t0 };
-          return a;
-        };
+        const start = (url, json) => this._call(url, { method: 'POST', json: { ...json, op } }, { ms: 30000, ok: d => d.ok === true && !!d.job_id });
         try {
           if (k === 'IMG') {
             r = await start('/api/generate/image', { word, description: desc || word, filename: `${this.fileSlug(L)}_${this.fileSlug(word)}.png`, target });
@@ -5519,15 +5513,17 @@ function funkeykid() {
             if (bulk) body.bulk = true;
             // FUNK-85: a voice or model change being saved goes first; if it failed, nothing is made with the old one
             if (k !== 'FX' && !(await this.voiceSettled(vmark))) {
-              if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', msg: 'Nicht erzeugt: die Stimmen-Einstellung wurde nicht gespeichert (Einstellungen prüfen).', detail: '' });
+              if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', lost: true, msg: 'Nicht erzeugt: die Stimmen-Einstellung wurde nicht gespeichert (Einstellungen prüfen).', detail: '' });
               return 'drop';
             }
             r = await start('/api/generate/track', body);
           }
         } catch (err) { r = { ok: false, d: {}, error: this._netErr(err) }; }
-        if (!r.ok) {                                           // never retried: a lost answer could mean a job already runs
-          if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', msg: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`), detail: '' });
-          if (!r.answered) this.loadJobs();                    // one that runs, or is done, finds its place here
+        if (r.ok || r.d.error_code === 'job_gone') delete this._genLost[key];
+        else this._genLost[key] = { op, want, setId, L, entryId: e.id, kind: k, word, t0 };
+        if (!r.ok) {                                           // never retried by itself: that is the parent's choice
+          if (this._slotRev[key] === rev) this._setSlot(key, { state: 'err', lost: true, msg: r.d.error || (r.answered ? r.error : `Nicht bestätigt: ${r.error}. Vielleicht läuft es trotzdem.`), detail: '' });
+          if (!r.answered) this.loadJobs();                    // its job, if there is one, finds its place here (_edFound)
           return 'drop';
         }
         r = r.d;
@@ -5574,19 +5570,19 @@ function funkeykid() {
       }
       if (mine) this._setSlot(j.key, { state: 'cand', cand: d.filename, job: d.id });   // the slot had a file: compare
     },
-    _edLost(j) {                              // FUNK-130: the job of a start that got no answer
-      const l = ((j && j.ops) || []).map(op => this._genLost[op]).find(Boolean);
-      if (!l) return false;
-      delete this._genLost[l.op];
-      if (this.edJobs[j.id]) return false;                     // found its slot already
-      this.edJobs[j.id] = { setId: l.setId, L: l.L, entryId: l.entryId, kind: l.kind, word: l.word, key: l.key, rev: l.rev };
-      if (!this.jobSeen[j.id]) this.jobSeen[j.id] = l.t0;
-      if (this._slotRev[l.key] === l.rev) this._setSlot(l.key, { state: 'run', t0: l.t0, job: j.id });
-      // something newer was chosen; but a start that is on its way may be answered with this very job: asked when its turn comes
-      else this._edEnqueue({ type: 'detach', run: async () => {
-        if ((this.edSlots[l.key] || {}).job === j.id) return 'drop';
-        return this._edWrite('POST', `/api/jobs/${encodeURIComponent(j.id)}/detach`, {})();
-      } });
+    // FUNK-130: the job of a start that was not confirmed: the slot that says so takes it
+    _edFound(j) {
+      const hit = Object.entries(this._genLost).find(([, l]) => ((j && j.ops) || []).includes(l.op));
+      if (!hit) return false;
+      const [key, l] = hit, s = this.edSlots[key];
+      if (s && s.state === 'run' && !s.job) return false;      // asked again: its answer says which job it is
+      delete this._genLost[key];
+      if (this.edJobs[j.id] || !s || s.state !== 'err' || !s.lost) return false;     // it has its slot, or the parent went on
+      const { setId, L, entryId, kind, word, t0 } = l, rev = (this._slotRev[key] || 0) + 1;
+      this._slotRev[key] = rev;
+      this.edJobs[j.id] = { setId, L, entryId, kind, word, key, rev };
+      if (!this.jobSeen[j.id]) this.jobSeen[j.id] = t0;
+      this._setSlot(key, { state: 'run', t0, job: j.id });
       return true;
     },
     // a job this page did not start (another page, or before a reload) takes its slot here too,
@@ -6246,7 +6242,7 @@ function funkeykid() {
         }
         this.genJobs = merged;
         this.acHidden = hidden;
-        for (const j of Object.values(merged)) this._edLost(j);
+        for (const j of Object.values(merged)) this._edFound(j);
         for (const j of Object.values(merged)) if (j && this.edJobs[j.id]) { this._edJobDetached(j); this._edJobEnded(j); }
         // after a reload: running jobs find their slots again, from the merged (newest) state;
         // finished ones are handled at once (a replacement becomes "current vs new" again)
@@ -6477,7 +6473,7 @@ function funkeykid() {
         if (!this.jobSeen[d.id]) this.jobSeen[d.id] = Date.now();
         // FUNK-72: a job the entry editor started goes to its slot (by job id, never by word);
         // the activity list shows it, no toast
-        if (!this.edJobs[d.id] && !this._edLost(d)) this._edAdopt(d);           // started on another page
+        if (!this.edJobs[d.id] && !this._edFound(d)) this._edAdopt(d);          // started on another page
         if (this.edJobs[d.id]) { this._edJobDetached(d); this._edJobEnded(d); return; }
         if (d.batch) return;                                // a fill run's word: its banner reports it (FUNK-75)
         if (d.status === 'done') {

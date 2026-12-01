@@ -241,7 +241,8 @@ def test_a_start_sent_again_starts_nothing_twice(server, jobs, monkeypatch, hand
         assert again["job"]["status"] == state                       # the page may have missed its end
     assert send("b" * 10)[1]["job_id"] != first["job_id"] and "existing" not in send(None)[1]
     del server.gen_jobs[first["job_id"]]                             # long ago: still not a second time
-    assert send("a" * 10) == (409, {"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken."})
+    assert send("a" * 10) == (409, {"error": "Dieser Auftrag ist schon gelaufen. Für einen neuen bitte noch einmal drücken.",
+                                    "error_code": "job_gone"})
     monkeypatch.setattr(server, "GEN_OPS_KEEP", 2)
     send("c" * 10)
     assert list(server.gen_ops) == ["b" * 10, "c" * 10]

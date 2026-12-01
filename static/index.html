@@ -6888,7 +6888,7 @@ function funkeykid() {
       if (!es || Math.abs(Date.now() - this._esAt) > wait) this._esRenew();
     },
     _esDrop() {
-      if (this._es) this._es.close();
+      if (this._es) { this._es.close(); this._esAgain = true; }      // also one that never opened: from here on events are missed
       this._es = null;
       this._kbWas = null;                    // whether the keyboard came or went meanwhile is not news any more
     },
@@ -6928,7 +6928,7 @@ function funkeykid() {
         this._kbFollowSoon();                // FUNK-128: a key or a keyboard may have changed meanwhile
         // FUNK-72: job ends and letter changes may have been missed while disconnected
         this.loadJobs().then(() => { for (const id of Object.keys(this.edJobs)) if (this.genJobs[id]) this._edJobEnded(this.genJobs[id]); });
-        if (this.ed && !this.ed.loading) this._edRefreshSoon();
+        if (this.ed) this._edRefreshSoon();  // also one still loading: what it reads may be from before (FUNK-142)
         if (this._esAgain) this._setMoved();           // reconnected: maybe another set, other settings by now (FUNK-117)
         else { this._scheduleSetReload(); this._setReload(); this._listSoon(); }      // what came between the load and now was not told (FUNK-120)
         read(() => this.loadFill());         // FUNK-75: a fill run's steps may have been missed, or the server restarted
@@ -7086,6 +7086,7 @@ function funkeykid() {
       es.onerror = () => {
         // SSE reconnects automatically, just update status
         this._esAt = Date.now();               // it tries: the next look is at that try
+        this._esAgain = true;
         setTimeout(() => this.pollStatus(), 2000);
       };
     },

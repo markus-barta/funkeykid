@@ -654,3 +654,34 @@ def test_a_failed_archiving_is_not_remembered(data, monkeypatch):
     assert one("POST", WORD + "/archive", {"op": "op000001"})[0] == 500 and len(entries) == 3
     monkeypatch.setattr(server, "save_settings", lambda *a, **k: None)
     assert one("POST", WORD + "/archive", {"op": "op000001"})[0] == 200 and len(entries) == 2
+
+
+def reject(body):
+    return one("PUT", "/api/blacklist/A", body)
+
+
+def test_rejecting_says_whether_it_changed_the_list(data, monkeypatch):
+    """An undo takes back only what its own step added: another page's rejection stays."""
+    word_data(data, monkeypatch)
+    monkeypatch.setattr(server, "_blacklist_ops", {})
+    assert reject({"add": "Affe", "op": "op000001"})[1] == {"ok": True, "words": ["Affe"], "changed": True}
+    assert reject({"add": "Affe", "op": "op000002"})[1]["changed"] is False
+    assert reject({"add": "Affe", "op": "op000001"})[1]["changed"] is True          # its answer got lost: the same again
+    assert reject({"add": "Affe"})[1]["changed"] is False
+    assert reject({"remove": "Affe", "op": "op000003"})[1] == {"ok": True, "words": [], "changed": True}
+    assert reject({"add": "Affe", "op": "op000002"})[1]["changed"] is True          # now it did
+
+
+@pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"]])
+def test_a_rejection_with_a_bad_op_changes_nothing(data, monkeypatch, op):
+    word_data(data, monkeypatch)
+    assert reject({"add": "Affe", "op": op})[0] == 400 and not (server.settings.get("blacklist") or {}).get("A")
+
+
+def test_only_so_many_rejections_are_remembered(data, monkeypatch):
+    word_data(data, monkeypatch)
+    monkeypatch.setattr(server, "_blacklist_ops", {})
+    monkeypatch.setattr(server, "BLACKLIST_OPS_KEEP", 2)
+    for i in range(4):
+        reject({"add": f"Wort{i}", "op": f"op00000{i}"})
+    assert list(server._blacklist_ops) == [("A", "op000002"), ("A", "op000003")]

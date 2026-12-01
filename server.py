@@ -7113,6 +7113,8 @@ async def api_put_blacklist(request):
     else:
         ok = isinstance(data.get("add", ""), str) and isinstance(data.get("remove", ""), str)
         ok = ok and ("remove" in data or 0 < len(data["add"].strip()) and len(data["add"]) <= setbundle.WORD_MAX)
+    op = data.get("op")
+    ok = ok and (op is None or isinstance(op, str) and 6 <= len(op) <= 40)
     if not ok:
         return web.json_response({"error": "Abgelehnte Wörter: kein gültiges Wort"}, status=400)
     with _settings_write_lock:
@@ -7128,7 +7130,17 @@ async def api_put_blacklist(request):
         if words != have:
             with _saving("blacklist"):
                 settings["blacklist"] = {**(settings.get("blacklist") or {}), letter: words}
-    return web.json_response({"ok": True, "words": words})
+        if op is not None:          # asked again after a lost answer: it did change it
+            _blacklist_ops[letter, op] = changed = _blacklist_ops.get((letter, op), False) or words != have
+            while len(_blacklist_ops) > BLACKLIST_OPS_KEEP:
+                _blacklist_ops.pop(next(iter(_blacklist_ops)))
+        else:
+            changed = words != have
+    return web.json_response({"ok": True, "words": words, "changed": changed})
+
+
+_blacklist_ops = {}         # (letter, op id) → whether that request changed the list (FUNK-138)
+BLACKLIST_OPS_KEEP = 200
 
 
 class _ArchiveError(Exception):

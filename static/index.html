@@ -4791,7 +4791,11 @@ function funkeykid() {
     fileMore() { const n = this.fileList().length; this.files.limit += 200; this._moreFocus(this.files.kind === 'sounds' ? '.ui-flist .ui-frow' : '.ui-fgrid .ui-fcell', n); },
     archMore() { const n = this.archList().length; this.files.archLimit += 100; this._moreFocus('#ui-farch .ui-frow', n); },
     _moreFocus(rows, n) {                    // the first of the new ones has the focus: none is skipped (FUNK-138)
-      this.$nextTick(() => [...(document.querySelectorAll(rows)[n]?.querySelectorAll('button') || [])].find(b => b.getClientRects().length)?.focus());
+      this.$nextTick(() => {
+        const row = document.querySelectorAll(rows)[n], b = row && [...row.querySelectorAll('button')].find(b => b.getClientRects().length);
+        if (row && !b) row.tabIndex = -1;    // a picture while it is not known what uses it: the row itself
+        (b || row)?.focus();
+      });
     },
     fileCount(id) {
       const kind = this.files.kind, list = kind === 'sounds' ? this.sounds : this.images;
@@ -5658,18 +5662,26 @@ function funkeykid() {
       this._edAddOp(setId, L, back, at, true, after);
     },
     // only this word changes on the server, so another page's words stay (FUNK-124); repeating it changes nothing more
-    _edBlacklistOp(L, change) {
-      const token = this.ed ? this.ed.token : 0, step = { refused: false };      // an undo may come with the editor closed
-      this._edEnqueue({ type: 'blacklist', run: async () => {
+    // unless: an earlier step that did not change the list (so there is nothing to take back)
+    _edBlacklistOp(L, change, unless = null) {
+      const step = { refused: false, changed: false }, opId = this._newId();
+      this._edEnqueue({ type: 'blacklist', L, run: async (me) => {
+        if (unless && !unless.changed) return 'drop';
         let res;
-        try { res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: change }); } catch { return false; }
-        if (res.ok) return true;
+        try { res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: { ...change, op: opId } }); } catch { return false; }
+        const d = await res.json().catch(() => ({}));
+        const here = () => this.ed && !this.ed.loading && this.ed.L === L;
+        if (res.ok) {
+          step.changed = d.changed === true;
+          // what the device has now, also if this editor was loaded in between; not while more of this letter is to be written
+          if (here() && Array.isArray(d.words) && !this._edOps.some(o => o !== me && o.type === 'blacklist' && o.L === L)) this.ed.blacklist = d.words;
+          return true;
+        }
         if (res.status < 400 || res.status >= 500) return false;
         // refused: trying again changes nothing, and it must not hold up what is saved after it
         step.refused = true;
-        const d = await res.json().catch(() => ({}));
         this.showToast(d.error || 'Abgelehnte Wörter: Fehler ' + res.status, 'error');
-        if (this.ed && this.ed.token === token) {
+        if (here()) {
           const w = change.add ?? change.remove, rest = this.ed.blacklist.filter(x => x !== w);
           this.ed.blacklist = change.add != null ? rest : rest.concat([w]);
           this._edNeedRefresh = true;                       // a word that was to go with it is shown again
@@ -5680,15 +5692,12 @@ function funkeykid() {
     },
     edReject(e) {
       if (!this.ed || this.ed.loading) return;
-      const { setId, L } = this.ed, w = e.word.trim(), fresh = !!w && !this.ed.blacklist.includes(w), snapshot = JSON.parse(JSON.stringify(e));
+      const { setId, L } = this.ed, w = e.word.trim(), snapshot = JSON.parse(JSON.stringify(e));
       // the blacklist first, then the entry: if the first fails, the queue stops before the second; if it is refused, the entry stays
-      if (fresh) this.ed.blacklist = this.ed.blacklist.concat([w]);
-      const i = this._edDelete(setId, L, e.id, w ? this._edBlacklistOp(L, { add: w }) : null);
-      this._edPushUndo(() => {
-        if (fresh) {                         // it may be suggested again; one that was rejected before stays so
-          if (this.ed && !this.ed.loading && this.ed.L === L) this.ed.blacklist = this.ed.blacklist.filter(x => x !== w);
-          this._edBlacklistOp(L, { remove: w });
-        }
+      if (w && !this.ed.blacklist.includes(w)) this.ed.blacklist = this.ed.blacklist.concat([w]);
+      const step = w ? this._edBlacklistOp(L, { add: w }) : null, i = this._edDelete(setId, L, e.id, step);
+      this._edPushUndo(() => {               // it may be suggested again; one that was rejected before stays so
+        if (step) this._edBlacklistOp(L, { remove: w }, step);
         this._edPutBack(setId, L, snapshot, i);
       });
       this.showToast(`„${w}“ abgelehnt: wird nicht mehr vorgeschlagen`, 'success', true);

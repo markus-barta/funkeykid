@@ -154,6 +154,8 @@ _heard = None
 # during a switch never carries the old set's place into the new one (FUNK-114 review).
 _place_lock = threading.Lock()      # never held while something is saved: a save holds _settings_write_lock and comes here
 _place_set = None            # that set (None: not known yet)
+# The place is kept across a restart, in a small file of its own (FUNK-139, _place_save)
+PLACE_PATH = os.path.join(DATA_DIR, "place.json")
 NUMBER_KEYS = ("0","1","2","3","4","5","6","7","8","9")
 # Default number content — seeded into any set missing a `numbers` key on load
 DEFAULT_NUMBERS = {
@@ -1016,6 +1018,132 @@ def _step(spots, here, delta):
     return n % len(spots)
 
 
+# ── The place across a restart (FUNK-139) ────────────────────────────────────
+# An update restarts funkeykid several times a day. Without this each letter began at its first word again, and
+# Enter had nothing to repeat. A key press only changes the memory; the progress loop and SIGTERM write the file.
+
+PLACE_SAVE_SECONDS = 10       # the place reaches the disk at most this long after a press
+PLACE_BYTES_MAX = 256 * 1024
+PLACE_INDEX_MAX = 100_000
+PLACE_LETTERS_MAX = 200
+_place_write_lock = threading.Lock()    # the progress loop and SIGTERM write: one at a time, the newest wins
+_place_saved = None                     # what the file holds, as far as this run knows
+
+
+def _place_payload():
+    """The place as the file holds it."""
+    with _place_lock:
+        heard = list(_heard) if _heard else None
+        if heard and heard[0] == "random":      # a name in the sounds folder, no path
+            folder, name = os.path.split(heard[1])
+            heard = ["random", name] if folder == SOUNDS_DIR else None
+        doc = {"version": 1, "set": _place_set, "heard": heard, "letter": last_letter,
+               "place": {letter: list(spot) for letter, spot in letter_place.items()},
+               "digit": last_number, "pictures": dict(number_cycle_index)}
+    return (json.dumps(doc) + "\n").encode("ascii")
+
+
+def _place_save(timeout=-1):
+    """Write the place if it changed. The key presses never wait for this: no lock of theirs is held meanwhile."""
+    global _place_saved
+    if not _place_write_lock.acquire(timeout=timeout):
+        return False
+    try:
+        payload = _place_payload()
+        if payload == _place_saved:
+            return False
+        atomicwrite.replace(PLACE_PATH, payload)
+        _place_saved = payload
+        return True
+    finally:
+        _place_write_lock.release()
+
+
+def _place_tick(state, now):
+    """One round of the progress loop."""
+    if now >= state.get("place_at", now) and _place_payload() != _place_saved:
+        state["place_at"] = now + PLACE_SAVE_SECONDS        # also after a write that failed
+        _place_save()
+
+
+def _place_keep():
+    """The process ends. Never raises, and waits only for a write that is under way."""
+    try:
+        _place_save(timeout=2.0)
+    except Exception as e:
+        print(f"[place] not saved: {e!r}", flush=True)
+
+
+def _place_index(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= PLACE_INDEX_MAX
+
+
+def _place_text(v, limit):
+    return isinstance(v, str) and 0 < len(v) <= limit
+
+
+def _place_spot(v):
+    """A word's place as it is kept: (its id or None, its index then), or None if this is none."""
+    if isinstance(v, list) and len(v) == 2 and (v[0] is None or _place_text(v[0], 200)) and _place_index(v[1]):
+        return v[0], v[1]
+    return None
+
+
+def _place_heard(v):
+    """What was heard last as it is kept, or None if this is nothing that can be played again."""
+    kind, *what = v if isinstance(v, list) and v else (None,)
+    if kind == "word" and len(what) == 3 and _place_text(what[0], 40) and _place_spot(what[1:]):
+        return "word", what[0], *_place_spot(what[1:])
+    if kind == "number" and len(what) == 2 and what[0] in NUMBER_KEYS and isinstance(what[1], str):
+        return "number", what[0], what[1]
+    if kind == "key" and len(what) == 2 and _place_text(what[0], 60):
+        try:
+            action = keymap.validate(what[1])
+        except keymap.KeymapError:
+            return None
+        return ("key", what[0], action) if action["action"] in ("sound", "imgsound") else None
+    if kind == "random" and len(what) == 1 and _safe_file(SOUNDS_DIR, what[0]) and os.path.basename(what[0]) == what[0]:
+        return "random", os.path.join(SOUNDS_DIR, what[0])
+    return None
+
+
+def _place_load():
+    """At start: go on where the keys were, if that was in the set that is active now."""
+    global _place_saved
+    print(f"[place] {_place_take_over()}", flush=True)
+    _place_saved = _place_payload()     # nothing to write until a key changes it
+
+
+def _place_take_over():
+    """Take over what the file holds; what is no place is left out. Returns what to say."""
+    global letter_place, last_letter, number_cycle_index, last_number, _heard, _place_set
+    try:
+        with open(PLACE_PATH, "rb") as f:
+            raw = f.read(PLACE_BYTES_MAX + 1)
+        doc = json.loads(raw) if len(raw) <= PLACE_BYTES_MAX else None
+    except FileNotFoundError:
+        return "none kept, the words start from the beginning"
+    except Exception as e:              # the next press writes it anew
+        return f"unreadable, the words start from the beginning: {e!r}"
+    if not isinstance(doc, dict) or doc.get("version") != 1:
+        return "unknown, the words start from the beginning"
+    with _place_lock:
+        set_id = _active()[0]
+        if not set_id or doc.get("set") != set_id:
+            return "of another set, the words start from the beginning"
+        places, pictures = doc.get("place"), doc.get("pictures")
+        places = list(places.items())[:PLACE_LETTERS_MAX] if isinstance(places, dict) else []
+        pictures = pictures if isinstance(pictures, dict) else {}
+        letter, digit = doc.get("letter"), doc.get("digit")
+        letter_place = {k: _place_spot(v) for k, v in places if _place_text(k, 40) and _place_spot(v)}
+        last_letter = letter if isinstance(letter, str) and letter in letter_place else None     # a letter has its place
+        number_cycle_index = {k: v for k, v in pictures.items() if k in NUMBER_KEYS and _place_index(v)}
+        last_number = digit if digit in NUMBER_KEYS else None
+        _heard = _place_heard(doc.get("heard"))
+        _place_set = set_id
+        return f"{set_id}: {len(letter_place)} letters, last {last_letter}, heard {' '.join(_heard[:2]) if _heard else None}"
+
+
 def _navigate_flat(delta):
     """The next (+1) or previous (-1) word of the set. Wraps around."""
     with _place_lock:
@@ -1262,6 +1390,8 @@ def _replay_last():
         play = _again(cfg)
     if play:
         play()
+    else:
+        print("[key] nothing to play again", flush=True)
 
 
 def _enabled_backgrounds(num):
@@ -1725,6 +1855,10 @@ def _progress_loop():
             _keyboard_seen_tick(state, time.monotonic(), time.time())
         except Exception as e:
             print(f"[keyboard] last seen not saved: {e!r}", flush=True)
+        try:
+            _place_tick(state, time.monotonic())
+        except Exception as e:
+            print(f"[place] not saved: {e!r}", flush=True)
         _sets_day_tick(state, time.strftime("%Y-%m-%d"), time.monotonic())
 
 
@@ -5058,6 +5192,7 @@ def _on_sigterm():
     if not _ai_log_flush(2.0):
         print("[ai-log] not everything written before the stop", flush=True)
     _costs_persist()                         # FUNK-52: even if a save marker was dropped
+    _place_keep()                            # FUNK-139: an update goes on where the keys were
     os._exit(128 + signal.SIGTERM)
 
 
@@ -7867,10 +8002,13 @@ def main():
     _costs_load()                            # FUNK-52: what the AI calls cost, per day
     atexit.register(_costs_persist)          # FUNK-52 (atexit runs in reverse: after the log is drained)
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
+    atomicwrite.purge_temp_files(PLACE_PATH)
+    atexit.register(_place_keep)             # FUNK-139
 
     settings = load_settings()
     settings.setdefault("keyboard_seen", {})  # FUNK-123: the key exists from now on (only replaced, never added)
     threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop
+    _place_load()                            # FUNK-139: before the first key, and before the loop writes it
     _progress_start()                        # FUNK-40
     set_count = len(settings.get("sets", {}))
     active = settings.get("active_set", "?")

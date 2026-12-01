@@ -90,6 +90,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 ```
 /data/
 ├── settings.json            # All config: sets, letters, numbers, track_order, AI prompts, voices, quiz, progress
+├── place.json               # Where the keys are in the words, and what ENTER repeats: kept across a restart
 ├── sounds/                  # Active mp3s (normalized, served to paplay + browser preview)
 ├── images/                  # Active 64×64 pngs (shown by the Pixoo scene + letters UI)
 ├── ai-generated/

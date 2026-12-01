@@ -784,6 +784,15 @@ def test_an_add_that_was_done_is_not_done_again_after_a_removal(data, monkeypatc
     assert one("POST", "/api/sets/s/letters/A/entries", {**new, "op": "op-add-2"})[0] == 200 and len(entries) == 4
 
 
+def test_an_add_that_was_done_is_told_so_also_when_its_file_went_since(data, monkeypatch):
+    entries = word_data(data, monkeypatch)
+    put(data, "ameise.png", folder="images")
+    new = {"id": "e9xxxxxx", "word": "Ameise", "image": "ameise.png", "op": "op-add-1"}
+    first = one("POST", "/api/sets/s/letters/A/entries", new)
+    assert first[0] == 200 and one("POST", "/api/sets/s/letters/A/entries/e9xxxxxx/archive", {"op": "op000009"})[0] == 200
+    assert one("POST", "/api/sets/s/letters/A/entries", new) == first and len(entries) == 3
+
+
 @pytest.mark.parametrize("op", [5, "", "short", "x" * 41, ["op000001"]])
 def test_an_add_with_a_bad_op_adds_nothing(data, monkeypatch, op):
     entries = word_data(data, monkeypatch)

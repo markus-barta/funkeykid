@@ -3304,6 +3304,9 @@ async def api_add_entry(request):
     restore = data.pop("restore", None) is True             # an undo: the entry as it was, files may be missing
     if op is not None and (not isinstance(op, str) or not 6 <= len(op) <= 40):
         return _bad_request("op must be an id")
+    key = (set_id, letter, "add", op)
+    if key in _entry_ops:                       # done already, its answer got lost: not again, also if the word or a file went since
+        return web.json_response(_entry_ops[key])
     if index is not None and (isinstance(index, bool) or not isinstance(index, int)):
         return _bad_request("index must be a number")
     try:
@@ -3314,9 +3317,6 @@ async def api_add_entry(request):
     entries = _letter_entries(set_id, letter, create=True)
     if entries is None:
         return web.json_response(_NO_SET, status=404)
-    key = (set_id, letter, "add", op)
-    if key in _entry_ops:                       # done already, its answer got lost: not again, also if the word went since
-        return web.json_response(_entry_ops[key])
     if isinstance(eid, str) and _ENTRY_ID.fullmatch(eid):
         i, have = _find_entry(entries, eid)
         if have is not None:                    # a repeat of an add whose answer got lost: nothing twice

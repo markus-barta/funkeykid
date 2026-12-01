@@ -5669,6 +5669,7 @@ function funkeykid() {
         try { res = await this._api('/api/blacklist/' + encodeURIComponent(L), { method: 'PUT', json: { ...change, op: step.op } }); } catch { return false; }
         if (!res.ok && (res.status < 400 || res.status >= 500)) return false;
         const d = await res.json().catch(() => ({}));
+        if (res.ok && !Array.isArray(d.words)) return false;                   // half an answer: asked again, it is done once
         // what the device has now, also if this editor was loaded in between; not while more of this letter is to be written
         const here = this.ed && !this.ed.loading && this.ed.L === L, last = !this._edOps.some(o => o !== me && o.type === 'blacklist' && o.L === L);
         if (here && last && Array.isArray(d.words)) this.ed.blacklist = d.words;

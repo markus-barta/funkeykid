@@ -4314,10 +4314,13 @@ function funkeykid() {
       const valid = () => this.kmLearn && this._learnN === n && d.profile === this.km.profile && d.profile === this.kbProfile?.id;
       await (load || this._kbQ);
       if (!valid()) return;
-      if (!this.kbStale(d) && !this.kmStale(d)) return this.kbSelectId(d.id, d, !d.virtual);       // a test key does not move the page
+      if (!this.kbStale(d) && !this.kmStale(d)) return this.kbSelectId(d.id, d, this._kbMayMove(d));
       // the keyboard or its map changed after the press was answered: what counts is the state now
-      if (await this.kbQueue(() => this._kbNow()) && valid()) this.kbSelectId(d.id, null, !d.virtual);
+      if (await this.kbQueue(() => this._kbNow()) && valid()) this.kbSelectId(d.id, null, this._kbMayMove(d));
     },
+    // a press selects, but moves the page only where the parent waits for it: not for a test key on this page,
+    // not while the child plays a quiz, not while somebody types or chooses in a field
+    _kbMayMove(d) { return !d.virtual && !this.quiz?.active && !document.activeElement?.matches?.('input, textarea, select'); },
     kbFlash(d) {
       const k = this.kbFindKey(d.id) || this.kbFindKey(d.raw);
       this.kbFlashCodes = k ? [k.code] : [];

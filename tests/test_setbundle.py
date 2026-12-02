@@ -414,12 +414,15 @@ def test_a_name_that_is_no_utf8_stays_as_zipfile_reads_it(tmp_path):
     ({"readme.txt": b"x"}, None),                                                 # beside it: no root, nothing fits
     ({"Anderes/funkeykid-set.json": b"{}"}, None),                                # two folders
     ({"Mein Set/sounds/sub/x.mp3": b"x"}, None),
+    ({"Mein Set/sounds/x.exe": b"x"}, "Ungültiger Dateiname in der ZIP-Datei: „Mein Set/sounds/x.exe“"),
 ])
 def test_anything_else_beside_the_set_is_still_refused(dirs, tmp_path, extra, text):
     mac = _repack_like_a_mac(_export(dirs, tmp_path), tmp_path / "mac.zip", extra=extra)
     with pytest.raises(sb.BundleError) as e:
         sb.read_zip(mac)
-    if text:
+    if text and text.startswith("Ungültiger"):
+        assert str(e.value) == text
+    elif text:
         assert str(e.value) == f"Das gehört nicht in eine Set-Datei: {text}. Bitte die ZIP-Datei so nehmen, wie sie exportiert wurde."
 
 
@@ -459,3 +462,12 @@ def test_a_file_only_in_macosx_is_not_the_set_s_file(dirs, tmp_path):
     assert "sounds/drei.mp3" not in members
     snd, img = dirs("dst", files={})
     assert [f["status"] for f in sb.plan(str(odd), set_data, members, snd, img) if f["name"] == "drei.mp3"] == ["missing"]
+
+
+def test_messages_name_a_mac_s_entry_in_its_letters(dirs, tmp_path, monkeypatch):
+    path = _export(dirs, tmp_path)
+    mac = _repack_like_a_mac(path, tmp_path / "mac.zip", folder="Ü", extra={"Ü/sounds/ü.mp3": b"x" * 20})
+    monkeypatch.setattr(sb, "MAX_FILE_BYTES", 10)
+    with pytest.raises(sb.BundleError) as e:
+        sb.read_zip(mac)
+    assert "„Ü/sounds/" in str(e.value) and "├" not in str(e.value)

@@ -302,10 +302,14 @@ def _check_central_directory(path):
 def _member_kind(name, shown=None):
     """("sound"|"image", file name) for an allowed member path, else raise (naming the entry as shown)."""
     folder, _, fname = name.partition("/")
-    if folder == "sounds":
-        return "sound", safe_name(fname, "sound")
-    if folder == "images":
-        return "image", safe_name(fname, "image")
+    if folder in ("sounds", "images"):
+        kind = folder[:-1]
+        try:
+            return kind, safe_name(fname, kind)
+        except BundleError:
+            if shown and shown != name:             # inside the Mac's folder: named as it is in the file
+                raise BundleError("Ungültiger Dateiname in der ZIP-Datei: " + _shown(shown)) from None
+            raise
     raise BundleError(f"Das gehört nicht in eine Set-Datei: {_shown(shown or name)}. Bitte die ZIP-Datei so nehmen, wie sie exportiert wurde.")
 
 
@@ -389,7 +393,7 @@ def read_zip(path):
             manifest = _read_member(z, found, MAX_MANIFEST_BYTES)
         for member, info in infos.items():
             if info.file_size > MAX_FILE_BYTES:
-                raise BundleError(f"{_shown(info.filename)} ist zu groß (höchstens {MAX_FILE_BYTES >> 20} MB)")
+                raise BundleError(f"{_shown(_utf8_name(info))} ist zu groß (höchstens {MAX_FILE_BYTES >> 20} MB)")
             total += info.file_size
             if total > MAX_TOTAL_BYTES:
                 raise BundleError(f"Die ZIP-Datei ist ausgepackt zu groß (höchstens {MAX_TOTAL_BYTES >> 20} MB)")
@@ -411,9 +415,9 @@ def _read_member(z, info, limit):
         with z.open(info) as f:
             data = f.read(limit + 1)
     except Exception as e:                  # bad CRC, broken deflate stream …
-        raise BundleError(f"{_shown(info.filename)} ist beschädigt. Bitte die ZIP-Datei nochmal exportieren oder kopieren.") from e
+        raise BundleError(f"{_shown(_utf8_name(info))} ist beschädigt. Bitte die ZIP-Datei nochmal exportieren oder kopieren.") from e
     if len(data) > limit:
-        raise BundleError(f"{_shown(info.filename)} ist zu groß (höchstens {limit >> 20} MB)")
+        raise BundleError(f"{_shown(_utf8_name(info))} ist zu groß (höchstens {limit >> 20} MB)")
     return data
 
 
@@ -427,7 +431,7 @@ def _hash_member(z, info):
 
 def _member_chunks(z, info):
     """A member's bytes (by its ZipInfo), piece by piece. Raises BundleError if it cannot be read or is too large."""
-    n, name = 0, info.filename
+    n, name = 0, _utf8_name(info)
     try:
         with z.open(info) as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261202002405.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-02T00:24:05Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-143",
+      "pill_en": "Mac ZIP import",
+      "pill_de": "Mac-ZIP importieren",
+      "benefit_en": "A set you exported, opened and packed again on the Mac imports instead of being refused",
+      "benefit_de": "Ein exportiertes Set, das am Mac geöffnet und wieder gepackt wurde, lässt sich importieren statt abgelehnt zu werden",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

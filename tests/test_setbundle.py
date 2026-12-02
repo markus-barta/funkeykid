@@ -470,4 +470,4 @@ def test_messages_name_a_mac_s_entry_in_its_letters(dirs, tmp_path, monkeypatch)
     monkeypatch.setattr(sb, "MAX_FILE_BYTES", 10)
     with pytest.raises(sb.BundleError) as e:
         sb.read_zip(mac)
-    assert "„Ü/sounds/" in str(e.value) and "├" not in str(e.value)
+    assert str(e.value) == "„Ü/sounds/ü.mp3“ ist zu groß (höchstens 0 MB)"

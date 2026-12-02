@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-01T22:59:30Z",
+  "generated_at": "2026-12-02T00:24:08Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261201225928.0.0.json",
+        "source": "release-notes/261202002405.0.0.json",
+        "snapshot_sha256": "54cd52265990b6c412834b942ef5245ab7c52f9d3cf26c66808c5a639e813beb",
+        "captured_at": "2026-12-02T00:24:05Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-143",
+            "pill_en": "Mac ZIP import",
+            "pill_de": "Mac-ZIP importieren",
+            "benefit_en": "A set you exported, opened and packed again on the Mac imports instead of being refused",
+            "benefit_de": "Ein exportiertes Set, das am Mac geöffnet und wieder gepackt wurde, lässt sich importieren statt abgelehnt zu werden",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Mac ZIP import",
+        "intro": ""
+      },
+      "version": "261202002405.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 79,
+      "state": "reserved",
+      "reserved_at": "2026-12-02T00:24:05Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Mac ZIP import",
+      "tickets": [
+        "FUNK-143"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261201225928.0.0:release-notes/261201225928.0.0.json",
         "snapshot_sha256": "6cf3283be7a79dde111b3d7eac22ac138c8cab4577b0020231166ba388b7a4da",
         "captured_at": "2026-12-01T22:59:28Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261201225928.0.0",
-      "tag": "",
+      "tag": "v261201225928.0.0",
       "release_channel": "stable",
       "release_sequence": 78,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-01T22:59:28Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-01T23:01:00Z",
       "published_at": null,
-      "headline": "Always current page",
+      "headline": "a page that was asleep, hidden or cut off is current again by itself",
       "tickets": [
         "FUNK-142"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "a9b34864c5d37c36a80c2a607367023a97a7fb45",
+          "subject": "FUNK-142: a page that was asleep, hidden or cut off shows the current state again by itself (#86)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-142"
+          ],
+          "at": "2026-12-02T00:00:50+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-142",
+              "pill_en": "Always current page",
+              "pill_de": "Seite immer aktuell",
+              "benefit_en": "The page on your phone or laptop is up to date as soon as you look at it, even after sleep or a Wi-Fi change, and any number of tabs can be open",
+              "benefit_de": "Die Seite auf Handy oder Laptop ist sofort aktuell, wenn man hinschaut, auch nach Standby oder WLAN-Wechsel, und es können beliebig viele Tabs offen sein",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "a9b34864c5d37c36a80c2a607367023a97a7fb45",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/a9b34864c5d37c36a80c2a607367023a97a7fb45",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5811,7 +5883,7 @@
     }
   ],
   "pending": {
-    "base_version": "261201225928.0.0",
+    "base_version": "261202002405.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

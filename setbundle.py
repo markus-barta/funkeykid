@@ -269,7 +269,13 @@ def build_zip(set_id, set_data, sounds_dir, images_dir, version=""):
 
 # ── import ───────────────────────────────────────────────────────────────────
 
-MAX_CD_BYTES = MAX_MEMBERS * 600     # central directory: ~46 bytes per entry + name + extras
+def _max_entries():
+    """Entries in the whole ZIP: the set's files, plus folders and what macOS adds (about one per file, FUNK-143)."""
+    return 3 * MAX_MEMBERS + 16
+
+
+def _max_cd_bytes():
+    return _max_entries() * 600       # central directory: ~46 bytes per entry + name + extras
 
 
 def _check_central_directory(path):
@@ -289,18 +295,81 @@ def _check_central_directory(path):
     if not endrec:
         raise BundleError("Das ist keine ZIP-Datei, oder sie ist nicht vollständig")
     entries, cd_size = endrec[zipfile._ECD_ENTRIES_TOTAL], endrec[zipfile._ECD_SIZE]
-    if entries > MAX_MEMBERS + 1 or cd_size > MAX_CD_BYTES:
+    if entries > _max_entries() or cd_size > _max_cd_bytes():
         raise BundleError(f"Zu viele Dateien in der ZIP-Datei (höchstens {MAX_MEMBERS})")
 
 
-def _member_kind(name):
-    """("sound"|"image", file name) for an allowed member path, else raise."""
+def _member_kind(name, shown=None):
+    """("sound"|"image", file name) for an allowed member path, else raise (naming the entry as shown)."""
     folder, _, fname = name.partition("/")
-    if folder == "sounds":
-        return "sound", safe_name(fname, "sound")
-    if folder == "images":
-        return "image", safe_name(fname, "image")
-    raise BundleError(f"Das gehört nicht in eine Set-Datei: {_shown(name)}. Bitte die ZIP-Datei so nehmen, wie sie exportiert wurde.")
+    if folder in ("sounds", "images"):
+        kind = folder[:-1]
+        try:
+            return kind, safe_name(fname, kind)
+        except BundleError:
+            if shown and shown != name:             # inside the Mac's folder: named as it is in the file
+                raise BundleError("Ungültiger Dateiname in der ZIP-Datei: " + _shown(shown)) from None
+            raise
+    raise BundleError(f"Das gehört nicht in eine Set-Datei: {_shown(shown or name)}. Bitte die ZIP-Datei so nehmen, wie sie exportiert wurde.")
+
+
+def _mac_extra(name):
+    """What macOS adds when it packs a folder (Finder "Komprimieren", ditto): never part of a set (FUNK-143)."""
+    base = name.rstrip("/").rsplit("/", 1)[-1]
+    return name.startswith("__MACOSX/") or base == ".DS_Store" or base.startswith("._")
+
+
+def _utf8_name(info):
+    """The member's name. A ZIP from macOS has UTF-8 names without the UTF-8 flag, which zipfile then reads as
+    CP437 ("ü" becomes "├╝"); a name that is valid UTF-8 is meant as UTF-8 (FUNK-143)."""
+    name = info.filename
+    if info.flag_bits & 0x800 or name.isascii():
+        return name
+    try:
+        return name.encode("cp437").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return name
+
+
+def _entries(z):
+    """(manifest ZipInfo or None, {member path as in an export: ZipInfo}) after every check of the members.
+
+    A set packed again on a Mac is the same set: what macOS adds is left out, and one folder around everything
+    is the set's root if funkeykid-set.json is directly in it. Every other entry must be what an export holds.
+    """
+    infos = z.infolist()
+    if len(infos) > _max_entries():
+        raise BundleError(f"Zu viele Dateien in der ZIP-Datei (höchstens {MAX_MEMBERS})")
+    files = []
+    for info in infos:
+        if info.is_dir():
+            continue
+        if info.flag_bits & 0x1:
+            raise BundleError("Die ZIP-Datei hat ein Passwort. Bitte eine ohne Passwort nehmen.")
+        name = _utf8_name(info)
+        if not _mac_extra(name):
+            files.append((name, info))
+    if len(files) > MAX_MEMBERS + 1:
+        raise BundleError(f"Zu viele Dateien in der ZIP-Datei (höchstens {MAX_MEMBERS})")
+    root = ""
+    names = [n for n, _ in files]
+    if MANIFEST not in names and names:
+        top = names[0].split("/", 1)[0]
+        if all(n.startswith(top + "/") for n in names) and top + "/" + MANIFEST in names:
+            root = top + "/"
+    manifest, members = None, {}
+    for name, info in files:
+        member = name[len(root):]
+        if member == MANIFEST:
+            if manifest is not None:
+                raise BundleError(f"{MANIFEST} kommt in der ZIP-Datei doppelt vor")
+            manifest = info
+            continue
+        _member_kind(member, name)
+        if member in members:
+            raise BundleError(f"{_shown(name)} kommt in der ZIP-Datei doppelt vor")
+        members[member] = info
+    return manifest, members
 
 
 def _open_zip(path):
@@ -314,31 +383,21 @@ def _open_zip(path):
 def read_zip(path):
     """(cleaned set, {member path: size}) from an uploaded set ZIP. Raises BundleError."""
     with _open_zip(path) as z:
-        infos = z.infolist()
-        if len(infos) > MAX_MEMBERS:
+        found, infos = _entries(z)
+        if len(infos) + (found is not None) > MAX_MEMBERS:
             raise BundleError(f"Zu viele Dateien in der ZIP-Datei (höchstens {MAX_MEMBERS})")
         members, total, manifest = {}, 0, None
-        for info in infos:
-            if info.is_dir():
-                continue
-            if info.flag_bits & 0x1:
-                raise BundleError("Die ZIP-Datei hat ein Passwort. Bitte eine ohne Passwort nehmen.")
-            if info.filename == MANIFEST:
-                if manifest is not None:
-                    raise BundleError(f"{MANIFEST} kommt in der ZIP-Datei doppelt vor")
-                if info.file_size > MAX_MANIFEST_BYTES:
-                    raise BundleError(f"{MANIFEST} ist zu groß (höchstens {MAX_MANIFEST_BYTES >> 20} MB)")
-                manifest = _read_member(z, info, MAX_MANIFEST_BYTES)
-                continue
-            _member_kind(info.filename)
+        if found is not None:
+            if found.file_size > MAX_MANIFEST_BYTES:
+                raise BundleError(f"{MANIFEST} ist zu groß (höchstens {MAX_MANIFEST_BYTES >> 20} MB)")
+            manifest = _read_member(z, found, MAX_MANIFEST_BYTES)
+        for member, info in infos.items():
             if info.file_size > MAX_FILE_BYTES:
-                raise BundleError(f"{_shown(info.filename)} ist zu groß (höchstens {MAX_FILE_BYTES >> 20} MB)")
-            if info.filename in members:
-                raise BundleError(f"{_shown(info.filename)} kommt in der ZIP-Datei doppelt vor")
+                raise BundleError(f"{_shown(_utf8_name(info))} ist zu groß (höchstens {MAX_FILE_BYTES >> 20} MB)")
             total += info.file_size
             if total > MAX_TOTAL_BYTES:
                 raise BundleError(f"Die ZIP-Datei ist ausgepackt zu groß (höchstens {MAX_TOTAL_BYTES >> 20} MB)")
-            members[info.filename] = info.file_size
+            members[member] = info.file_size
     if manifest is None:
         raise BundleError(f"Das ist keine Set-Datei von funkeykid ({MANIFEST} fehlt)")
     try:
@@ -356,25 +415,25 @@ def _read_member(z, info, limit):
         with z.open(info) as f:
             data = f.read(limit + 1)
     except Exception as e:                  # bad CRC, broken deflate stream …
-        raise BundleError(f"{_shown(info.filename)} ist beschädigt. Bitte die ZIP-Datei nochmal exportieren oder kopieren.") from e
+        raise BundleError(f"{_shown(_utf8_name(info))} ist beschädigt. Bitte die ZIP-Datei nochmal exportieren oder kopieren.") from e
     if len(data) > limit:
-        raise BundleError(f"{_shown(info.filename)} ist zu groß (höchstens {limit >> 20} MB)")
+        raise BundleError(f"{_shown(_utf8_name(info))} ist zu groß (höchstens {limit >> 20} MB)")
     return data
 
 
-def _hash_member(z, name):
-    """sha256 of a member, read completely: this also checks its CRC and its real size."""
+def _hash_member(z, info):
+    """sha256 of a member (its ZipInfo), read completely: this also checks its CRC and its real size."""
     h = hashlib.sha256()
-    for chunk in _member_chunks(z, name):
+    for chunk in _member_chunks(z, info):
         h.update(chunk)
     return h.hexdigest()
 
 
-def _member_chunks(z, name):
-    """A member's bytes, piece by piece. Raises BundleError if it cannot be read or is too large."""
-    n = 0
+def _member_chunks(z, info):
+    """A member's bytes (by its ZipInfo), piece by piece. Raises BundleError if it cannot be read or is too large."""
+    n, name = 0, _utf8_name(info)
     try:
-        with z.open(name) as f:
+        with z.open(info) as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 n += len(chunk)
                 if n > MAX_FILE_BYTES:
@@ -405,6 +464,7 @@ def plan(path, set_data, members, sounds_dir, images_dir):
     sounds, images = referenced_files(set_data)
     files = []
     with _open_zip(path) as z:
+        where = _entries(z)[1]
         for kind, names, base, folder in (("sound", sounds, sounds_dir, "sounds"), ("image", images, images_dir, "images")):
             for name in sorted(names):
                 member = f"{folder}/{name}"
@@ -413,7 +473,7 @@ def plan(path, set_data, members, sounds_dir, images_dir):
                     files.append({"path": member, "kind": kind, "name": name,
                                   "status": "local" if os.path.isfile(here) else "missing", "size": 0})
                     continue
-                digest = _hash_member(z, member)
+                digest = _hash_member(z, where[member])
                 status = "new"
                 if os.path.isfile(here):
                     status = "same" if digest == _sha256_file(here) else "conflict"
@@ -467,12 +527,12 @@ class Transaction:
         self.created, self.replaced = [], []
 
 
-def _stage(z, member, base):
+def _stage(z, info, base):
     """Copy a member completely into a hidden temp file beside its target (CRC and size checked)."""
     tmp = os.path.join(base, f".import-{uuid.uuid4().hex}.tmp")
     try:
         with open(tmp, "wb") as dst:
-            for chunk in _member_chunks(z, member):
+            for chunk in _member_chunks(z, info):
                 dst.write(chunk)
     except BundleError:
         _remove(tmp)
@@ -533,6 +593,7 @@ def apply(path, set_data, members, sounds_dir, images_dir, resolutions=None):
         try:
             items = plan(path, data, members, sounds_dir, images_dir)
             with _open_zip(path) as z:
+                where = _entries(z)[1]
                 for item in items:
                     status = item["status"]
                     if status == "missing":
@@ -547,7 +608,7 @@ def apply(path, set_data, members, sounds_dir, images_dir, resolutions=None):
                         continue
                     base = sounds_dir if item["kind"] == "sound" else images_dir
                     os.makedirs(base, exist_ok=True)
-                    staged.append((item, action, _stage(z, item["path"], base), base))
+                    staged.append((item, action, _stage(z, where[item["path"]], base), base))
             # every name the set refers to is reserved, even a missing one: a renamed file
             # must never take a name another reference already means (FUNK-43 review)
             ref_sounds, ref_images = referenced_files(data)

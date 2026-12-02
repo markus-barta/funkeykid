@@ -355,7 +355,7 @@ def test_a_full_disk_is_not_called_a_damaged_file(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.open", lambda p, mode="r", *a, **kw: Full(real(p, mode, *a, **kw)) if ".import-" in str(p) and "w" in mode
                         else real(p, mode, *a, **kw))
     with zipfile.ZipFile(path) as z, pytest.raises(setbundle.BundleError) as e:
-        setbundle._stage(z, "sounds/a.mp3", str(tmp_path))
+        setbundle._stage(z, z.getinfo("sounds/a.mp3"), str(tmp_path))
     assert str(e.value) == "Eine Datei des Sets konnte nicht gespeichert werden (Speicher voll?)"
     assert not [n for n in os.listdir(tmp_path) if n.startswith(".import-")]
 

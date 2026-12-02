@@ -242,9 +242,9 @@ def test_a_file_appearing_during_the_import_is_never_overwritten(dirs, tmp_path,
 
     def stage_and_race(z, member, base):
         tmp = real_stage(z, member, base)
-        if member == "sounds/a_affe.mp3":
+        if member.filename == "sounds/a_affe.mp3":
             open(os.path.join(base, "a_affe.mp3"), "wb").write(b"UPLOADED MEANWHILE")
-        if member == "sounds/drei.mp3":
+        if member.filename == "sounds/drei.mp3":
             open(os.path.join(base, "drei.mp3"), "wb").write(b"DREI")          # identical content
         return tmp
 
@@ -271,8 +271,8 @@ def test_lone_surrogates_are_rejected(field):
 
 
 def test_a_huge_central_directory_is_refused_before_zipfile_reads_it(tmp_path, monkeypatch):
-    path = _zip(tmp_path, {f"sounds/s{i}.mp3": b"x" for i in range(10)})
-    monkeypatch.setattr(sb, "MAX_MEMBERS", 3)
+    path = _zip(tmp_path, {f"sounds/s{i}.mp3": b"x" for i in range(30)})
+    monkeypatch.setattr(sb, "MAX_MEMBERS", 3)             # 25 entries at most (folders and what macOS adds, FUNK-143)
 
     def no_zipfile(*a, **kw):
         raise AssertionError("zipfile opened before the central directory was checked")
@@ -310,15 +310,15 @@ def test_zip64_record_without_sentinels_cannot_bypass_the_check(tmp_path, monkey
     """Review round 2: zipfile honours a ZIP64 end record even when the classic one
     has ordinary (non-sentinel) counts. The check must read what zipfile reads."""
     monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 2)
-    path = _zip(tmp_path, {f"sounds/s{i}.mp3": b"x" for i in range(10)})
+    path = _zip(tmp_path, {f"sounds/s{i}.mp3": b"x" for i in range(30)})
     monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 0xFFFF)
     data = bytearray(open(path, "rb").read())
     eocd = data.rfind(b"PK\x05\x06")
     data[eocd + 8:eocd + 12] = (1).to_bytes(2, "little") * 2           # entries: 1 (no 0xFFFF sentinel)
     data[eocd + 12:eocd + 16] = (46).to_bytes(4, "little")             # cd size: tiny (no sentinel)
     open(path, "wb").write(bytes(data))
-    with zipfile.ZipFile(path) as z:                                    # zipfile still sees all 11 entries
-        assert len(z.infolist()) == 11
+    with zipfile.ZipFile(path) as z:                                    # zipfile still sees all 31 entries
+        assert len(z.infolist()) == 31
     monkeypatch.setattr(sb, "MAX_MEMBERS", 3)
     with pytest.raises(sb.BundleError, match="Zu viele"):
         sb._check_central_directory(path)
@@ -337,3 +337,125 @@ def test_rename_never_takes_a_name_the_set_already_refers_to(dirs, tmp_path):
     assert a[0]["tracks"]["FX"]["file"] == "a_affe-3.mp3"             # not -2: that name is referenced
     assert a[1]["tracks"]["FX"]["file"] == "a_affe-2.mp3" and "sounds/a_affe-2.mp3" in summary["missing"]
     assert not os.path.exists(os.path.join(snd, "a_affe-2.mp3"))
+
+
+# ── FUNK-143: a set unpacked and packed again on a Mac ───────────────────────
+
+class _NoUtf8Flag(zipfile.ZipInfo):
+    """Like macOS's Finder and ditto: UTF-8 names, but without the UTF-8 flag."""
+    def _encodeFilenameFlags(self):
+        return self.filename.encode("utf-8"), self.flag_bits & ~0x800
+
+
+def _repack_like_a_mac(src, dst, folder="Mein Set", extra=None):
+    """What the Finder's "Komprimieren" makes of an unpacked export: one folder around it, folders as entries,
+    .DS_Store, and __MACOSX/…/._name for every file (downloaded files carry attributes)."""
+    with zipfile.ZipFile(src) as z:
+        items = [(i.filename, z.read(i)) for i in z.infolist()]
+    with zipfile.ZipFile(dst, "w") as out:
+        out.writestr(_NoUtf8Flag(folder + "/"), b"")
+        for sub in ("sounds/", "images/"):
+            out.writestr(_NoUtf8Flag(f"{folder}/{sub}"), b"")
+            out.writestr(_NoUtf8Flag(f"__MACOSX/{folder}/{sub}"), b"")
+        out.writestr(_NoUtf8Flag(f"{folder}/.DS_Store"), b"\0\0\0\1Bud1")
+        out.writestr(_NoUtf8Flag(f"__MACOSX/{folder}/._.DS_Store"), b"AppleDouble")
+        for name, data in items:
+            out.writestr(_NoUtf8Flag(f"{folder}/{name}"), data)
+            d, _, base = name.rpartition("/")
+            out.writestr(_NoUtf8Flag(f"__MACOSX/{folder}/{d + '/' if d else ''}._{base}"), b"AppleDouble attributes")
+        for name, data in (extra or {}).items():
+            out.writestr(_NoUtf8Flag(name), data)
+    return str(dst)
+
+
+def test_a_set_packed_again_on_a_mac_imports_like_the_export(dirs, tmp_path):
+    path = _export(dirs, tmp_path)
+    mac = _repack_like_a_mac(path, tmp_path / "mac.zip")
+    assert sb.read_zip(mac) == sb.read_zip(path)
+    snd, img = dirs("dst", files={"sounds": {"a_affe.mp3": b"AFFE-FX", "drei.mp3": b"OTHER"}})
+    set_data, members = sb.read_zip(mac)
+    assert sb.plan(mac, set_data, members, snd, img) == sb.plan(path, set_data, members, snd, img)
+    data, summary = _import(mac, snd, img)
+    assert summary["reused"] == ["sounds/a_affe.mp3"] and summary["renamed"] == {"sounds/drei.mp3": "drei-2.mp3"}
+    for folder, base in (("sounds", snd), ("images", img)):
+        for name, content in FILES[folder].items():
+            if name != "drei.mp3":
+                assert open(os.path.join(base, name), "rb").read() == content
+    assert open(os.path.join(snd, "drei-2.mp3"), "rb").read() == b"DREI"
+    assert not [n for n in os.listdir(snd) + os.listdir(img) if n.startswith(".")]
+
+
+def test_names_a_mac_wrote_as_utf8_without_the_flag_are_read_as_utf8(dirs, tmp_path):
+    s = _set()
+    s["letters"]["Ü"] = {"entries": [{"word": "Über", "image": "ü_über.png", "enabled": True,
+                                      "tracks": {"DE": {"file": "ü_über.mp3", "enabled": True}}}]}
+    snd, img = dirs("src", files={"sounds": dict(FILES["sounds"], **{"ü_über.mp3": b"UEBER"}),
+                                  "images": dict(FILES["images"], **{"ü_über.png": b"PNG-UEBER"})})
+    path = tmp_path / "set.zip"
+    path.write_bytes(sb.build_zip("tiere", s, snd, img, "test"))
+    mac = _repack_like_a_mac(str(path), tmp_path / "mac.zip")
+    with zipfile.ZipFile(mac) as z:                                     # zipfile alone reads CP437
+        assert "Mein Set/sounds/├╝_├╝ber.mp3" in z.namelist()
+    set_data, members = sb.read_zip(mac)
+    assert members["sounds/ü_über.mp3"] == 5 and members["images/ü_über.png"] == 9
+    dst_snd, dst_img = dirs("dst", files={})
+    _import(mac, dst_snd, dst_img)
+    assert open(os.path.join(dst_snd, "ü_über.mp3"), "rb").read() == b"UEBER"
+
+
+def test_a_name_that_is_no_utf8_stays_as_zipfile_reads_it(tmp_path):
+    info = zipfile.ZipInfo("sounds/x.mp3")
+    info.filename = "sounds/\x81.mp3".encode("latin-1").decode("cp437")      # one byte 0x81: no UTF-8
+    assert sb._utf8_name(info) == info.filename
+
+
+@pytest.mark.parametrize("extra,text", [
+    ({"Mein Set/readme.txt": b"x"}, "„Mein Set/readme.txt“"),                     # inside the folder: named as it is there
+    ({"readme.txt": b"x"}, None),                                                 # beside it: no root, nothing fits
+    ({"Anderes/funkeykid-set.json": b"{}"}, None),                                # two folders
+    ({"Mein Set/sounds/sub/x.mp3": b"x"}, None),
+])
+def test_anything_else_beside_the_set_is_still_refused(dirs, tmp_path, extra, text):
+    mac = _repack_like_a_mac(_export(dirs, tmp_path), tmp_path / "mac.zip", extra=extra)
+    with pytest.raises(sb.BundleError) as e:
+        sb.read_zip(mac)
+    if text:
+        assert str(e.value) == f"Das gehört nicht in eine Set-Datei: {text}. Bitte die ZIP-Datei so nehmen, wie sie exportiert wurde."
+
+
+def test_a_set_file_one_folder_deeper_is_not_found(dirs, tmp_path):
+    path = _export(dirs, tmp_path)
+    with zipfile.ZipFile(path) as z:
+        items = [(i.filename, z.read(i)) for i in z.infolist()]
+    deep = tmp_path / "deep.zip"
+    with zipfile.ZipFile(deep, "w") as out:
+        for name, data in items:
+            out.writestr("a/b/" + name, data)
+    with pytest.raises(sb.BundleError, match="gehört nicht"):
+        sb.read_zip(str(deep))
+
+
+def test_what_a_mac_adds_never_counts_as_a_file_of_the_set(dirs, tmp_path, monkeypatch):
+    path = _export(dirs, tmp_path)
+    mac = _repack_like_a_mac(path, tmp_path / "mac.zip")
+    monkeypatch.setattr(sb, "MAX_MEMBERS", 9)            # 8 files and the set file; the Mac's ZIP has 26 entries more
+    assert sb.read_zip(mac)[1] == sb.read_zip(path)[1]
+    monkeypatch.setattr(sb, "MAX_MEMBERS", 8)
+    with pytest.raises(sb.BundleError, match="Zu viele"):
+        sb.read_zip(mac)
+
+
+def test_a_file_only_in_macosx_is_not_the_set_s_file(dirs, tmp_path):
+    path = _export(dirs, tmp_path)
+    with zipfile.ZipFile(path) as z:
+        items = [(i.filename, z.read(i)) for i in z.infolist() if i.filename != "sounds/drei.mp3"]
+    odd = tmp_path / "odd.zip"
+    with zipfile.ZipFile(odd, "w") as out:
+        for name, data in items:
+            out.writestr(name, data)
+        out.writestr("__MACOSX/sounds/drei.mp3", b"DREI")
+        out.writestr("sounds/._drei.mp3", b"DREI")
+    set_data, members = sb.read_zip(str(odd))
+    assert "sounds/drei.mp3" not in members
+    snd, img = dirs("dst", files={})
+    assert [f["status"] for f in sb.plan(str(odd), set_data, members, snd, img) if f["name"] == "drei.mp3"] == ["missing"]

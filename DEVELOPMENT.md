@@ -251,6 +251,7 @@ A set travels as one ZIP. The logic is in `setbundle.py`, with tests in `tests/t
 - **File:** `funkeykid-set.json` holds `{"format": "funkeykid.set.v1", "set_id", "set", "missing"}`. The set carries name, description, letters (entries with word, image, `_imageDesc` and FX/DE/EN tracks with file, enabled, prompt and volume), numbers (word, image subject, tracks, backgrounds) and track order. The ZIP also holds `sounds/<file>` and `images/<file>` for every referenced file that exists. Export never fails on stored data: files it cannot include are listed in `missing`.
 - **Import, step 1 (preview):** the upload is streamed into `<data>/import-staging/<token>.zip` (400 MB at most) and checked strictly:
   - only `funkeykid-set.json`, `sounds/<name>` and `images/<name>` are allowed, with plain names and known extensions;
+  - a set unpacked and packed again on a Mac is the same set (FUNK-143): what macOS adds (`__MACOSX/…`, `.DS_Store`, `._*`) is left out, one folder around everything is the root if `funkeykid-set.json` is directly in it, and a name without the UTF-8 flag that is valid UTF-8 is read as UTF-8 (the Finder writes them so; zipfile alone reads CP437). Folders and the Mac's entries count only toward a total of 3 × the member limit;
   - no duplicates and no encryption;
   - sizes and member counts are capped, and members are read one by one, never with `extractall`;
   - the set is rebuilt from known fields.

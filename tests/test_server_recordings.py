@@ -318,3 +318,38 @@ def test_an_upload_that_cannot_even_be_started_leaves_nothing(data, monkeypatch)
     monkeypatch.setattr(server, "_submit", submit)
     status, out = upload("Oma.m4a", b"whatever")
     assert status == 503 and out["error"] == "Gerade geht das nicht. Versuch es gleich nochmal." and leftovers(data) == []
+
+
+def test_an_upload_is_published_off_the_event_loop(data, monkeypatch):
+    """FUNK-150: where staging and the library are on different file systems publication copies; the loop never waits."""
+    import threading
+    where, real = [], server._publish_new
+
+    def publish_new(*a, **k):
+        where.append(threading.current_thread() is threading.main_thread())
+        return real(*a, **k)
+    monkeypatch.setattr(server, "_publish_new", publish_new)
+    assert upload("Opa.mp3", b"ID3-mp3")[0] == 200
+
+    async def go():
+        body = (b'--XyZ\r\nContent-Disposition: form-data; name="file"; filename="bild.png"\r\n'
+                b'Content-Type: application/octet-stream\r\n\r\n' + b"png" + b"\r\n--XyZ--\r\n")
+        async with TestClient(TestServer(server.create_app())) as c:
+            r = await c.post("/api/images/upload", data=body, headers={"Content-Type": "multipart/form-data; boundary=XyZ"})
+            return r.status
+    assert asyncio.run(go()) == 200
+    assert where == [False, False] and leftovers(data) == []
+
+
+def test_a_publication_that_cannot_be_started_leaves_nothing(data, monkeypatch):
+    real, calls = server._submit, []
+
+    def submit(fn, *args):
+        calls.append(fn.__name__)
+        if fn.__name__ == "publish":
+            raise RuntimeError("cannot schedule new futures after shutdown")
+        return real(fn, *args)
+    monkeypatch.setattr(server, "_submit", submit)
+    status, out = upload("Opa.mp3", b"ID3-mp3")
+    assert status == 503 and calls == ["_upload_sound_prepare", "publish"]
+    assert leftovers(data) == [] and sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"]

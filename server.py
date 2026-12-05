@@ -4256,6 +4256,29 @@ def _submit(fn, *args):
     return asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
 
+async def _publish_off_loop(publish, cleanup):
+    """FUNK-150: an upload's publication runs in the executor: where it has to copy (staging on another
+    file system), the event loop does not wait for it. cleanup() runs once publish has ended, also when
+    the request is cancelled meanwhile (the file is then in the library all the same). Returns publish's
+    result; raises its OSError; a publication that cannot be started raises _UnreadableAudio(503)."""
+    try:
+        fut = _submit(publish)
+    except Exception as e:
+        cleanup()
+        print(f"[upload] not published: {e!r}", flush=True)
+        raise _UnreadableAudio(503, "Gerade geht das nicht. Versuch es gleich nochmal.") from None
+    try:
+        result = await asyncio.shield(fut)
+    except asyncio.CancelledError:
+        fut.add_done_callback(lambda f: cleanup())
+        raise
+    except BaseException:
+        cleanup()
+        raise
+    cleanup()
+    return result
+
+
 def _upload_sound_prepare(tmp, convert):
     """The upload's files, made off the event loop: (raw, src, normalized). raw = the complete sound to keep as
     the reference (tmp itself, or its mp3), src = the file to publish (raw, or its normalized copy)."""
@@ -4476,7 +4499,7 @@ async def api_upload_sound(request):
         _remove_quiet(tmp)
         print(f"[upload] sound not prepared: {e!r}", flush=True)
         return web.json_response({"error": "Die Datei konnte nicht verarbeitet werden. Versuch es gleich nochmal."}, status=500)
-    try:
+    def publish():
         os.makedirs(SOUNDS_DIR, exist_ok=True)
         name = _publish_new(src, SOUNDS_DIR, want, SOUND_DIRS)
         try:
@@ -4484,11 +4507,17 @@ async def api_upload_sound(request):
             _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, name))
         except OSError:
             pass
-    except OSError:
-        return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
-    finally:
+        return name
+
+    def cleanup():
         for p in {tmp, raw, src}:
             _remove_quiet(p)
+    try:
+        name = await _publish_off_loop(publish, cleanup)
+    except _UnreadableAudio as e:
+        return web.json_response({"error": e.msg}, status=e.status)
+    except OSError:
+        return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
     return web.json_response({"ok": True, "file": name, "normalized": normed})
 
 
@@ -4503,13 +4532,15 @@ async def api_upload_image(request):
     tmp, want, err = await _receive_upload(request, "image")
     if err:
         return err
-    try:
+    def publish():
         os.makedirs(IMAGES_DIR, exist_ok=True)
-        name = _publish_new(tmp, IMAGES_DIR, want, IMAGE_DIRS)
+        return _publish_new(tmp, IMAGES_DIR, want, IMAGE_DIRS)
+    try:
+        name = await _publish_off_loop(publish, lambda: _remove_quiet(tmp))
+    except _UnreadableAudio as e:              # not started: the same answer as for a sound
+        return web.json_response({"error": e.msg}, status=e.status)
     except OSError:
         return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
-    finally:
-        _remove_quiet(tmp)
     return web.json_response({"ok": True, "file": name})
 
 
@@ -5148,6 +5179,8 @@ def _safe_file(folder, name):
     """
     if not isinstance(name, str) or not name or "\x00" in name:
         return None
+    if any(part.startswith(".") for part in name.replace("\\", "/").split("/")):
+        return None                         # FUNK-150: hidden names (a .part being copied, …) are never served
     try:
         base = os.path.realpath(folder)
         path = os.path.realpath(os.path.join(base, name))

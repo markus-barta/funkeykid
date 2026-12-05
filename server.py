@@ -5818,11 +5818,21 @@ def _job_prep_failed(job_id, exc, action, model, prompt):
 
 
 def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
-    """Mark a generation job failed with the parent-facing reason, and log the provider's words."""
+    """Mark a generation job failed with the parent-facing reason, and log the provider's words.
+
+    FUNK-146: a job whose file is already made and stored (_done) keeps its result: what fails
+    after that is only its own "ok" log line, and the file is paid and there."""
     msg, code, detail = _provider_error(provider, exc)
-    gen_jobs[job_id].update({"status": "error", "error": msg, "error_code": code,
-                             "error_detail": detail, "finished": time.time()})
-    _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
+    job = gen_jobs[job_id]
+    if job.get("_done"):
+        _diag(f"[gen] {job_id}: failed after its result, which stays: {exc!r}")
+        return
+    job.update({"status": "error", "error": msg, "error_code": code,
+                "error_detail": detail, "finished": time.time()})
+    try:
+        _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
+    except Exception as e:
+        _diag(f"[gen] {job_id}: failure not logged: {e!r}")
 
 
 JOB_BROKE_OFF = "Ist abgebrochen. Versuch es gleich nochmal."
@@ -6978,13 +6988,14 @@ async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, ho
                    "status": "queued", "started": time.time(), "batch": run["id"], "text": text,
                    "target": target, **({"hold": True} if hold else {})})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    try:
-        await asyncio.get_running_loop().run_in_executor(None, _gen_tts_worker, job_id, text, profile, filename)
-    except Exception as ex:                 # escaped the worker: the job still ends, so its slot is free again
+    try:                                    # FUNK-146: through the same net as every other job
+        await asyncio.get_running_loop().run_in_executor(None, _job_run, job_id, _gen_tts_worker, text, profile, filename)
+    except Exception as ex:                 # not run at all: the job still ends, so its slot is free again
         job = gen_jobs.get(job_id)
-        if job is not None and job.get("status") not in ("done", "error"):
-            if not job.get("_done"):
-                _job_failed(job_id, "elevenlabs", ex, "tts", f"elevenlabs/tts/{profile['voice_id']}", text)
+        if job is not None and not job.get("_ended"):
+            if not job.get("_done") and job.get("status") not in ("done", "error"):
+                job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,
+                            "error_detail": f"{type(ex).__name__}: {ex}"[:300], "finished": time.time()})
             _job_finished(job_id)           # failed: announced; stored: finalized on the event loop
     # a successful job becomes "done" on the event loop (_finalize_job, scheduled by the worker)
     for _ in range(400):

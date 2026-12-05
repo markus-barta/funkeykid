@@ -44,6 +44,9 @@ def server(monkeypatch, tmp_path):
     data = tmp_path / "data"
     monkeypatch.setattr(server, "DATA_DIR", str(data))
     monkeypatch.setattr(server, "IMAGES_DIR", str(data / "images"))
+    monkeypatch.setattr(server, "SOUNDS_DIR", str(data / "sounds"))
+    monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(data / "ai-generated" / "sounds"))
+    monkeypatch.setattr(server, "SOUND_DIRS", (server.SOUNDS_DIR, server.AI_SOUNDS_DIR))
     monkeypatch.setattr(server, "AI_IMAGES_ORIG_DIR", str(data / "ai-generated" / "images-original"))
     monkeypatch.setattr(server, "AI_IMAGES_RESIZED_DIR", str(data / "ai-generated" / "images-resized"))
     monkeypatch.setattr(server, "IMAGE_DIRS", (server.IMAGES_DIR, server.AI_IMAGES_ORIG_DIR, server.AI_IMAGES_RESIZED_DIR))
@@ -262,3 +265,54 @@ def test_the_old_sound_routes_run_their_worker_through_the_net(server, world, mo
     monkeypatch.setattr(server.threading, "Thread", Thread)
     asyncio.run(server.api_generate_sound(Req({"word": "Ball", "prompt": "boing"})))
     assert started and started[0][0] is server._job_run and started[0][1][1] is server._gen_sound_worker
+
+
+def stored_voice_whose_log_fails(server, world, monkeypatch):
+    """A voice that ElevenLabs made and funkeykid stored, after which the AI log cannot take a line."""
+    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile: b"ID3" + b"\0" * 2000)
+    monkeypatch.setattr(server, "_store_generated_sound", lambda data, name: True)
+    monkeypatch.setattr(server, "_voice_meta_record", lambda name, profile: None)
+    monkeypatch.setattr(server, "_slot_entry", lambda *a: None)
+
+    def log(action, model, prompt, result, status, **k):
+        if status in ("ok", "error"):
+            raise OSError("ai log full")
+    monkeypatch.setattr(server, "_ai_log_entry", log)
+
+
+PROFILE = {"voice_id": "v", "voice_name": "Rachel", "model": "eleven_v4", "lang": "de"}
+
+
+def test_a_stored_voice_stays_done_when_its_log_line_fails(server, world, monkeypatch):
+    stored_voice_whose_log_fails(server, world, monkeypatch)
+    server._register_job({"id": "trk_1", "type": "sound", "word": "Affe", "filename": "a_affe_de.mp3", "status": "queued", "started": 0})
+    server._job_run("trk_1", server._gen_tts_worker, "Affe", PROFILE, "a_affe_de.mp3")
+    j = server.gen_jobs["trk_1"]
+    assert j["status"] == "done" and j["path"] == "/sounds/a_affe_de.mp3" and "error" not in j
+
+
+def test_the_fill_run_ends_a_stored_voice_whose_log_fails_as_done(server, world, monkeypatch):
+    """FUNK-146 gate round 2: the fill run started its worker past the net; the stored, paid voice ended as an
+    error that was never announced, so it was not put on the word and another run could pay for it again."""
+    stored_voice_whose_log_fails(server, world, monkeypatch)
+    monkeypatch.setattr(server, "_claim_media_name", lambda want, stem, ext, folders: f"{stem}.{ext}")
+    run = {"kind": "DE", "set_id": "s", "id": "fill_1", "stopping": False}
+    j = asyncio.run(server._fill_one(run, "A", "e12345", "Affe", "Affe", PROFILE))
+    assert j["status"] == "done" and j["path"] == "/sounds/a_affe_de.mp3" and "_done" not in j and j["_ended"]
+
+
+def test_the_fill_run_goes_through_the_net(server, world, monkeypatch):
+    def broken(job_id, *a):
+        server.gen_jobs[job_id]["status"] = "generating"
+        raise KeyError("before the worker's try")
+    monkeypatch.setattr(server, "_gen_tts_worker", broken)
+    monkeypatch.setattr(server, "_claim_media_name", lambda want, stem, ext, folders: f"{stem}.{ext}")
+    through, real_run = [], server._job_run
+
+    def job_run(job_id, worker, *a):
+        through.append(worker)
+        return real_run(job_id, worker, *a)
+    monkeypatch.setattr(server, "_job_run", job_run)
+    run = {"kind": "DE", "set_id": "s", "id": "fill_1", "stopping": False}
+    j = asyncio.run(server._fill_one(run, "A", "e12345", "Affe", "Affe", PROFILE))
+    assert through == [broken] and j["status"] == "error" and j["error"] == server.JOB_BROKE_OFF and j["_ended"]

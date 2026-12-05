@@ -52,7 +52,7 @@ If babycam volume changed: check if Node-RED sent a VLC volume command, not funk
 
 ### Volume +/- keys don't change audible volume much
 
-The +/- keys change `paplay --volume` (per-stream, 0-65536). At 100% this is 0dB (unity gain). The source MP3 files may be mastered quiet (especially ElevenLabs TTS). To boost beyond 100%, the code would need to allow `pa_vol > 65536`. Currently capped at 100%.
+The +/- keys change the global volume, which scales `paplay --volume` (per stream; 65536 = 100 % = 0 dB, unity gain). The source MP3 files may be mastered quiet (especially ElevenLabs TTS). A quiet clip can be raised up to 200 % with its own track volume in the editor: `pa_vol = volume × track % × 65536`, so up to 131072 (paplay clamps safely). „Gleiche Lautheit“ (Einstellungen › Ton) evens out the clips instead.
 
 ---
 
@@ -75,7 +75,7 @@ The +/- keys change `paplay --volume` (per-stream, 0-65536). At 100% this is 0dB
    ```bash
    docker exec funkeykid python3 -c "import evdev; [print(evdev.InputDevice(p).name, p) for p in evdev.list_devices()]"
    ```
-4. **Hot-plug issue**: If keyboard connected AFTER container started, the new `/dev/input/eventN` may not be visible. Use "Neu verbinden" in web UI or restart container.
+4. **Hot-plug**: `/dev/input` is mounted into the privileged container and keyboard.py looks for the keyboard's nodes every second (`RESCAN_SECONDS`), so a keyboard that connects after the container started is picked up within about a second (this happens on every Bluetooth reconnect). If it still is not found, use „Neu verbinden“ in the web UI, then restart the container.
 
 ### Keyboard types into host terminal
 
@@ -143,7 +143,7 @@ A push to main does **not** reach hsb1: it only publishes `:<commit-sha>`. hsb1 
 
 ### Settings reset after update
 
-Settings live in `/data/settings.json` (volume mount), NOT in the image. They survive container recreation. If settings reset: check the `settings.json` mount of the `funkeykid` service in nixcfg `hosts/hsb1/docker/compose-spec.nix`.
+Settings live in `/data/settings.json` on the `/data` directory mount (`~/docker/mounts/funkeykid` → `/data`, one directory mount since FUNK-67 / OPS-701), NOT in the image. They survive container recreation. If settings reset: check the `/data` mount of the `funkeykid` service in nixcfg `hosts/hsb1/docker/compose-spec.nix`.
 
 ### Container exits with code 127 / PipeWire socket mount fails
 

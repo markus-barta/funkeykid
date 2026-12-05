@@ -309,3 +309,12 @@ def test_any_other_failure_leaves_nothing_in_staging(data, monkeypatch):
     monkeypatch.setattr(server, "_upload_sound_prepare", broken)
     status, out = upload("Oma.m4a", b"whatever")
     assert status == 500 and out["error"].startswith("Die Datei konnte nicht verarbeitet werden") and leftovers(data) == []
+
+
+def test_an_upload_that_cannot_even_be_started_leaves_nothing(data, monkeypatch):
+    """FUNK-150: the executor refuses the job (shut down): the staged upload goes, the page hears why."""
+    def submit(fn, *args):
+        raise RuntimeError("cannot schedule new futures after shutdown")
+    monkeypatch.setattr(server, "_submit", submit)
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 503 and out["error"] == "Gerade geht das nicht. Versuch es gleich nochmal." and leftovers(data) == []

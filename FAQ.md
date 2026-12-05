@@ -75,7 +75,7 @@ The +/- keys change the global volume, which scales `paplay --volume` (per strea
    ```bash
    docker exec funkeykid python3 -c "import evdev; [print(evdev.InputDevice(p).name, p) for p in evdev.list_devices()]"
    ```
-4. **Hot-plug**: `/dev/input` is mounted into the privileged container and keyboard.py looks for the keyboard's nodes every second (`RESCAN_SECONDS`), so a keyboard that connects after the container started is picked up within about a second (this happens on every Bluetooth reconnect). If it still is not found, use „Neu verbinden“ in the web UI, then restart the container.
+4. **Hot-plug**: `/dev/input` is mounted into the privileged container and keyboard.py looks for the keyboard's nodes every second (`RESCAN_SECONDS`), so a keyboard that connects after the container started is picked up within about a second. If it still is not found, use „Neu verbinden“ in the web UI, then restart the container.
 
 ### Keyboard types into host terminal
 

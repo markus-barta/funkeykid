@@ -50,7 +50,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 
 ### Content editor
 - **Buchstaben tab** — one tile per letter of the alphabet (30 for German: A–Z, Ä, Ö, Ü, ß) with a picture, the words and counts of pictures, sounds and voices.
-- **Editor** (FUNK-72) — a letter strip on top (`Shift+←/→` walks letters), the letter's words, and per word its picture (new, library, upload) and one slot per sound kind with instruction, volume and "Erzeugen"; every change saves by itself, with undo.
+- **Editor** (FUNK-72) — a letter strip on top (`Shift+←/→` walks letters), the letter's words, and per word its picture (new, library, upload) and one slot per sound kind with instruction, volume and "Erzeugen".
 - **Zahlen tab (FUNK-76)** — the same tiles and editor as Buchstaben: saves by itself, undo, voice/sound slots with "current vs new", plus a backgrounds strip (switch, remove, library, upload, KI-Hintergrund; the digit shows on an active background, pressing again switches).
 - **Sets tab** — multiple content packs; Aktivieren / Duplizieren / Umbenennen / Löschen; the active set shows "So spielt dieses Set" (reorder ↑↓ + per-kind toggle, saves by itself).
 - **Blacklist per letter** — rejected KI suggestions remembered so they don't come back.

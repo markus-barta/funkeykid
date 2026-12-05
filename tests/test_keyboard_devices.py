@@ -37,7 +37,7 @@ class Device:
 
     def __init__(self, world, path):
         self.world, self.path = world, path
-        self.queue, self.grabbed, self.closed, self.reads = [], False, False, 0
+        self.queue, self.grabbed, self.closed, self.reads, self.failed_read = [], False, False, 0, False
         if path in world.unopenable:
             raise OSError(13, "Permission denied", path)
         world.devices.setdefault(path, []).append(self)
@@ -55,7 +55,10 @@ class Device:
 
     def read(self):
         self.reads += 1
-        if self.path in self.world.broken:
+        if self.path in self.world.fail_next_read:        # switched off in the middle of this read
+            self.world.fail_next_read.discard(self.path)
+            self.world.nodes = [n for n in self.world.nodes if n["path"] != self.path]
+            self.failed_read = True
             raise OSError(19, "No such device")
         events, self.queue = self.queue, []
         return iter(events)
@@ -66,7 +69,8 @@ class World:
 
     def __init__(self):
         self.nodes, self.devices = [], {}
-        self.unopenable, self.held_elsewhere, self.broken = set(), set(), set()
+        self.unopenable, self.held_elsewhere, self.fail_next_read = set(), set(), set()
+        self.log = []                                     # "scan" / "select failed", in order
         self.now = 1000.0
         self.changed = threading.Condition()
 
@@ -84,14 +88,15 @@ class World:
 
     # what keyboard.py calls
     def scan(self):
+        self.log.append("scan")
         return [dict(n) for n in self.nodes]
 
     def select(self, rlist, wlist, xlist, timeout):
         with self.changed:
-            ready = [d for d in rlist if d.queue or d.path in self.broken]
+            ready = [d for d in rlist if d.queue or d.path in self.fail_next_read]
             if not ready:
                 self.changed.wait(timeout)
-                ready = [d for d in rlist if d.queue or d.path in self.broken]
+                ready = [d for d in rlist if d.queue or d.path in self.fail_next_read]
         return ready, [], []
 
 
@@ -237,13 +242,16 @@ class Recorder:
 
 @pytest.fixture
 def listener(world):
+    before = set(threading.enumerate())
     kl = KeyboardListener(NAME, layout="de", debounce_seconds=0)
     rec = Recorder(kl)
     yield kl, rec
     kl.stop()
     world.poke()
-    if kl._thread is not None:
-        kl._thread.join(WAIT)
+    ours = [t for t in threading.enumerate() if t not in before and t.name.startswith("keyboard")]
+    for t in ours:                                      # the listener and the battery threads of every start
+        t.join(WAIT)
+    assert not [t.name for t in ours if t.is_alive()]   # before the patches are undone
 
 
 def test_a_keyboard_that_appears_is_grabbed_and_its_keys_arrive(world, listener):
@@ -266,12 +274,12 @@ def test_a_node_that_fails_while_read_is_dropped_and_the_keyboard_comes_back(wor
     kl.start()
     rec.until(lambda: rec.connections == [(True, True)])
     first = world.device(path)
-    world.nodes, world.broken = [], {path}              # switched off in the middle of a read
-    world.poke()
+    with world.changed:                                 # the next read of the node fails and the node is gone
+        world.fail_next_read.add(path)
+        world.changed.notify_all()
     rec.until(lambda: rec.connections[-1] == (False, False))
-    assert first.closed and not first.grabbed and not kl.get_status()["connected"]
+    assert first.failed_read and first.closed and not first.grabbed and not kl.get_status()["connected"]
     assert kl.last_seen_at is not None
-    world.broken = set()
     world.nodes = [node(path)]                          # switched on again
     world.poke()
     rec.until(lambda: rec.connections[-1] == (True, True))
@@ -359,10 +367,15 @@ def test_a_select_that_fails_looks_for_the_nodes_again(world, listener, monkeypa
     kl, rec = listener
     path = "/dev/input/event12"
     world.nodes = [node(path)]
+    short = keyboard.time                               # the world fixture's: real time, short naps
+    monkeypatch.setattr(keyboard, "time", types.SimpleNamespace(       # time stands still: no rescan comes by itself
+        monotonic=lambda: 1000.0, time=short.time, sleep=short.sleep))
+    monkeypatch.setattr(keyboard, "RESCAN_SECONDS", 10.0)
     failed, real_select = threading.Event(), world.select
 
     def select(rlist, wlist, xlist, timeout):
         if not failed.is_set():
+            world.log.append("select failed")
             failed.set()
             raise ValueError("file descriptor cannot be a negative integer")
         return real_select(rlist, wlist, xlist, timeout)
@@ -372,4 +385,5 @@ def test_a_select_that_fails_looks_for_the_nodes_again(world, listener, monkeypa
     rec.until(lambda: rec.connections == [(True, True)])
     world.press(path, 30)
     rec.until(lambda: rec.keys)
+    assert world.log == ["scan", "select failed", "scan"]           # the failure, and only it, made the second look
     assert rec.keys[0][0] == "A" and len(world.devices[path]) == 1      # the node was kept, not opened again

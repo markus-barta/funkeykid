@@ -129,13 +129,58 @@ def test_whatever_escapes_a_worker_ends_its_job(server, world):
     assert announced(world)[-1] == "error"
 
 
-def test_a_job_that_ended_is_left_as_it_is(server, world):
+def test_a_result_is_kept_and_its_end_handed_on_once(server, world):
     def worker(job_id):
         server.gen_jobs[job_id].update({"status": "error", "error": "OpenRouter: weg"})
-        raise RuntimeError("after its end")
+        raise RuntimeError("before it was announced")
     job(server)
     server._job_run("img_1", worker)
-    assert server.gen_jobs["img_1"]["error"] == "OpenRouter: weg" and announced(world) == []
+    assert server.gen_jobs["img_1"]["error"] == "OpenRouter: weg" and announced(world) == ["error"]
+
+
+def test_a_picture_made_before_the_worker_broke_off_is_still_finished(server, world):
+    def worker(job_id):
+        server.gen_jobs[job_id].update({"_done": True, "path": "/images/b_ball.png"})
+        raise RuntimeError("after the result, before its end")
+    job(server)
+    server._job_run("img_1", worker)
+    assert server.gen_jobs["img_1"]["status"] == "done" and "_done" not in server.gen_jobs["img_1"]
+
+
+def test_a_worker_that_returns_without_an_end_has_failed(server, world):
+    job(server)
+    server._job_run("img_1", lambda job_id: None)
+    j = server.gen_jobs["img_1"]
+    assert j["status"] == "error" and j["error_detail"] == "ended without a result" and announced(world) == ["error"]
+
+
+def test_an_end_the_worker_handed_on_is_not_handed_on_again(server, world):
+    world.fail = TimeoutError("timed out")
+    job(server)
+    run(server)
+    assert announced(world).count("error") == 1 and server.gen_jobs["img_1"]["_ended"]
+
+
+def test_a_broken_output_does_not_keep_a_job_from_its_end(server, world, monkeypatch):
+    import builtins
+
+    def no_output(*a, **k):
+        raise OSError(28, "No space left on device")
+    real = os.makedirs
+
+    def makedirs(path, *a, **k):
+        if path == server.AI_IMAGES_ORIG_DIR:
+            raise PermissionError(13, "Permission denied", path)
+        return real(path, *a, **k)
+
+    def log(*a, **k):
+        raise OSError("log full")
+    monkeypatch.setattr(server.os, "makedirs", makedirs)
+    monkeypatch.setattr(server, "_ai_log_entry", log)
+    monkeypatch.setattr(builtins, "print", no_output)
+    job(server)
+    j = run(server)
+    assert j["status"] == "error" and j["error"] == server.JOB_NOT_PREPARED and announced(world)[-1] == "error"
 
 
 def test_the_tts_worker_breaking_before_its_try_ends_its_job(server, world, monkeypatch):

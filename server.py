@@ -5808,10 +5808,13 @@ JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Sc
 def _job_prep_failed(job_id, exc, action, model, prompt):
     """FUNK-146: a job that failed before its provider was asked: nothing was sent, nothing is paid."""
     detail = f"{type(exc).__name__}: {exc}"[:300]
-    print(f"[gen] {job_id}: not prepared: {detail}", flush=True)
     gen_jobs[job_id].update({"status": "error", "error": JOB_NOT_PREPARED, "error_code": None,
                              "error_detail": detail, "finished": time.time()})
-    _ai_log_entry(action, model, prompt, f"nicht gesendet: {detail}", "error")
+    _diag(f"[gen] {job_id}: not prepared: {detail}")
+    try:
+        _ai_log_entry(action, model, prompt, f"nicht gesendet: {detail}", "error")
+    except Exception as e:
+        _diag(f"[gen] {job_id}: not logged: {e!r}")
 
 
 def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
@@ -5825,22 +5828,34 @@ def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
 JOB_BROKE_OFF = "Ist abgebrochen. Versuch es gleich nochmal."
 
 
+def _diag(msg):
+    """A diagnostic line, best effort: a closed or full output never stops what it is about (FUNK-146)."""
+    try:
+        print(msg, flush=True)
+    except Exception:
+        pass
+
+
 def _job_run(job_id, worker, *args):
-    """A job's thread (FUNK-146): whatever escapes the worker ends the job as failed and is
-    announced, so no job stays "generating" for good and nothing waits for it forever."""
+    """A job's thread (FUNK-146): whatever escapes the worker ends the job as failed (unless it
+    already has a result), and a job whose end was not handed on yet is handed on once here
+    (_job_finished), so no job stays "generating" for good and nothing waits for it forever."""
+    why = None
     try:
         worker(job_id, *args)
     except Exception as e:
-        print(f"[gen] {job_id}: worker broke off: {e!r}", flush=True)
-        job = gen_jobs.get(job_id)
-        if job is None or job.get("_done") or job.get("status") in ("done", "error"):
-            return
-        job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,
-                    "error_detail": f"{type(e).__name__}: {e}"[:300], "finished": time.time()})
-        try:
-            _job_finished(job_id)
-        except Exception as e2:
-            print(f"[gen] {job_id}: end not announced: {e2!r}", flush=True)
+        why = f"{type(e).__name__}: {e}"[:300]
+        _diag(f"[gen] {job_id}: worker broke off: {e!r}")
+    job = gen_jobs.get(job_id)
+    if job is None or job.get("_ended"):     # handed on by the worker (this thread): the loop may be finishing it now
+        return
+    if not job.get("_done") and job.get("status") not in ("done", "error"):
+        job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,        # also one that returned
+                    "error_detail": why or "ended without a result", "finished": time.time()})   # without an end
+    try:
+        _job_finished(job_id)
+    except Exception as e:
+        _diag(f"[gen] {job_id}: end not handed on: {e!r}")
 
 
 def _job_start(job_id, worker, *args):
@@ -5896,6 +5911,8 @@ def _job_finished(job_id):
     the event loop (_finalize_job), where every settings write runs: until then it is still
     "generating" and a parent's explicit choice can detach it (FUNK-72). A failed job is announced."""
     job = gen_jobs.get(job_id)
+    if job is not None:
+        job["_ended"] = True                # handed on: _job_run does not do it again (FUNK-146)
     if job is not None and (job.get("_done") or job.get("status") == "done"):
         if _loop is not None:
             _loop.call_soon_threadsafe(_finalize_job, job_id)

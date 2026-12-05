@@ -4120,6 +4120,11 @@ async def api_normalize_all_sounds(request):
 
 
 UPLOAD_EXTS = {"sound": ("mp3", "wav", "ogg"), "image": ("png", "jpg", "jpeg", "gif")}   # what the library lists
+# FUNK-149: what a phone's recorder or a browser makes; taken only to be turned into mp3 (paplay plays no AAC)
+UPLOAD_CONVERT = {"sound": ("m4a", "aac", "webm", "opus"), "image": ()}
+# the demuxer ffmpeg must use for a file of this ending: never the one it guesses from the content, so a
+# "recording" that is a playlist (HLS, concat) cannot make it read other files
+FFMPEG_DEMUXER = {"mp3": "mp3", "wav": "wav", "ogg": "ogg", "m4a": "mov", "aac": "aac", "webm": "matroska", "opus": "ogg"}
 UPLOAD_MAX_BYTES = {"sound": 20 * 1024 * 1024, "image": 10 * 1024 * 1024}
 
 
@@ -4140,9 +4145,104 @@ def _upload_name(raw, kind):
     if not name or name.startswith(".") or not _MEDIA_NAME.fullmatch(name):
         return None
     stem, dot, ext = name.rpartition(".")
-    if not dot or not stem or ext.lower() not in UPLOAD_EXTS[kind]:
+    if not dot or not stem or ext.lower() not in UPLOAD_EXTS[kind] + UPLOAD_CONVERT[kind]:
         return None
     return name
+
+
+FFMPEG_ERR_KEEP = 4096          # what is kept of ffmpeg's error output: a broken file can write megabytes of it
+RECORDING_MAX_S = 120          # FUNK-149: a word's recording is seconds long; longer ones are refused
+RECORDING_BYTES_PER_S = 16000  # 128 kbit/s CBR mp3
+RECORDING_MAX_BYTES = RECORDING_BYTES_PER_S * RECORDING_MAX_S + 8192
+RECORDING_MIN_BYTES = 1024     # less is a header without sound (a real word's recording is several KB)
+_convert_slots = threading.BoundedSemaphore(2)      # conversions at once: each one is a whole ffmpeg
+
+
+def _run_ffmpeg(argv, timeout):
+    """Run ffmpeg without input; its error output is read as it comes and only the first FFMPEG_ERR_KEEP
+    bytes are kept, so neither memory nor disk fills up. Returns (exit code, error head). Raises
+    FileNotFoundError (no ffmpeg) and subprocess.TimeoutExpired (the process is killed first)."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    kept, reader = bytearray(), None
+
+    def drain():
+        for chunk in iter(lambda: proc.stderr.read(65536), b""):
+            if len(kept) < FFMPEG_ERR_KEEP:
+                kept.extend(chunk[:FFMPEG_ERR_KEEP - len(kept)])
+    try:
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()                      # no thread to be had: the process is still ended below
+        code = proc.wait(timeout=timeout)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        if reader is not None and reader.is_alive():
+            reader.join(5)
+        proc.stderr.close()
+    return code, bytes(kept)
+
+
+class _UnreadableAudio(Exception):
+    def __init__(self, status, msg):
+        super().__init__(msg)
+        self.status, self.msg = status, msg
+
+
+def _convert_to_mp3(path):
+    """FUNK-149: a recording (m4a, aac, webm, opus) as a complete mp3 in the staging folder; returns its path.
+    The demuxer comes from the file's ending (FFMPEG_DEMUXER), never from a guess. At most RECORDING_MAX_S
+    are decoded and written, and only two conversions run at once. Raises _UnreadableAudio."""
+    ext = path.rpartition(".")[2].lower()
+    if not _convert_slots.acquire(timeout=30):
+        raise _UnreadableAudio(503, "Gerade werden andere Aufnahmen umgewandelt. Versuch es gleich nochmal.")
+    out = None
+    try:
+        out = _staging("mp3")
+        try:
+            # -xerror: the first broken frame ends it; -t: never much more than allowed is decoded and
+            # written, so a small file that decodes to hours fills neither time nor disk
+            # -fs: a hard cap on what is written, whatever the input's timestamps say; -abort_on: no sound, no file
+            code, err = _run_ffmpeg(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-xerror",
+                                     "-abort_on", "empty_output",
+                                     "-f", FFMPEG_DEMUXER[ext], "-i", path, "-vn", "-t", str(RECORDING_MAX_S + 1),
+                                     "-fs", str(RECORDING_MAX_BYTES + 1),
+                                     "-ar", "44100", "-b:a", "128k", "-f", "mp3", out], timeout=120)
+        except RuntimeError:                # no thread for reading its output
+            raise _UnreadableAudio(503, "Gerade geht das nicht. Versuch es gleich nochmal.") from None
+        except FileNotFoundError:
+            raise _UnreadableAudio(500, "ffmpeg fehlt auf dem Server: so lassen sich nur mp3, wav und ogg hochladen") from None
+        except subprocess.TimeoutExpired:
+            raise _UnreadableAudio(415, "Diese Aufnahme ließ sich nicht umwandeln (zu lange). Versuch es mit einer kürzeren.") from None
+        size = os.path.getsize(out) if os.path.isfile(out) else 0
+        if code != 0 or size == 0:
+            print(f"[upload] not converted ({ext}): {err.decode('utf-8', 'replace')[:300]}", flush=True)
+            raise _UnreadableAudio(415, "Diese Aufnahme lässt sich nicht lesen. Ist es wirklich eine Tonaufnahme?")
+        if size < RECORDING_MIN_BYTES:
+            raise _UnreadableAudio(415, "In dieser Aufnahme ist kein Ton.")
+        if size > RECORDING_MAX_BYTES:
+            raise _UnreadableAudio(413, f"Die Aufnahme ist zu lang (höchstens {RECORDING_MAX_S // 60} Minuten).")
+        return out
+    except BaseException:
+        if out:
+            _remove_quiet(out)
+        raise
+    finally:
+        _convert_slots.release()
+
+
+def _upload_sound_prepare(tmp, convert):
+    """The upload's files, made off the event loop: (raw, src, normalized). raw = the complete sound to keep as
+    the reference (tmp itself, or its mp3), src = the file to publish (raw, or its normalized copy)."""
+    raw = _convert_to_mp3(tmp) if convert else tmp
+    try:
+        src, normed = _normalize_staged(raw)
+    except BaseException:
+        if raw != tmp:
+            _remove_quiet(raw)
+        raise
+    return raw, src, normed
 
 
 def _staging(ext):
@@ -4264,7 +4364,7 @@ async def _receive_upload(request, kind):
         return None, None, _bad_request("multipart upload expected")
     want = _upload_name(getattr(field, "filename", None), kind) if field is not None else None
     if not want:
-        allowed = ", ".join(UPLOAD_EXTS[kind])
+        allowed = ", ".join(UPLOAD_EXTS[kind] + UPLOAD_CONVERT[kind])
         return None, None, web.json_response({"error": f"Dateiname ungültig (erlaubt: {allowed})"}, status=400)
     tmp, size, ok = None, 0, False
     try:
@@ -4300,34 +4400,45 @@ async def api_upload_sound(request):
     tmp, want, err = await _receive_upload(request, "sound")
     if err:
         return err
-    fut = asyncio.get_running_loop().run_in_executor(None, _normalize_staged, tmp)
+    stem, _, ext = want.rpartition(".")
+    convert = ext.lower() in UPLOAD_CONVERT["sound"]          # FUNK-149: a phone's recording becomes an mp3
+    if convert:
+        want = stem + ".mp3"
+    fut = asyncio.get_running_loop().run_in_executor(None, _upload_sound_prepare, tmp, convert)
     try:
-        src, normed = await asyncio.shield(fut)
+        raw, src, normed = await asyncio.shield(fut)
     except asyncio.CancelledError:
-        # the worker keeps running: it owns tmp until it ends; clean both up then
+        # the worker keeps running: it owns tmp until it ends; clean all of it up then
         def _after(f):
             _remove_quiet(tmp)
-            if not f.cancelled() and f.exception() is None and f.result()[0] != tmp:
-                _remove_quiet(f.result()[0])
+            if not f.cancelled() and f.exception() is None:
+                for p in set(f.result()[:2]) - {tmp}:
+                    _remove_quiet(p)
         fut.add_done_callback(_after)
         raise
+    except _UnreadableAudio as e:
+        _remove_quiet(tmp)
+        return web.json_response({"error": e.msg}, status=e.status)
     except OSError:
         _remove_quiet(tmp)
         return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
+    except Exception as e:                  # FUNK-149: whatever else, the upload is not left in staging
+        _remove_quiet(tmp)
+        print(f"[upload] sound not prepared: {e!r}", flush=True)
+        return web.json_response({"error": "Die Datei konnte nicht verarbeitet werden. Versuch es gleich nochmal."}, status=500)
     try:
         os.makedirs(SOUNDS_DIR, exist_ok=True)
         name = _publish_new(src, SOUNDS_DIR, want, SOUND_DIRS)
         try:
             os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
-            _publish_exact(tmp, os.path.join(AI_SOUNDS_DIR, name))
+            _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, name))
         except OSError:
             pass
     except OSError:
         return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
     finally:
-        _remove_quiet(tmp)
-        if src != tmp:
-            _remove_quiet(src)
+        for p in {tmp, raw, src}:
+            _remove_quiet(p)
     return web.json_response({"ok": True, "file": name, "normalized": normed})
 
 
@@ -5196,9 +5307,11 @@ def normalize_mp3(in_path, out_path):
     try:
         # Two-pass would be more accurate but slow. Single-pass with loudnorm
         # is sufficient for kid-toy fidelity and finishes in ~1s per clip.
-        proc = subprocess.run(
+        demux = FFMPEG_DEMUXER.get(str(in_path).rpartition(".")[2].lower())     # FUNK-149: never guessed
+        code, err = _run_ffmpeg(                                              # FUNK-149: error output bounded
             [
-                "ffmpeg", "-y",
+                "ffmpeg", "-nostdin", "-y",
+                *(["-f", demux] if demux else []),
                 "-i", str(in_path),
                 "-af", f"loudnorm=I={target}:LRA=11:TP=-1.5",
                 "-ar", "44100",  # keep sample rate consistent
@@ -5206,10 +5319,10 @@ def normalize_mp3(in_path, out_path):
                 "-loglevel", "error",
                 str(out_path),
             ],
-            capture_output=True, timeout=60,
+            timeout=60,
         )
-        if proc.returncode != 0:
-            err = proc.stderr.decode("utf-8", errors="replace")[:300]
+        if code != 0:
+            err = err.decode("utf-8", errors="replace")[:300]
             print(f"[norm] ffmpeg failed on {in_path}: {err}", flush=True)
             shutil.copy2(in_path, out_path)
             return False

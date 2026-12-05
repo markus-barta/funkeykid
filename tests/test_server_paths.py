@@ -104,7 +104,7 @@ def test_an_upload_name_is_only_its_last_part(data, tmp_path, name):
 
 
 @pytest.mark.parametrize("route,name", [("/api/sounds/upload", ".hidden.mp3"), ("/api/sounds/upload", "noext"),
-                                        ("/api/sounds/upload", "x.exe"), ("/api/sounds/upload", "voice.m4a"),
+                                        ("/api/sounds/upload", "x.exe"), ("/api/sounds/upload", "voice.flac"),
                                         ("/api/images/upload", "x.svg"), ("/api/images/upload", "../"),
                                         ("/api/sounds/upload", "")])
 def test_bad_upload_names_are_refused(data, route, name):
@@ -269,7 +269,7 @@ def test_a_full_disk_during_the_normalizers_own_copy_still_publishes_the_upload(
 
     def no_ffmpeg(*a, **k):
         raise FileNotFoundError("ffmpeg")
-    monkeypatch.setattr(server.subprocess, "run", no_ffmpeg)
+    monkeypatch.setattr(server, "_run_ffmpeg", no_ffmpeg)          # FUNK-149: ffmpeg runs through it
     real_copy = server.shutil.copy2
 
     def full(src, dst, *a, **k):                      # the fallback copy into staging hits a full disk

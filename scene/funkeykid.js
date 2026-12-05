@@ -20,10 +20,11 @@
  * text would leak into the fallback render path once the overlay expires.
  *
  * Render priorities (top → bottom in render()):
- *   1. Volume overlay   — active while _volumeBar && age < 1500 ms
- *   2. Keyboard alert   — known disconnected, offline, or not exclusive
- *   3. Idle             — last image, or animated start screen before a key
- *   4. Active           — bg image + big letter + word
+ *   1. Not-exclusive alert — keys also reach the computer: never hidden (FUNK-103)
+ *   2. Volume overlay   — active while _volumeBar && age < 1500 ms
+ *   3. Keyboard alert   — known disconnected or offline
+ *   4. Idle             — last image, or animated start screen before a key
+ *   5. Active           — bg image + big letter + word
  *
  * Idle timeout, letter scale, color toggle are scene settings surfaced
  * via pixdcon's config.json → sceneSettings.funkeykid block.
@@ -942,8 +943,10 @@ export default {
     const volumeBarActive = this._volumeBar && (now - this._volumeBarAt) < 1500;
 
     const keyboardState = this._keyboardState(now);
-    if (!volumeBarActive && this._keyboardInfo &&
-      ["offline", "searching", "unsafe"].includes(keyboardState)) {
+    // FUNK-103: the not-exclusive warning is never hidden, not even by the volume overlay: while it is
+    // due, every key also reaches the computer. Offline and searching give way to the overlay for its 1.5 s.
+    if (this._keyboardInfo && (keyboardState === "unsafe" ||
+      (!volumeBarActive && ["offline", "searching"].includes(keyboardState)))) {
       return this._renderStart(device, now, keyboardState);
     }
 

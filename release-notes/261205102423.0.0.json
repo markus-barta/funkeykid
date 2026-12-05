@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261205102423.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-05T10:24:23Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-103",
+      "pill_en": "Warning always visible",
+      "pill_de": "Warnung immer sichtbar",
+      "benefit_en": "When the keyboard is not exclusive (keys also reach the computer), the Pixoo's warning stays visible even while the volume is changed.",
+      "benefit_de": "Wenn die Tastatur nicht exklusiv ist (Tasten erreichen auch den Rechner), bleibt die Warnung auf dem Pixoo sichtbar, auch während die Lautstärke geändert wird.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

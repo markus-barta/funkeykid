@@ -232,6 +232,43 @@ test("frame rates: key 200 ms, volume 60, idle picture 1000, start screen 60; vo
   assert.equal(await f.render(), 1000);
 });
 
+test("the volume overlay beats the searching screen for its 1.5 s, by its pixels and texts (FUNK-103 M1)", async (t) => {
+  const f = await scene(t);
+  await f.info({ connected: false });
+  assert.equal(f.state(), "searching");
+  const searching = await f.frame();
+  await f.key({ bar: true, percent: 70, bars_total: 10, bars_filled: 7 });
+  const overlay = await f.frame();
+  assert.ok(overlay.texts.some((x) => x.includes('"volume"')), overlay.texts.join(" "));
+  assert.notDeepEqual(overlay.buf, searching.buf);
+  f.advance(1500);
+  assert.deepEqual((await f.frame()).texts, []);                         // back to the searching screen
+});
+
+test("the not-exclusive warning is never hidden by volume messages, however often they come (FUNK-103 L2)", async (t) => {
+  const f = await scene(t);
+  const shown = [];
+  const start = f.s._renderStart;
+  f.s._renderStart = function (device, now, state) { shown.push(state); return start.call(this, device, now, state); };
+  await f.info({ exclusive: false });
+  assert.equal(f.state(), "unsafe");
+  for (let i = 0; i < 12; i++) {                                         // a volume press every second for 12 s
+    await f.key({ bar: true, percent: 50 + i, bars_total: 10, bars_filled: 5 });
+    shown.length = 0;
+    assert.equal(await f.render(), 60);
+    const fr = await f.frame();
+    assert.deepEqual(shown, ["unsafe", "unsafe"], `press ${i}`);       // the warning itself, not another screen
+    assert.deepEqual(fr, { buf: new Uint8Array(f.s._startPixels), texts: [] }, `press ${i}`);
+    f.advance(1000);
+  }
+  // exclusive again, 1000 ms after the last press (61 %): its overlay shows for the rest of its 1.5 s, kept, not lost
+  await f.info();
+  const back = await f.frame();
+  assert.ok(back.texts.some((x) => x.includes('"61%"')), back.texts.join(" "));
+  f.advance(500);
+  assert.ok(!(await f.frame()).texts.some((x) => x.includes('"volume"')));
+});
+
 test("a slow picture never overwrites a newer message nor revives a destroyed scene", async (t) => {
   const f = await scene(t);
   const slow = f.key({ letter: "A", word: "Affe", image: "missing-race-test.png" });

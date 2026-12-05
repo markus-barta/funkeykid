@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261205095839.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-05T09:58:39Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-149",
+      "pill_en": "Phone recordings",
+      "pill_de": "Aufnahmen vom Handy",
+      "benefit_en": "A voice memo recorded on the phone (.m4a, also .aac, .webm, .opus) can be uploaded into a word's voice and is turned into a playable sound.",
+      "benefit_de": "Eine Sprachaufnahme vom Handy (.m4a, auch .aac, .webm, .opus) lässt sich als Stimme eines Worts hochladen und wird zu einem abspielbaren Ton.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

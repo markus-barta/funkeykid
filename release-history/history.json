@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-05T08:19:04Z",
+  "generated_at": "2026-12-05T09:58:42Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261205081901.0.0.json",
+        "source": "release-notes/261205095839.0.0.json",
+        "snapshot_sha256": "282350fa2bf78a2b75f88f4cad93138813835b2bafbc86cecf50b8bfc5d6a741",
+        "captured_at": "2026-12-05T09:58:39Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-149",
+            "pill_en": "Phone recordings",
+            "pill_de": "Aufnahmen vom Handy",
+            "benefit_en": "A voice memo recorded on the phone (.m4a, also .aac, .webm, .opus) can be uploaded into a word's voice and is turned into a playable sound.",
+            "benefit_de": "Eine Sprachaufnahme vom Handy (.m4a, auch .aac, .webm, .opus) lässt sich als Stimme eines Worts hochladen und wird zu einem abspielbaren Ton.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Phone recordings",
+        "intro": ""
+      },
+      "version": "261205095839.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 82,
+      "state": "reserved",
+      "reserved_at": "2026-12-05T09:58:39Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Phone recordings",
+      "tickets": [
+        "FUNK-149"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261205081901.0.0:release-notes/261205081901.0.0.json",
         "snapshot_sha256": "c2f467f8c071faf02e0b6083d2b4caeabef00a5d609c66cf10bd1f0de6a66c8b",
         "captured_at": "2026-12-05T08:19:01Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261205081901.0.0",
-      "tag": "",
+      "tag": "v261205081901.0.0",
       "release_channel": "stable",
       "release_sequence": 81,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-05T08:19:01Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-05T08:20:20Z",
       "published_at": null,
-      "headline": "No endless spinner",
+      "headline": "a generation job that breaks off ends as failed",
       "tickets": [
         "FUNK-146"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "23c61de9203187ba22e493679a1835fdc38ce6a2",
+          "subject": "FUNK-146: a generation job that breaks off ends as failed, never \"generating\" for good (#89)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-146"
+          ],
+          "at": "2026-12-05T09:20:11+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-146",
+              "pill_en": "No endless spinner",
+              "pill_de": "Kein ewiges Warten",
+              "benefit_en": "An image generation that cannot start now shows an error instead of waiting forever.",
+              "benefit_de": "Eine Bilderzeugung, die nicht starten kann, zeigt jetzt einen Fehler statt endlos zu warten.",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "23c61de9203187ba22e493679a1835fdc38ce6a2",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/23c61de9203187ba22e493679a1835fdc38ce6a2",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -6027,7 +6099,7 @@
     }
   ],
   "pending": {
-    "base_version": "261205081901.0.0",
+    "base_version": "261205095839.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

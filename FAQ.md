@@ -56,6 +56,12 @@ The +/- keys change the global volume, which scales `paplay --volume` (per strea
 
 ---
 
+### Using your own voice for a word
+
+Record the word with the phone's voice recorder, open the letter in funkeykid, and upload the file with the upload button of the word's DE slot (or any sound slot). Besides mp3, wav and ogg it takes .m4a, .aac, .webm and .opus, which become an mp3 (FUNK-149); a recording may be up to 2 minutes long. Recording on the page itself is not possible at http://hsb1.lan:8081: browsers allow the microphone only on secure (https) pages.
+
+---
+
 ## Keyboard
 
 ### Keyboard not detected

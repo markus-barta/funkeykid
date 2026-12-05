@@ -50,7 +50,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 
 ### Content editor
 - **Buchstaben tab** — one tile per letter of the alphabet (30 for German: A–Z, Ä, Ö, Ü, ß) with a picture, the words and counts of pictures, sounds and voices.
-- **Editor** (FUNK-72) — a letter strip on top (`Shift+←/→` walks letters), the letter's words, and per word its picture (new, library, upload) and one slot per sound kind with instruction, volume and "Erzeugen".
+- **Editor** (FUNK-72) — a letter strip on top (`Shift+←/→` walks letters), the letter's words, and per word its picture (new, library, upload) and one slot per sound kind with instruction, volume and "Erzeugen". A slot's upload also takes a phone recording (.m4a, .aac, .webm, .opus), which becomes an mp3 (FUNK-149).
 - **Zahlen tab (FUNK-76)** — the same tiles and editor as Buchstaben: saves by itself, undo, voice/sound slots with "current vs new", plus a backgrounds strip (switch, remove, library, upload, KI-Hintergrund; the digit shows on an active background, pressing again switches).
 - **Sets tab** — multiple content packs; Aktivieren / Duplizieren / Umbenennen / Löschen; the active set shows "So spielt dieses Set" (reorder ↑↓ + per-kind toggle, saves by itself).
 - **Blacklist per letter** — rejected KI suggestions remembered so they don't come back.
@@ -59,7 +59,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 
 ### Pixoo 64 display (scene/ in this repo, run by pixdcon)
 - `display.publish_letter(letter, word, image)` → scene draws the bg image + letter + word.
-- `display.publish_volume(volume)` → scene renders a **vertical VU-meter** overlay (FUNK-2): 10 tapered segments from narrow-green at the bottom to wide-red at the top, with "VOLUME" label and `NN%` in neutral gray. TTL 1.5 s; any letter press cancels the overlay.
+- `display.publish_volume(volume)` → scene renders a **vertical VU-meter** overlay (FUNK-2): 10 tapered segments from narrow-green at the bottom to wide-red at the top, with "VOLUME" label and `NN%` in neutral gray. TTL 1.5 s; any letter press cancels the overlay. It never hides the not-exclusive warning (FUNK-103).
 - `display.publish_keyboard_status(status)` → retained `keyboard-info` (`online`, `connected`, `exclusive`, `battery_level`, `battery_low`, …), re-published every 10 s, with an MQTT last-will that flips it to `online: false` if funkeykid dies. It feeds the home scene's status dots and the funkeykid scene's start screen (PIXD-122). Contract: `display.py` docstring / DEVELOPMENT.md § MQTT Topics.
 
 ### Ops / platform

@@ -4256,27 +4256,43 @@ def _submit(fn, *args):
     return asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
 
-async def _publish_off_loop(publish, cleanup):
-    """FUNK-150: an upload's publication runs in the executor: where it has to copy (staging on another
-    file system), the event loop does not wait for it. cleanup() runs once publish has ended, also when
-    the request is cancelled meanwhile (the file is then in the library all the same). Returns publish's
-    result; raises its OSError; a publication that cannot be started raises _UnreadableAudio(503)."""
+async def _publish_upload(publish, want, folders, cleanup):
+    """FUNK-150: an upload's publication. The name is claimed on the event loop (_claim_media_name keeps names
+    unique only there, against generation jobs too); the file work runs in the executor, so where it has to
+    copy (staging on another file system) the loop does not wait. publish(name) puts the files under that
+    name and raises FileExistsError if another writer took it meanwhile: then the next free name. cleanup()
+    runs once at the end; after a cancelled request once the running publish has ended (the file is then in
+    the library all the same). A publication that cannot be started raises _UnreadableAudio(503)."""
+    stem, _, ext = want.rpartition(".")
+    deferred = False
     try:
-        fut = _submit(publish)
-    except Exception as e:
-        cleanup()
-        print(f"[upload] not published: {e!r}", flush=True)
-        raise _UnreadableAudio(503, "Gerade geht das nicht. Versuch es gleich nochmal.") from None
-    try:
-        result = await asyncio.shield(fut)
-    except asyncio.CancelledError:
-        fut.add_done_callback(lambda f: cleanup())
-        raise
-    except BaseException:
-        cleanup()
-        raise
-    cleanup()
-    return result
+        for _ in range(8):
+            name = _claim_media_name(want, stem, ext, folders)
+            try:
+                fut = _submit(publish, name)
+            except Exception as e:
+                print(f"[upload] not published: {e!r}", flush=True)
+                raise _UnreadableAudio(503, "Gerade geht das nicht. Versuch es gleich nochmal.") from None
+            try:
+                await asyncio.shield(fut)
+            except asyncio.CancelledError:
+                deferred = True
+
+                def ended(f):
+                    try:
+                        if not f.cancelled() and f.exception() is not None:
+                            print(f"[upload] publication after a cancelled request failed: {f.exception()!r}", flush=True)
+                    finally:
+                        cleanup()
+                fut.add_done_callback(ended)
+                raise
+            except FileExistsError:
+                continue
+            return name
+        raise FileExistsError(want)
+    finally:
+        if not deferred:
+            cleanup()
 
 
 def _upload_sound_prepare(tmp, convert):
@@ -4499,21 +4515,20 @@ async def api_upload_sound(request):
         _remove_quiet(tmp)
         print(f"[upload] sound not prepared: {e!r}", flush=True)
         return web.json_response({"error": "Die Datei konnte nicht verarbeitet werden. Versuch es gleich nochmal."}, status=500)
-    def publish():
+    def publish(name):
         os.makedirs(SOUNDS_DIR, exist_ok=True)
-        name = _publish_new(src, SOUNDS_DIR, want, SOUND_DIRS)
+        _publish_exact(src, os.path.join(SOUNDS_DIR, name))
         try:
             os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
             _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, name))
         except OSError:
             pass
-        return name
 
     def cleanup():
         for p in {tmp, raw, src}:
             _remove_quiet(p)
     try:
-        name = await _publish_off_loop(publish, cleanup)
+        name = await _publish_upload(publish, want, SOUND_DIRS, cleanup)
     except _UnreadableAudio as e:
         return web.json_response({"error": e.msg}, status=e.status)
     except OSError:
@@ -4532,11 +4547,11 @@ async def api_upload_image(request):
     tmp, want, err = await _receive_upload(request, "image")
     if err:
         return err
-    def publish():
+    def publish(name):
         os.makedirs(IMAGES_DIR, exist_ok=True)
-        return _publish_new(tmp, IMAGES_DIR, want, IMAGE_DIRS)
+        _publish_exact(tmp, os.path.join(IMAGES_DIR, name))
     try:
-        name = await _publish_off_loop(publish, lambda: _remove_quiet(tmp))
+        name = await _publish_upload(publish, want, IMAGE_DIRS, lambda: _remove_quiet(tmp))
     except _UnreadableAudio as e:              # not started: the same answer as for a sound
         return web.json_response({"error": e.msg}, status=e.status)
     except OSError:

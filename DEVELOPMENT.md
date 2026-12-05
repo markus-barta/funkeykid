@@ -315,7 +315,7 @@ Response: Binary MP3 audio (application/octet-stream)
 
 ### File Naming
 
-Files generated from the editor: `{letter}_{word}_{fx|de|en}.mp3` (pictures `{letter}_{word}.png`); the older single routes without a requested name use `{word}.mp3` / `{word}.png`. Lowercase, umlauts normalized in the letter and the word: ä→ae, ö→oe, ü→ue, ß→ss; a name already taken gets `-2`, `-3`, … (`_claim_media_name`)
+Files generated for letter entries from the editor: `{letter}_{word}_{fx|de|en}.mp3` (pictures `{letter}_{word}.png`); digits and their backgrounds name files their own way, and the older single routes without a requested name use `{word}.mp3` / `{word}.png`. Lowercase, umlauts normalized in the letter and the word: ä→ae, ö→oe, ü→ue, ß→ss; a name already taken gets `-2`, `-3`, … (`_claim_media_name`)
 
 ### Storage
 

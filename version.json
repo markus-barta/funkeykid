@@ -1,8 +1,8 @@
 {
-  "version": "261205074201.0.0",
+  "version": "261205081901.0.0",
   "version_scheme": "inspr-calver-3",
   "release_channel": "stable",
-  "release_sequence": 80,
+  "release_sequence": 81,
   "migration": {
     "legacy_scheme": "legacy",
     "last_legacy_version": "3.2.0",

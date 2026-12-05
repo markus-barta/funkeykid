@@ -3004,6 +3004,9 @@ async def api_import_set_commit(request):
             raise _BadRequest("resolutions must map file paths to rename, keep or overwrite")
     except ValueError as e:
         return _refused(e)
+    if _normalize_all_lock.locked():          # FUNK-145: an import writes over sounds by name (or takes them away
+        # again) that the batch has read and backed up; the preview stays for a second try
+        return web.json_response({"error": "Die Töne werden gerade angeglichen. Versuch es danach nochmal."}, status=409)
     imp = set_imports.pop(token, None)        # claimed now: a second commit of the same preview finds nothing
     if imp is None:
         return web.json_response({"error": "Diese Vorschau ist abgelaufen oder schon importiert. Ist das Set nicht in der Liste, lade die Datei nochmal hoch."},
@@ -3985,6 +3988,9 @@ async def api_normalize_all_sounds(request):
         return web.json_response({"error": "ffmpeg antwortet nicht"}, status=500)
     if not _normalize_all_lock.acquire(blocking=False):
         return web.json_response({"error": "Das Angleichen läuft schon"}, status=409)
+    if _committing:                           # FUNK-145: the other way round (both checks run without a pause)
+        _normalize_all_lock.release()
+        return web.json_response({"error": "Gerade wird ein Set importiert. Versuch es gleich nochmal."}, status=409)
 
     def _run():
         summary = {"total": 0, "done": 0, "skipped": 0, "failed": 1, "errors": ["Das Angleichen ist abgebrochen"]}

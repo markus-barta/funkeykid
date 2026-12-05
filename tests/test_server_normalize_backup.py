@@ -13,7 +13,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pytest  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-ORIGINAL = b"ID3-original-" + bytes(range(256)) * 40          # bigger than one read chunk is not needed, but not tiny
+ORIGINAL = b"ID3-original-" + bytes(range(256)) * 400         # more than one 64 KiB read chunk
+FAR = 70000                                                    # a byte in the second chunk
+
+
+def one_byte_off(data):
+    return data[:FAR] + bytes([data[FAR] ^ 1]) + data[FAR + 1:]
 
 
 @pytest.fixture
@@ -26,8 +31,11 @@ def server(monkeypatch):
 class Req:
     match_info, headers = {}, {}
 
+    def __init__(self, body=None):
+        self._body = body
+
     async def json(self):
-        return None
+        return self._body
 
 
 @pytest.fixture
@@ -121,6 +129,24 @@ def test_a_partial_backup_from_before_is_left_alone(lib):
     assert not lib.marker.exists() and lib.loud == []
 
 
+def test_a_same_length_backup_with_one_byte_off_is_left_alone(lib):
+    lib.backup.parent.mkdir()
+    lib.backup.write_bytes(one_byte_off(ORIGINAL))
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Die Sicherung passt nicht zum Ton, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL and lib.backup.read_bytes() == one_byte_off(ORIGINAL) and lib.loud == []
+
+
+def test_a_same_length_copy_with_one_byte_off_never_becomes_the_backup(lib, monkeypatch):
+    def flipped(src, dst, **k):
+        with open(src, "rb") as f, open(dst, "wb") as g:
+            g.write(one_byte_off(f.read()))
+    monkeypatch.setattr(shutil, "copy2", flipped)
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Keine Sicherung möglich, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL and not lib.backup.exists() and lib.leftovers() == [] and lib.loud == []
+
+
 def test_a_good_backup_from_before_is_kept_and_used(lib, monkeypatch):
     lib.backup.parent.mkdir()
     lib.backup.write_bytes(ORIGINAL)                        # an earlier run backed it up, then ffmpeg failed
@@ -159,3 +185,22 @@ def test_the_page_names_the_first_reason():
         body = f.read()
     handler = body[body.index("es.addEventListener('normalize_progress'"):body.index("es.addEventListener('favorites'")]
     assert "d.errors" in handler and "${why}" in handler
+
+
+def test_no_set_import_while_the_sounds_are_normalized(server, monkeypatch):
+    """An import with "overwrite" writes over sounds by name, and one that fails takes its files away again."""
+    monkeypatch.setattr(server, "set_imports", {"t": {"path": "/nowhere"}})
+    assert server._normalize_all_lock.acquire(blocking=False)
+    try:
+        res = asyncio.run(server.api_import_set_commit(Req({"token": "t"})))
+    finally:
+        server._normalize_all_lock.release()
+    assert res.status == 409 and "angeglichen" in res.text
+    assert "t" in server.set_imports                          # the preview stays for a second try
+
+
+def test_no_normalizing_while_a_set_import_commits(lib, server, monkeypatch):
+    monkeypatch.setattr(server, "_committing", {"t": "/staged.zip"})
+    res = asyncio.run(server.api_normalize_all_sounds(Req()))
+    assert res.status == 409 and "importiert" in res.text
+    assert not server._normalize_all_lock.locked() and lib.loud == [] and lib.src.read_bytes() == ORIGINAL

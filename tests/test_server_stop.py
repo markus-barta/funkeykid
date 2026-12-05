@@ -67,6 +67,7 @@ def test_the_page_stops_with_it(server):
 
 def test_normalizing_everything_runs_once_at_a_time(server, monkeypatch, tmp_path):
     (tmp_path / "a.mp3").write_bytes(b"x")
+    monkeypatch.setattr(server, "DATA_DIR", str(tmp_path / "data"))        # FUNK-145: the backup is staged there
     monkeypatch.setattr(server, "SOUNDS_DIR", str(tmp_path))
     monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(tmp_path / "ai"))
     monkeypatch.setattr(server, "_normalize_enabled", lambda: True)

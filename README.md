@@ -31,7 +31,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 
 ### Loudness normalization (v3.1.0, FUNK-1)
 - `ffmpeg` loudnorm (EBU R128, default **–16 LUFS**) runs automatically on every generated or uploaded sound, so FX / TTS / parent recordings all sit at the same perceived loudness.
-- Toggle + target LUFS slider in the Settings tab; "Alle vorhandenen Töne angleichen" batch-processes existing files with live progress (SSE). Each original is first backed up to `ai-generated/sounds/<name>_original.mp3` (copied to a side name, checked byte for byte, then moved into place); a sound without a complete backup stays as it is and the end message says why (FUNK-145). The batch and a set import never run at the same time: the one that comes second is refused and can be pressed again.
+- Toggle + target LUFS slider in the Settings tab; "Alle vorhandenen Töne angleichen" batch-processes existing files with live progress (SSE). Each original is first backed up to `ai-generated/sounds/<name>_original.mp3` (copied in the staging folder, checked byte for byte, then linked into place), and a sound is written over only while it is still exactly the file that was backed up; otherwise it stays as it is and the end message says why (FUNK-145). The batch and a set import never run at the same time: the one that comes second is refused and can be pressed again.
 
 ### Exclusive kids' keyboard (v3.2.0, FUNK-59)
 - funkeykid **exclusively grabs every input node** of the configured keyboard (incl. its "System Control" node with sleep/power keys). No keypress reaches the host: not the kiosk session, not logind, not the console. This is always on.

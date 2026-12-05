@@ -41,9 +41,11 @@ class Req:
 @pytest.fixture
 def lib(server, monkeypatch, tmp_path):
     """A sound library with one sound, a stub loudness step, and the events of a run."""
-    sounds, ai = tmp_path / "sounds", tmp_path / "ai"
-    sounds.mkdir()
+    data = tmp_path / "data"
+    sounds, ai, staging = data / "sounds", data / "ai-generated" / "sounds", data / ".staging"
+    sounds.mkdir(parents=True)
     (sounds / "Ball.mp3").write_bytes(ORIGINAL)
+    monkeypatch.setattr(server, "DATA_DIR", str(data))
     monkeypatch.setattr(server, "SOUNDS_DIR", str(sounds))
     monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(ai))
     monkeypatch.setattr(server, "_normalize_enabled", lambda: True)
@@ -52,6 +54,7 @@ def lib(server, monkeypatch, tmp_path):
 
     def normalize(src, dst):
         loud.append(os.path.basename(src))
+        lib.meanwhile(os.path.basename(src))
         with open(dst, "wb") as f:
             f.write(b"NORMALIZED")
         return True
@@ -68,6 +71,10 @@ def lib(server, monkeypatch, tmp_path):
     class Lib:
         src, backup = sounds / "Ball.mp3", ai / "Ball_original.mp3"
         marker = ai / "Ball_normalized.marker"
+        folder, archive = sounds, data / "archive" / "sounds"
+
+        def meanwhile(self, backup_name):           # what another writer does while ffmpeg runs
+            pass
 
         def run(self):
             events.clear()
@@ -80,8 +87,9 @@ def lib(server, monkeypatch, tmp_path):
         def errors(self):
             return [e for e in events if e.get("status") == "error"]
 
-        def leftovers(self):
-            return sorted(p.name for p in ai.iterdir() if p.name.endswith(".part")) if ai.exists() else []
+        def leftovers(self):                        # half copies, staged files
+            left = [p.name for p in ai.iterdir() if p.name.endswith(".part")] if ai.exists() else []
+            return sorted(left + (os.listdir(staging) if staging.exists() else []))
     lib = Lib()
     lib.loud = loud
     return lib
@@ -121,7 +129,7 @@ def test_a_broken_off_backup_never_counts_as_one(lib, monkeypatch, breaks):
 
 
 def test_a_partial_backup_from_before_is_left_alone(lib):
-    lib.backup.parent.mkdir()
+    lib.backup.parent.mkdir(parents=True)
     lib.backup.write_bytes(ORIGINAL[:100])                  # what copy2 left behind before FUNK-145
     end = lib.run()
     assert end["errors"] == ["Ball.mp3: Die Sicherung passt nicht zum Ton, Ton unverändert"]
@@ -130,7 +138,7 @@ def test_a_partial_backup_from_before_is_left_alone(lib):
 
 
 def test_a_same_length_backup_with_one_byte_off_is_left_alone(lib):
-    lib.backup.parent.mkdir()
+    lib.backup.parent.mkdir(parents=True)
     lib.backup.write_bytes(one_byte_off(ORIGINAL))
     end = lib.run()
     assert end["errors"] == ["Ball.mp3: Die Sicherung passt nicht zum Ton, Ton unverändert"]
@@ -148,7 +156,7 @@ def test_a_same_length_copy_with_one_byte_off_never_becomes_the_backup(lib, monk
 
 
 def test_a_good_backup_from_before_is_kept_and_used(lib, monkeypatch):
-    lib.backup.parent.mkdir()
+    lib.backup.parent.mkdir(parents=True)
     lib.backup.write_bytes(ORIGINAL)                        # an earlier run backed it up, then ffmpeg failed
     monkeypatch.setattr(shutil, "copy2", lambda *a, **k: pytest.fail("copied again"))
     end = lib.run()
@@ -204,3 +212,92 @@ def test_no_normalizing_while_a_set_import_commits(lib, server, monkeypatch):
     res = asyncio.run(server.api_normalize_all_sounds(Req()))
     assert res.status == 409 and "importiert" in res.text
     assert not server._normalize_all_lock.locked() and lib.loud == [] and lib.src.read_bytes() == ORIGINAL
+
+
+def test_a_sound_archived_while_it_is_normalized_does_not_come_back(lib, server):
+    lib.meanwhile = lambda b: server._archive_one("sound", "Ball.mp3")
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Der Ton ist inzwischen weg"]
+    assert not lib.src.exists() and (lib.archive / "Ball.mp3").read_bytes() == ORIGINAL
+    assert not lib.backup.exists() and not lib.marker.exists() and lib.leftovers() == []     # this run's backup went
+
+
+def test_a_sound_written_over_meanwhile_keeps_the_new_one(lib, tmp_path):
+    newer = tmp_path / "newer.mp3"
+    newer.write_bytes(b"NEWER" * 1000)
+    lib.meanwhile = lambda b: os.replace(newer, lib.src)         # a writer that does not wait for anyone
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Der Ton hat sich inzwischen geändert, Ton unverändert"]
+    assert lib.src.read_bytes() == b"NEWER" * 1000 and not lib.backup.exists() and lib.leftovers() == []
+
+
+def test_a_backup_made_before_that_still_fits_stays_when_the_sound_changes(lib, tmp_path):
+    lib.backup.parent.mkdir(parents=True)
+    lib.backup.write_bytes(ORIGINAL)                        # not this run's: it is kept
+    newer = tmp_path / "newer.mp3"
+    newer.write_bytes(b"NEWER")
+    lib.meanwhile = lambda b: os.replace(newer, lib.src)
+    assert lib.run()["failed"] == 1 and lib.backup.read_bytes() == ORIGINAL
+
+
+def test_a_sound_still_being_copied_is_backed_up_whole(lib, server, monkeypatch):
+    """The fallback copy of _publish_exact writes under the visible name (FUNK-145 gate round 2)."""
+    new = bytes(range(256)) * 512
+    half, go, real_link, real_copy = threading.Event(), threading.Event(), os.link, shutil.copyfileobj
+
+    def link(src, dst, **k):
+        if str(dst).endswith("Ahorn.mp3"):
+            raise OSError(18, "Invalid cross-device link")      # EXDEV: the copy is taken
+        return real_link(src, dst, **k)
+
+    def copy(fi, fo, *a, **k):
+        if not fo.name.endswith("Ahorn.mp3"):
+            return real_copy(fi, fo, *a, **k)
+        data = fi.read()
+        fo.write(data[: len(data) // 2])
+        fo.flush()
+        half.set()
+        go.wait(5)
+        fo.write(data[len(data) // 2:])
+    monkeypatch.setattr(server.os, "link", link)
+    monkeypatch.setattr(server.shutil, "copyfileobj", copy)
+    staged = lib.folder.parent / "ahorn-staged.mp3"
+    staged.write_bytes(new)
+    t = threading.Thread(target=server._publish_exact, args=(str(staged), str(lib.folder / "Ahorn.mp3")))
+    t.start()
+    assert half.wait(5)
+
+    started = threading.Event()
+    real_sse = server.sse_broadcast
+
+    def sse(kind, d):
+        if d.get("file") == "Ahorn.mp3" and d.get("status") == "start":
+            started.set()
+        real_sse(kind, d)
+    monkeypatch.setattr(server, "sse_broadcast", sse)
+    threading.Timer(0.0, lambda: (started.wait(5), __import__("time").sleep(0.2), go.set())).start()
+    end = lib.run()
+    t.join(5)
+    assert (end["done"], end["failed"]) == (2, 0)
+    assert (lib.backup.parent / "Ahorn_original.mp3").read_bytes() == new          # the whole file, not half of it
+    assert (lib.folder / "Ahorn.mp3").read_bytes() == b"NORMALIZED" and lib.leftovers() == []
+
+
+def test_the_replace_and_taking_a_name_away_wait_for_each_other(lib, server, monkeypatch):
+    seen, real_replace = [], os.replace
+
+    def replace(a, b, **k):
+        if str(b) == str(lib.src):
+            seen.append(server._library_names_lock.locked())
+        return real_replace(a, b, **k)
+    monkeypatch.setattr(server.os, "replace", replace)
+    assert lib.run()["done"] == 1 and seen == [True]          # written over only under the lock
+    other = lib.folder / "Hund.mp3"
+    other.write_bytes(b"dog")
+    with server._library_names_lock:
+        t = threading.Thread(target=server._archive_one, args=("sound", "Hund.mp3"))
+        t.start()
+        t.join(0.2)
+        assert other.exists()                                 # it waits
+    t.join(5)
+    assert not other.exists() and (lib.archive / "Hund.mp3").read_bytes() == b"dog"

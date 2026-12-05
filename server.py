@@ -5802,6 +5802,18 @@ def _provider_error(provider, exc):
     return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, str(exc)[:300]
 
 
+JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Schreibrechte?). Versuch es gleich nochmal."
+
+
+def _job_prep_failed(job_id, exc, action, model, prompt):
+    """FUNK-146: a job that failed before its provider was asked: nothing was sent, nothing is paid."""
+    detail = f"{type(exc).__name__}: {exc}"[:300]
+    print(f"[gen] {job_id}: not prepared: {detail}", flush=True)
+    gen_jobs[job_id].update({"status": "error", "error": JOB_NOT_PREPARED, "error_code": None,
+                             "error_detail": detail, "finished": time.time()})
+    _ai_log_entry(action, model, prompt, f"nicht gesendet: {detail}", "error")
+
+
 def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
     """Mark a generation job failed with the parent-facing reason, and log the provider's words."""
     msg, code, detail = _provider_error(provider, exc)
@@ -5810,10 +5822,31 @@ def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
     _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
 
 
+JOB_BROKE_OFF = "Ist abgebrochen. Versuch es gleich nochmal."
+
+
+def _job_run(job_id, worker, *args):
+    """A job's thread (FUNK-146): whatever escapes the worker ends the job as failed and is
+    announced, so no job stays "generating" for good and nothing waits for it forever."""
+    try:
+        worker(job_id, *args)
+    except Exception as e:
+        print(f"[gen] {job_id}: worker broke off: {e!r}", flush=True)
+        job = gen_jobs.get(job_id)
+        if job is None or job.get("_done") or job.get("status") in ("done", "error"):
+            return
+        job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,
+                    "error_detail": f"{type(e).__name__}: {e}"[:300], "finished": time.time()})
+        try:
+            _job_finished(job_id)
+        except Exception as e2:
+            print(f"[gen] {job_id}: end not announced: {e2!r}", flush=True)
+
+
 def _job_start(job_id, worker, *args):
     """Run a registered job in a thread of its own; without one it has failed, and nothing waits for it (FUNK-130)."""
     try:
-        threading.Thread(target=worker, args=(job_id, *args), daemon=True).start()
+        threading.Thread(target=_job_run, args=(job_id, worker, *args), daemon=True).start()
         return True
     except RuntimeError as e:
         gen_jobs[job_id].update({"status": "error", "error": "Konnte nicht starten. Versuch es gleich nochmal.", "error_code": None,
@@ -6125,8 +6158,8 @@ async def api_generate_sound(request):
     job_id = f"snd_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    import threading
-    threading.Thread(target=_gen_sound_worker, args=(job_id, word, prompt, duration, filename), daemon=True).start()
+    if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename):     # FUNK-146
+        return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
 
@@ -6136,9 +6169,14 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
-    os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
-    model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
+    try:                                    # FUNK-146: before anything is sent: no call, no cost
+        model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
+        os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
+        os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
+    except Exception as e:
+        _job_prep_failed(job_id, e, "image", model or "openrouter/image", prompt)
+        _job_finished(job_id)
+        return
     _ai_log_entry("image", model, prompt, None, "sending")
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     try:
@@ -6363,8 +6401,8 @@ async def api_generate_tts(request):
     job_id = f"tts_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    import threading
-    threading.Thread(target=_gen_tts_worker, args=(job_id, text, profile, filename), daemon=True).start()
+    if not _job_start(job_id, _gen_tts_worker, text, profile, filename):               # FUNK-146
+        return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
 

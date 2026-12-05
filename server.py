@@ -4120,6 +4120,11 @@ async def api_normalize_all_sounds(request):
 
 
 UPLOAD_EXTS = {"sound": ("mp3", "wav", "ogg"), "image": ("png", "jpg", "jpeg", "gif")}   # what the library lists
+# FUNK-149: what a phone's recorder or a browser makes; taken only to be turned into mp3 (paplay plays no AAC)
+UPLOAD_CONVERT = {"sound": ("m4a", "aac", "webm", "opus"), "image": ()}
+# the demuxer ffmpeg must use for a file of this ending: never the one it guesses from the content, so a
+# "recording" that is a playlist (HLS, concat) cannot make it read other files
+FFMPEG_DEMUXER = {"mp3": "mp3", "wav": "wav", "ogg": "ogg", "m4a": "mov", "aac": "aac", "webm": "matroska", "opus": "ogg"}
 UPLOAD_MAX_BYTES = {"sound": 20 * 1024 * 1024, "image": 10 * 1024 * 1024}
 
 
@@ -4140,9 +4145,53 @@ def _upload_name(raw, kind):
     if not name or name.startswith(".") or not _MEDIA_NAME.fullmatch(name):
         return None
     stem, dot, ext = name.rpartition(".")
-    if not dot or not stem or ext.lower() not in UPLOAD_EXTS[kind]:
+    if not dot or not stem or ext.lower() not in UPLOAD_EXTS[kind] + UPLOAD_CONVERT[kind]:
         return None
     return name
+
+
+class _UnreadableAudio(Exception):
+    def __init__(self, status, msg):
+        super().__init__(msg)
+        self.status, self.msg = status, msg
+
+
+def _convert_to_mp3(path):
+    """FUNK-149: a recording (m4a, aac, webm, opus) as a complete mp3 in the staging folder; returns its path.
+    The demuxer comes from the file's ending (FFMPEG_DEMUXER), never from a guess. Raises _UnreadableAudio."""
+    ext = path.rpartition(".")[2].lower()
+    out = _staging("mp3")
+    try:
+        proc = subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-f", FFMPEG_DEMUXER[ext], "-i", path,
+                               "-vn", "-ar", "44100", "-b:a", "128k", "-f", "mp3", out],
+                              capture_output=True, timeout=120)
+    except FileNotFoundError:
+        _remove_quiet(out)
+        raise _UnreadableAudio(500, "ffmpeg fehlt auf dem Server: so lassen sich nur mp3, wav und ogg hochladen") from None
+    except subprocess.TimeoutExpired:
+        _remove_quiet(out)
+        raise _UnreadableAudio(415, "Diese Aufnahme ließ sich nicht umwandeln (zu lange). Versuch es mit einer kürzeren.") from None
+    except BaseException:
+        _remove_quiet(out)
+        raise
+    if proc.returncode != 0 or not os.path.isfile(out) or os.path.getsize(out) == 0:
+        print(f"[upload] not converted ({ext}): {proc.stderr.decode('utf-8', 'replace')[:300]}", flush=True)
+        _remove_quiet(out)
+        raise _UnreadableAudio(415, "Diese Aufnahme lässt sich nicht lesen. Ist es wirklich eine Tonaufnahme?")
+    return out
+
+
+def _upload_sound_prepare(tmp, convert):
+    """The upload's files, made off the event loop: (raw, src, normalized). raw = the complete sound to keep as
+    the reference (tmp itself, or its mp3), src = the file to publish (raw, or its normalized copy)."""
+    raw = _convert_to_mp3(tmp) if convert else tmp
+    try:
+        src, normed = _normalize_staged(raw)
+    except BaseException:
+        if raw != tmp:
+            _remove_quiet(raw)
+        raise
+    return raw, src, normed
 
 
 def _staging(ext):
@@ -4264,7 +4313,7 @@ async def _receive_upload(request, kind):
         return None, None, _bad_request("multipart upload expected")
     want = _upload_name(getattr(field, "filename", None), kind) if field is not None else None
     if not want:
-        allowed = ", ".join(UPLOAD_EXTS[kind])
+        allowed = ", ".join(UPLOAD_EXTS[kind] + UPLOAD_CONVERT[kind])
         return None, None, web.json_response({"error": f"Dateiname ungültig (erlaubt: {allowed})"}, status=400)
     tmp, size, ok = None, 0, False
     try:
@@ -4300,17 +4349,25 @@ async def api_upload_sound(request):
     tmp, want, err = await _receive_upload(request, "sound")
     if err:
         return err
-    fut = asyncio.get_running_loop().run_in_executor(None, _normalize_staged, tmp)
+    stem, _, ext = want.rpartition(".")
+    convert = ext.lower() in UPLOAD_CONVERT["sound"]          # FUNK-149: a phone's recording becomes an mp3
+    if convert:
+        want = stem + ".mp3"
+    fut = asyncio.get_running_loop().run_in_executor(None, _upload_sound_prepare, tmp, convert)
     try:
-        src, normed = await asyncio.shield(fut)
+        raw, src, normed = await asyncio.shield(fut)
     except asyncio.CancelledError:
-        # the worker keeps running: it owns tmp until it ends; clean both up then
+        # the worker keeps running: it owns tmp until it ends; clean all of it up then
         def _after(f):
             _remove_quiet(tmp)
-            if not f.cancelled() and f.exception() is None and f.result()[0] != tmp:
-                _remove_quiet(f.result()[0])
+            if not f.cancelled() and f.exception() is None:
+                for p in set(f.result()[:2]) - {tmp}:
+                    _remove_quiet(p)
         fut.add_done_callback(_after)
         raise
+    except _UnreadableAudio as e:
+        _remove_quiet(tmp)
+        return web.json_response({"error": e.msg}, status=e.status)
     except OSError:
         _remove_quiet(tmp)
         return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
@@ -4319,15 +4376,14 @@ async def api_upload_sound(request):
         name = _publish_new(src, SOUNDS_DIR, want, SOUND_DIRS)
         try:
             os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
-            _publish_exact(tmp, os.path.join(AI_SOUNDS_DIR, name))
+            _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, name))
         except OSError:
             pass
     except OSError:
         return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
     finally:
-        _remove_quiet(tmp)
-        if src != tmp:
-            _remove_quiet(src)
+        for p in {tmp, raw, src}:
+            _remove_quiet(p)
     return web.json_response({"ok": True, "file": name, "normalized": normed})
 
 
@@ -5196,9 +5252,11 @@ def normalize_mp3(in_path, out_path):
     try:
         # Two-pass would be more accurate but slow. Single-pass with loudnorm
         # is sufficient for kid-toy fidelity and finishes in ~1s per clip.
+        demux = FFMPEG_DEMUXER.get(str(in_path).rpartition(".")[2].lower())     # FUNK-149: never guessed
         proc = subprocess.run(
             [
-                "ffmpeg", "-y",
+                "ffmpeg", "-nostdin", "-y",
+                *(["-f", demux] if demux else []),
                 "-i", str(in_path),
                 "-af", f"loudnorm=I={target}:LRA=11:TP=-1.5",
                 "-ar", "44100",  # keep sample rate consistent

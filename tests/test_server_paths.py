@@ -104,7 +104,7 @@ def test_an_upload_name_is_only_its_last_part(data, tmp_path, name):
 
 
 @pytest.mark.parametrize("route,name", [("/api/sounds/upload", ".hidden.mp3"), ("/api/sounds/upload", "noext"),
-                                        ("/api/sounds/upload", "x.exe"), ("/api/sounds/upload", "voice.m4a"),
+                                        ("/api/sounds/upload", "x.exe"), ("/api/sounds/upload", "voice.flac"),
                                         ("/api/images/upload", "x.svg"), ("/api/images/upload", "../"),
                                         ("/api/sounds/upload", "")])
 def test_bad_upload_names_are_refused(data, route, name):

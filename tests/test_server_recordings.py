@@ -1,0 +1,190 @@
+"""FUNK-149: a voice memo from the phone (.m4a, also .aac, .webm, .opus) can be uploaded into a sound slot; it is
+turned into an mp3 with ffmpeg, which reads it only with the demuxer of its ending (never a guess from the content).
+
+These run the app's real upload route (server.create_app). The tests with real recordings need ffmpeg and are
+skipped without it; the others replace ffmpeg.
+"""
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+
+aiohttp = pytest.importorskip("aiohttp")
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+import server  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+FFMPEG = shutil.which("ffmpeg")
+needs_ffmpeg = pytest.mark.skipif(FFMPEG is None, reason="ffmpeg not installed")
+# how a phone or a browser records: container and codec, as ffmpeg makes them
+RECORDERS = {"m4a": ["-c:a", "aac", "-f", "ipod"], "aac": ["-c:a", "aac", "-f", "adts"],
+             "webm": ["-c:a", "libopus", "-f", "webm"], "opus": ["-c:a", "libopus", "-f", "ogg"]}
+
+
+@pytest.fixture
+def data(monkeypatch, tmp_path):
+    d = tmp_path / "data"
+    for sub in ("sounds", "images", "ai-generated/sounds"):
+        (d / sub).mkdir(parents=True)
+    (d / "sounds/b_ball.mp3").write_bytes(b"older")
+    monkeypatch.setattr(server, "DATA_DIR", str(d))
+    monkeypatch.setattr(server, "SOUNDS_DIR", str(d / "sounds"))
+    monkeypatch.setattr(server, "IMAGES_DIR", str(d / "images"))
+    monkeypatch.setattr(server, "AI_DIR", str(d / "ai-generated"))
+    monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(d / "ai-generated/sounds"))
+    monkeypatch.setattr(server, "SOUND_DIRS", (str(d / "sounds"), str(d / "ai-generated/sounds")))
+    monkeypatch.setattr(server, "settings", {"sets": {}})
+    monkeypatch.setattr(server, "_issued_media_names", set())
+    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst: False)     # "Gleiche Lautheit" off
+    return d
+
+
+def upload(name, content):
+    body = (f'--XyZ\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            'Content-Type: application/octet-stream\r\n\r\n').encode() + content + b"\r\n--XyZ--\r\n"
+
+    async def go():
+        async with TestClient(TestServer(server.create_app())) as c:
+            r = await c.post("/api/sounds/upload", data=body, headers={"Content-Type": "multipart/form-data; boundary=XyZ"})
+            return r.status, json.loads(await r.read())
+    return asyncio.run(go())
+
+
+def leftovers(d):
+    st = d / ".staging"
+    return sorted(os.listdir(st)) if st.exists() else []
+
+
+def recording(tmp_path, ext):
+    out = tmp_path / f"memo.{ext}"
+    subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=1",
+                    *RECORDERS[ext], str(out)], check=True)
+    return out.read_bytes()
+
+
+def is_mp3(data):
+    return data[:3] == b"ID3" or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("ext", sorted(RECORDERS))
+def test_a_recording_becomes_a_playable_mp3_under_its_name(data, tmp_path, ext):
+    status, out = upload(f"Oma.{ext}", recording(tmp_path, ext))
+    assert status == 200, out
+    assert out["file"] == "Oma.mp3" and out["normalized"] is False
+    published = (data / "sounds/Oma.mp3").read_bytes()
+    assert is_mp3(published) and len(published) > 1000
+    assert (data / "ai-generated/sounds/Oma.mp3").read_bytes() == published       # the reference is the mp3, not the m4a
+    assert not list((data / "sounds").glob(f"*.{ext}")) and leftovers(data) == []
+
+
+@needs_ffmpeg
+def test_a_taken_name_gets_the_next_free_one(data, tmp_path):
+    (data / "sounds/Oma.mp3").write_bytes(b"there")
+    status, out = upload("Oma.m4a", recording(tmp_path, "m4a"))
+    assert status == 200 and out["file"] == "Oma-2.mp3" and (data / "sounds/Oma.mp3").read_bytes() == b"there"
+
+
+@needs_ffmpeg
+def test_with_gleiche_lautheit_on_the_mp3_is_normalized_and_the_reference_stays_raw(data, tmp_path, monkeypatch):
+    seen = []
+
+    def norm(src, dst):
+        seen.append(src.rpartition(".")[2])
+        with open(dst, "wb") as f:
+            f.write(b"ID3-normalized")
+        return True
+    monkeypatch.setattr(server, "normalize_mp3", norm)
+    status, out = upload("Oma.m4a", recording(tmp_path, "m4a"))
+    assert status == 200 and out["normalized"] is True and seen == ["mp3"]
+    assert (data / "sounds/Oma.mp3").read_bytes() == b"ID3-normalized"
+    assert is_mp3((data / "ai-generated/sounds/Oma.mp3").read_bytes()) and leftovers(data) == []
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("content", [b"not a recording at all", b"",
+                                     b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/hosts\n#EXT-X-ENDLIST\n",
+                                     b"ffconcat version 1.0\nfile '/etc/hosts'\n"])
+def test_what_is_no_recording_is_refused_and_leaves_nothing(data, content):
+    """A playlist named .m4a must not make ffmpeg read another file: the m4a demuxer is forced."""
+    status, out = upload("Oma.m4a", content)
+    assert status == 415 and out["error"] == "Diese Aufnahme lässt sich nicht lesen. Ist es wirklich eine Tonaufnahme?"
+    assert sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"] and os.listdir(data / "ai-generated/sounds") == []
+    assert leftovers(data) == []
+
+
+def test_the_demuxer_comes_from_the_ending(data, monkeypatch):
+    calls = []
+
+    def run(argv, **k):
+        calls.append(argv)
+        out = argv[-1]
+        if out.endswith(".mp3"):
+            with open(out, "wb") as f:
+                f.write(b"ID3-converted")
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+    monkeypatch.setattr(server.subprocess, "run", run)
+    for ext, demux in (("m4a", "mov"), ("aac", "aac"), ("webm", "matroska"), ("opus", "ogg")):
+        status, out = upload(f"x.{ext}", b"whatever")
+        assert status == 200
+        argv = calls[-1]
+        assert argv[argv.index("-i") - 2:argv.index("-i")] == ["-f", demux]
+    assert leftovers(data) == []
+
+
+def test_without_ffmpeg_a_recording_is_refused_but_an_mp3_still_works(data, monkeypatch):
+    def run(argv, **k):
+        raise FileNotFoundError("ffmpeg")
+    monkeypatch.setattr(server.subprocess, "run", run)
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 500 and out["error"].startswith("ffmpeg fehlt auf dem Server")
+    assert sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"] and leftovers(data) == []
+    status, out = upload("Opa.mp3", b"ID3-mp3")
+    assert status == 200 and out["file"] == "Opa.mp3"
+
+
+def test_a_conversion_that_takes_too_long_is_refused(data, monkeypatch):
+    def run(argv, **k):
+        raise subprocess.TimeoutExpired(argv, 120)
+    monkeypatch.setattr(server.subprocess, "run", run)
+    status, out = upload("Oma.webm", b"whatever")
+    assert status == 415 and "zu lange" in out["error"] and leftovers(data) == []
+
+
+def test_other_types_are_still_refused_and_the_message_names_the_new_ones(data):
+    status, out = upload("Oma.flac", b"whatever")
+    assert status == 400 and out["error"] == "Dateiname ungültig (erlaubt: mp3, wav, ogg, m4a, aac, webm, opus)"
+
+
+def test_the_loudness_step_reads_with_the_demuxer_of_the_ending(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(server, "_normalize_enabled", lambda: True)
+
+    def run(argv, **k):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+    monkeypatch.setattr(server.subprocess, "run", run)
+    for ext in ("mp3", "wav", "ogg"):
+        server.normalize_mp3(str(tmp_path / f"in.{ext}"), str(tmp_path / "out.mp3"))
+        argv = calls[-1]
+        assert argv[argv.index("-i") - 2:argv.index("-i")] == ["-f", server.FFMPEG_DEMUXER[ext]]
+
+
+def test_every_sound_upload_field_on_the_page_takes_the_servers_types():
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        page = f.read()
+    inputs = re.findall(r'<input type="file"[^>]*>', page)
+    sound_inputs = [i for i in inputs if "soundAccept" in i]
+    assert len(sound_inputs) == 4                                   # word slots, digit slots, key map, Dateien
+    assert all(".png" in i for i in inputs if i not in sound_inputs)    # every other file field is for pictures
+    assert page.count(".mp3,.wav") == 1                             # the shared list only: no field has its own
+    listed = re.search(r"soundAccept: '([^']+)'", page).group(1).split(",")
+    assert listed == ["." + e for e in server.UPLOAD_EXTS["sound"] + server.UPLOAD_CONVERT["sound"]]

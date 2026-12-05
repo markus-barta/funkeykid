@@ -1857,7 +1857,7 @@
                   <div class="flex flex-wrap gap-2">
                     <button type="button" class="ui-btn sm ui-btn-line" @click="kmLib('FX')"><span x-html="ui.ic.folder" aria-hidden="true"></span>Bibliothek</button>
                     <label class="ui-btn sm ui-btn-line" style="cursor:pointer"><span x-html="ui.ic.upload" aria-hidden="true"></span>Hochladen
-                      <input type="file" class="ui-sr" accept=".mp3,.wav,.ogg" @click="_kmUpFor = { id: kmSel, profile: kmSelProfile }" @change="kmUpload($event, 'file')" aria-label="Ton für diese Taste hochladen"></label>
+                      <input type="file" class="ui-sr" :accept="soundAccept" @click="_kmUpFor = { id: kmSel, profile: kmSelProfile }" @change="kmUpload($event, 'file')" aria-label="Ton für diese Taste hochladen"></label>
                     <button type="button" class="ui-btn sm ui-btn-line" @click="kmGenOpen = !kmGenOpen" :aria-expanded="kmGenOpen ? 'true' : 'false'" aria-controls="km-gen"><span x-html="ui.ic.sparkle" aria-hidden="true"></span>Erzeugen</button>
                   </div>
                   <div id="km-gen" class="fk-kmgen" x-show="kmGenOpen || kmGen()">
@@ -2352,7 +2352,7 @@
         <input class="ui-inp ui-fsearch" type="search" x-model="files.q" @input="files.limit = 200" placeholder="Suchen …" aria-label="Dateien suchen">
         <span class="ui-sp"></span>
         <label class="ui-btn sm ui-btn-pri" style="cursor:pointer"><span x-html="ui.ic.upload" aria-hidden="true"></span>Hochladen
-          <input type="file" class="ui-sr" :accept="files.kind === 'sounds' ? '.mp3,.wav,.ogg' : '.png,.jpg,.jpeg,.gif'" @change="uploadFile($event, files.kind)" :aria-label="files.kind === 'sounds' ? 'Ton hochladen' : 'Bild hochladen'"></label>
+          <input type="file" class="ui-sr" :accept="files.kind === 'sounds' ? soundAccept : '.png,.jpg,.jpeg,.gif'" @change="uploadFile($event, files.kind)" :aria-label="files.kind === 'sounds' ? 'Ton hochladen' : 'Bild hochladen'"></label>
         <button type="button" class="ui-btn sm ui-btn-ghost" @click="filesArchiveToggle()" aria-controls="ui-farch" :aria-expanded="files.archiveOpen ? 'true' : 'false'"><span x-html="ui.ic.archive" aria-hidden="true"></span>Archiv</button>
       </div>
       <p class="ui-faint ui-fnote" x-text="filesNote()"></p>
@@ -3077,7 +3077,7 @@
                                     <button type="button" class="ui-btn xs ui-btn-pri" @click="edGen(e, k)" :disabled="!e.word.trim()"><span x-html="ui.ic.sparkle"></span>Erzeugen</button>
                                     <button type="button" class="ui-btn xs ui-btn-ghost" @click="libOpen(e, k)">Bibliothek</button>
                                     <label class="ui-ibtn sm" title="Eigene Aufnahme hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
-                                      <input type="file" class="ui-sr" accept=".mp3,.wav,.ogg" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
+                                      <input type="file" class="ui-sr" :accept="soundAccept" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
                                   </div>
                                 </template>
                                 <!-- generating -->
@@ -3130,7 +3130,7 @@
                                   <button type="button" class="ui-btn xs ui-btn-soft" @click="edGen(e, k)" :disabled="!e.word.trim()"><span x-html="ui.ic.sparkle"></span>Neu erzeugen</button>
                                   <button type="button" class="ui-btn xs ui-btn-ghost" @click="libOpen(e, k)"><span x-html="ui.ic.folder"></span>Bibliothek</button>
                                   <label class="ui-ibtn sm" title="Datei hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
-                                    <input type="file" class="ui-sr" accept=".mp3,.wav,.ogg" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
+                                    <input type="file" class="ui-sr" :accept="soundAccept" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
                                   <button type="button" class="ui-ibtn sm" title="Datei von diesem Wort lösen" :aria-label="kindName(k) + ' entfernen'" @click="edUnset(e, k)"><span x-html="ui.ic.x"></span></button>
                                 </div>
 
@@ -3486,6 +3486,7 @@ function funkeykid() {
     // ── FUNK-72: shell, entry editor, generation slots, activity ──
     ui: FK_UI,
     ed: null, edNewWord: '', edSuggest: null, edSaveState: 'saved', edSlow: false, _genLost: {}, _jobsTimer: null, _seqN: 0, _voiceUnsure: {},
+    soundAccept: '.mp3,.wav,.ogg,.m4a,.aac,.webm,.opus',      // FUNK-149: a phone's recording too (the server makes it an mp3)
     _edOps: [], _edRunning: false, _edPaused: false, _edFails: 0, _edDeb: {}, _edToken: 0, _edUndo: [],
     _slotRev: {}, _edRefreshTimer: null, _edReturnFocus: null, _edNeedRefresh: false, _libReturn: null,
     _edResumeTimer: null, _jobsBoot: '', _edPendingPlay: null, _undoUntil: 0, _toastNext: null,

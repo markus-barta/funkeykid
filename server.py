@@ -3943,10 +3943,12 @@ def _normalize_backup(src, backup):
     whether this call made the backup). The sound is looked at under _library_names_lock:
     a name is only made under it, with the whole file, so a copy still being written is
     finished first. The backup is copied in the private staging folder, compared byte for
-    byte and only then linked into place, never over a name, so a copy that breaks off never
-    looks like a backup. A backup that is already there counts only when it holds the same
-    bytes as the sound: without a marker the sound is still the original, so anything else
-    is a broken or foreign copy. A sound that changes while it is read stays as it is."""
+    byte and only then hard-linked into place, never over a name and never by copying into
+    it, so a copy that breaks off never looks like a backup (where links do not work there is
+    no backup and the sound stays). A backup that is already there counts only when it is a
+    regular file with the same bytes as the sound: without a marker the sound is still the
+    original, so anything else is a broken or foreign copy. A sound that changes while it is
+    read stays as it is."""
     import shutil
     changing = "Der Ton wird gerade geändert, Ton unverändert"
     try:
@@ -3956,6 +3958,8 @@ def _normalize_backup(src, backup):
             return "Kein normaler Ton, Ton unverändert", None, False
         before = _file_id(st)
         if os.path.lexists(backup):
+            if not stat.S_ISREG(os.lstat(backup).st_mode):        # a link to the sound itself would "match"
+                return "Die Sicherung ist keine normale Datei, Ton unverändert", None, False
             if not _same_bytes(src, backup):
                 return "Die Sicherung passt nicht zum Ton, Ton unverändert", None, False
             return (None, before, False) if _file_id(os.lstat(src)) == before else (changing, None, False)
@@ -3969,7 +3973,8 @@ def _normalize_backup(src, backup):
             raise OSError("copy differs")
         if _file_id(os.lstat(src)) != before:
             return changing, None, False
-        _publish_exact(part, backup)            # FileExistsError: a file took the name meanwhile
+        with _library_names_lock:               # a link only: the backup is whole or not there, even
+            os.link(part, backup, follow_symlinks=False)    # if the process ends (no copy into its name)
         return None, before, True
     except Exception as e:
         print(f"[norm] no backup of {src}: {e}", flush=True)
@@ -3993,8 +3998,14 @@ def _normalize_swap(src, backup, out, ident):
             st = os.lstat(src)
         except FileNotFoundError:
             return "Der Ton ist inzwischen weg"
-        if not stat.S_ISREG(st.st_mode) or _file_id(st) != ident or not _same_bytes(src, backup):
+        if not stat.S_ISREG(st.st_mode) or _file_id(st) != ident:
             return "Der Ton hat sich inzwischen geändert, Ton unverändert"
+        try:
+            whole = stat.S_ISREG(os.lstat(backup).st_mode) and _same_bytes(src, backup)
+        except FileNotFoundError:
+            whole = False
+        if not whole:
+            return "Die Sicherung passt nicht mehr zum Ton, Ton unverändert"
         os.replace(out, src)
     return None
 

@@ -38,6 +38,32 @@ class Req:
         return self._body
 
 
+class WatchedLock:
+    """server._library_names_lock that says when a thread starts to wait for it (no timing in the tests)."""
+
+    def __init__(self):
+        self._lock, self.waiting = threading.Lock(), threading.Event()
+
+    def acquire(self, *a, **k):
+        if not self._lock.acquire(False):
+            self.waiting.set()
+            return self._lock.acquire(*a, **k)
+        return True
+
+    def release(self):
+        self._lock.release()
+
+    def locked(self):
+        return self._lock.locked()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
 @pytest.fixture
 def lib(server, monkeypatch, tmp_path):
     """A sound library with one sound, a stub loudness step, and the events of a run."""
@@ -261,22 +287,16 @@ def test_a_sound_still_being_copied_is_backed_up_whole(lib, server, monkeypatch)
         fo.write(data[len(data) // 2:])
     monkeypatch.setattr(server.os, "link", link)
     monkeypatch.setattr(server.shutil, "copyfileobj", copy)
+    lock = WatchedLock()
+    monkeypatch.setattr(server, "_library_names_lock", lock)
     staged = lib.folder.parent / "ahorn-staged.mp3"
     staged.write_bytes(new)
     t = threading.Thread(target=server._publish_exact, args=(str(staged), str(lib.folder / "Ahorn.mp3")))
     t.start()
-    assert half.wait(5)
-
-    started = threading.Event()
-    real_sse = server.sse_broadcast
-
-    def sse(kind, d):
-        if d.get("file") == "Ahorn.mp3" and d.get("status") == "start":
-            started.set()
-        real_sse(kind, d)
-    monkeypatch.setattr(server, "sse_broadcast", sse)
-    threading.Timer(0.0, lambda: (started.wait(5), __import__("time").sleep(0.2), go.set())).start()
+    assert half.wait(5) and lock.locked()
+    threading.Thread(target=lambda: lock.waiting.wait(5) and go.set()).start()    # once the batch waits
     end = lib.run()
+    assert lock.waiting.is_set()
     t.join(5)
     assert (end["done"], end["failed"]) == (2, 0)
     assert (lib.backup.parent / "Ahorn_original.mp3").read_bytes() == new          # the whole file, not half of it
@@ -294,10 +314,42 @@ def test_the_replace_and_taking_a_name_away_wait_for_each_other(lib, server, mon
     assert lib.run()["done"] == 1 and seen == [True]          # written over only under the lock
     other = lib.folder / "Hund.mp3"
     other.write_bytes(b"dog")
-    with server._library_names_lock:
+    lock = WatchedLock()
+    monkeypatch.setattr(server, "_library_names_lock", lock)
+    with lock:
         t = threading.Thread(target=server._archive_one, args=("sound", "Hund.mp3"))
         t.start()
-        t.join(0.2)
-        assert other.exists()                                 # it waits
+        assert lock.waiting.wait(5) and other.exists()        # it waits
     t.join(5)
     assert not other.exists() and (lib.archive / "Hund.mp3").read_bytes() == b"dog"
+
+
+def test_a_backup_that_is_a_link_to_the_sound_is_no_backup(lib):
+    lib.backup.parent.mkdir(parents=True)
+    os.symlink(lib.src, lib.backup)                         # the same bytes, but the replace would take them
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Die Sicherung ist keine normale Datei, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL and os.path.islink(lib.backup) and lib.loud == []
+
+
+def test_where_links_do_not_work_there_is_no_backup_and_the_sound_stays(lib, server, monkeypatch):
+    real_link = os.link
+
+    def link(src, dst, **k):
+        if str(dst).endswith("_original.mp3"):
+            raise OSError(18, "Invalid cross-device link")
+        return real_link(src, dst, **k)
+    monkeypatch.setattr(server.os, "link", link)
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Keine Sicherung möglich, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL and not lib.backup.exists() and lib.leftovers() == [] and lib.loud == []
+
+
+def test_a_backup_that_changed_before_the_replace_stops_it(lib):
+    def meanwhile(b):
+        lib.backup.unlink()
+        os.symlink(lib.src, lib.backup)
+    lib.meanwhile = meanwhile
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Die Sicherung passt nicht mehr zum Ton, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL

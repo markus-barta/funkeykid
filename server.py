@@ -3913,6 +3913,50 @@ async def api_get_sounds(request):
 _normalize_all_lock = threading.Lock()         # one run at a time: two would write the same files
 
 
+def _same_bytes(a, b):
+    """True when both files hold exactly the same bytes."""
+    if os.path.getsize(a) != os.path.getsize(b):
+        return False
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            ca, cb = fa.read(65536), fb.read(65536)
+            if ca != cb:
+                return False
+            if not ca:
+                return True
+
+
+def _normalize_backup(src, backup):
+    """FUNK-145: make sure a complete copy of the original sits under the backup name.
+
+    Returns None when it does, else the reason (German) why the sound must stay as it is.
+    The copy goes to a side name first and is moved into place only when it is whole,
+    so a copy that breaks off never looks like a backup. A backup that is already
+    there counts only when it holds the same bytes as the sound: without a marker the
+    sound is still the original, so anything else is a broken or foreign copy."""
+    import shutil
+    try:
+        if os.path.exists(backup):
+            return None if _same_bytes(src, backup) else "Die Sicherung passt nicht zum Ton, Ton unverändert"
+    except OSError:
+        return "Die Sicherung lässt sich nicht prüfen, Ton unverändert"
+    part = backup + ".part"
+    try:
+        shutil.copy2(src, part)
+        if not _same_bytes(src, part):
+            raise OSError("copy differs")
+        os.replace(part, backup)
+        return None
+    except Exception as e:
+        print(f"[norm] no backup of {src}: {e}", flush=True)
+        try:
+            if os.path.exists(part):
+                os.remove(part)
+        except OSError:
+            pass
+        return "Keine Sicherung möglich, Ton unverändert"
+
+
 async def api_normalize_all_state(request):
     return web.json_response({"running": _normalize_all_lock.locked()})
 
@@ -3943,7 +3987,7 @@ async def api_normalize_all_sounds(request):
         return web.json_response({"error": "Das Angleichen läuft schon"}, status=409)
 
     def _run():
-        summary = {"total": 0, "done": 0, "skipped": 0, "failed": 1}
+        summary = {"total": 0, "done": 0, "skipped": 0, "failed": 1, "errors": ["Das Angleichen ist abgebrochen"]}
         try:
             summary = _normalize_all()
         except Exception as e:
@@ -3954,13 +3998,19 @@ async def api_normalize_all_sounds(request):
         print(f"[norm] batch complete: {summary}", flush=True)
 
     def _normalize_all():
-        import shutil as _sh
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
         files = sorted(f for f in os.listdir(SOUNDS_DIR) if f.lower().endswith(".mp3"))
         total = len(files)
         done = 0
         skipped = 0
         failed = 0
+        errors = []                            # FUNK-145: the first few reasons, for the end
+        def fail(i, fname, why):
+            nonlocal failed
+            failed += 1
+            if len(errors) < 3:
+                errors.append(f"{fname}: {why}")
+            sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error", "error": why})
         for i, fname in enumerate(files):
             sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "start"})
             src = os.path.join(SOUNDS_DIR, fname)
@@ -3970,10 +4020,11 @@ async def api_normalize_all_sounds(request):
                 skipped += 1
                 sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "skipped"})
                 continue
-            # One-time backup of the pre-normalization original
-            if not os.path.exists(backup):
-                try: _sh.copy2(src, backup)
-                except Exception: pass
+            # FUNK-145: the original is only written over when a complete backup of it is there
+            why = _normalize_backup(src, backup)
+            if why:
+                fail(i, fname, why)
+                continue
             tmp = src + ".norm.mp3"
             ok = normalize_mp3(src, tmp)
             if ok and os.path.exists(tmp):
@@ -3983,16 +4034,14 @@ async def api_normalize_all_sounds(request):
                     with open(marker, "w") as m: m.write(str(int(time.time())))
                     done += 1
                     sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "done"})
-                except Exception as e:
-                    failed += 1
-                    sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error", "error": "Die angeglichene Datei konnte nicht gespeichert werden"})
+                except Exception:
+                    fail(i, fname, "Die angeglichene Datei konnte nicht gespeichert werden")
             else:
                 try:
                     if os.path.exists(tmp): os.remove(tmp)
                 except Exception: pass
-                failed += 1
-                sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error"})
-        return {"total": total, "done": done, "skipped": skipped, "failed": failed}
+                fail(i, fname, "Angleichen fehlgeschlagen, Ton unverändert")
+        return {"total": total, "done": done, "skipped": skipped, "failed": failed, "errors": errors}
 
     try:
         threading.Thread(target=_run, daemon=True).start()

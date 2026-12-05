@@ -1,0 +1,161 @@
+"""FUNK-145: "Alle vorhandenen Töne angleichen" only writes over a sound when a complete backup of it is there.
+
+server.py needs aiohttp; its tests run where aiohttp is present (the lab venv) and are skipped elsewhere.
+"""
+import asyncio
+import os
+import shutil
+import sys
+import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+ORIGINAL = b"ID3-original-" + bytes(range(256)) * 40          # bigger than one read chunk is not needed, but not tiny
+
+
+@pytest.fixture
+def server(monkeypatch):
+    pytest.importorskip("aiohttp")
+    import server
+    return server
+
+
+class Req:
+    match_info, headers = {}, {}
+
+    async def json(self):
+        return None
+
+
+@pytest.fixture
+def lib(server, monkeypatch, tmp_path):
+    """A sound library with one sound, a stub loudness step, and the events of a run."""
+    sounds, ai = tmp_path / "sounds", tmp_path / "ai"
+    sounds.mkdir()
+    (sounds / "Ball.mp3").write_bytes(ORIGINAL)
+    monkeypatch.setattr(server, "SOUNDS_DIR", str(sounds))
+    monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(ai))
+    monkeypatch.setattr(server, "_normalize_enabled", lambda: True)
+    monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: type("P", (), {"returncode": 0})())
+    loud = []
+
+    def normalize(src, dst):
+        loud.append(os.path.basename(src))
+        with open(dst, "wb") as f:
+            f.write(b"NORMALIZED")
+        return True
+    monkeypatch.setattr(server, "normalize_mp3", normalize)
+    events, ended = [], threading.Event()
+
+    def sse(kind, d):
+        if kind == "normalize_progress":
+            events.append(dict(d))
+            if d.get("status") == "complete":
+                ended.set()
+    monkeypatch.setattr(server, "sse_broadcast", sse)
+
+    class Lib:
+        src, backup = sounds / "Ball.mp3", ai / "Ball_original.mp3"
+        marker = ai / "Ball_normalized.marker"
+
+        def run(self):
+            events.clear()
+            ended.clear()
+            res = asyncio.run(server.api_normalize_all_sounds(Req()))
+            assert res.status == 200
+            assert ended.wait(5)
+            return events[-1]
+
+        def errors(self):
+            return [e for e in events if e.get("status") == "error"]
+
+        def leftovers(self):
+            return sorted(p.name for p in ai.iterdir() if p.name.endswith(".part")) if ai.exists() else []
+    lib = Lib()
+    lib.loud = loud
+    return lib
+
+
+def test_a_good_run_backs_up_the_original_and_normalizes(lib):
+    end = lib.run()
+    assert (end["done"], end["failed"], end["errors"]) == (1, 0, [])
+    assert lib.backup.read_bytes() == ORIGINAL and lib.src.read_bytes() == b"NORMALIZED"
+    assert lib.marker.exists() and lib.leftovers() == []
+    assert lib.run()["skipped"] == 1 and lib.backup.read_bytes() == ORIGINAL         # once only
+
+
+def test_a_denied_backup_leaves_the_sound_untouched(lib, monkeypatch):
+    def denied(src, dst, **k):
+        raise PermissionError("read-only")
+    monkeypatch.setattr(shutil, "copy2", denied)
+    end = lib.run()
+    assert (end["done"], end["failed"]) == (0, 1)
+    assert end["errors"] == ["Ball.mp3: Keine Sicherung möglich, Ton unverändert"]
+    assert lib.errors()[0]["error"] == "Keine Sicherung möglich, Ton unverändert"
+    assert lib.src.read_bytes() == ORIGINAL and not lib.backup.exists() and not lib.marker.exists()
+    assert lib.loud == [] and lib.leftovers() == []
+
+
+@pytest.mark.parametrize("breaks", [True, False])         # the copy raises half way, or stops short without a word
+def test_a_broken_off_backup_never_counts_as_one(lib, monkeypatch, breaks):
+    def half(src, dst, **k):
+        with open(src, "rb") as f, open(dst, "wb") as g:
+            g.write(f.read()[: len(ORIGINAL) // 2])
+        if breaks:
+            raise OSError(28, "No space left on device")
+    monkeypatch.setattr(shutil, "copy2", half)
+    end = lib.run()
+    assert end["failed"] == 1 and lib.src.read_bytes() == ORIGINAL
+    assert not lib.backup.exists() and lib.leftovers() == [] and lib.loud == []
+
+
+def test_a_partial_backup_from_before_is_left_alone(lib):
+    lib.backup.parent.mkdir()
+    lib.backup.write_bytes(ORIGINAL[:100])                  # what copy2 left behind before FUNK-145
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Die Sicherung passt nicht zum Ton, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL and lib.backup.read_bytes() == ORIGINAL[:100]
+    assert not lib.marker.exists() and lib.loud == []
+
+
+def test_a_good_backup_from_before_is_kept_and_used(lib, monkeypatch):
+    lib.backup.parent.mkdir()
+    lib.backup.write_bytes(ORIGINAL)                        # an earlier run backed it up, then ffmpeg failed
+    monkeypatch.setattr(shutil, "copy2", lambda *a, **k: pytest.fail("copied again"))
+    end = lib.run()
+    assert end["done"] == 1 and lib.backup.read_bytes() == ORIGINAL and lib.src.read_bytes() == b"NORMALIZED"
+
+
+def test_after_a_failed_backup_the_next_run_does_it(lib, monkeypatch):
+    real = shutil.copy2
+    monkeypatch.setattr(shutil, "copy2", lambda *a, **k: (_ for _ in ()).throw(PermissionError("full")))
+    assert lib.run()["failed"] == 1
+    monkeypatch.setattr(shutil, "copy2", real)
+    end = lib.run()
+    assert (end["done"], end["failed"]) == (1, 0)
+    assert lib.backup.read_bytes() == ORIGINAL and lib.src.read_bytes() == b"NORMALIZED" and lib.leftovers() == []
+
+
+def test_a_failed_loudness_step_says_so_and_keeps_the_sound(lib, server, monkeypatch):
+    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst: False)
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Angleichen fehlgeschlagen, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL and lib.backup.read_bytes() == ORIGINAL
+
+
+def test_only_the_first_three_reasons_travel(lib, monkeypatch):
+    for n in "CDEF":
+        (lib.src.parent / f"{n}.mp3").write_bytes(ORIGINAL)
+    monkeypatch.setattr(shutil, "copy2", lambda *a, **k: (_ for _ in ()).throw(PermissionError("x")))
+    end = lib.run()
+    assert end["failed"] == 5 and len(end["errors"]) == 3 and len(lib.errors()) == 5
+
+
+def test_the_page_names_the_first_reason():
+    with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+        body = f.read()
+    handler = body[body.index("es.addEventListener('normalize_progress'"):body.index("es.addEventListener('favorites'")]
+    assert "d.errors" in handler and "${why}" in handler

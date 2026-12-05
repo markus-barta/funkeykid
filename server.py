@@ -4153,6 +4153,8 @@ def _upload_name(raw, kind):
 FFMPEG_ERR_KEEP = 4096          # what is kept of ffmpeg's error output: a broken file can write megabytes of it
 RECORDING_MAX_S = 120          # FUNK-149: a word's recording is seconds long; longer ones are refused
 RECORDING_BYTES_PER_S = 16000  # 128 kbit/s CBR mp3
+RECORDING_MAX_BYTES = RECORDING_BYTES_PER_S * RECORDING_MAX_S + 8192
+RECORDING_MIN_BYTES = 1024     # less is a header without sound (a real word's recording is several KB)
 _convert_slots = threading.BoundedSemaphore(2)      # conversions at once: each one is a whole ffmpeg
 
 
@@ -4161,22 +4163,23 @@ def _run_ffmpeg(argv, timeout):
     bytes are kept, so neither memory nor disk fills up. Returns (exit code, error head). Raises
     FileNotFoundError (no ffmpeg) and subprocess.TimeoutExpired (the process is killed first)."""
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    kept = bytearray()
+    kept, reader = bytearray(), None
 
     def drain():
         for chunk in iter(lambda: proc.stderr.read(65536), b""):
             if len(kept) < FFMPEG_ERR_KEEP:
                 kept.extend(chunk[:FFMPEG_ERR_KEEP - len(kept)])
-    reader = threading.Thread(target=drain, daemon=True)
-    reader.start()
     try:
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()                      # no thread to be had: the process is still ended below
         code = proc.wait(timeout=timeout)
     except BaseException:
         proc.kill()
         proc.wait()
         raise
     finally:
-        reader.join(5)
+        if reader is not None and reader.is_alive():
+            reader.join(5)
         proc.stderr.close()
     return code, bytes(kept)
 
@@ -4200,9 +4203,14 @@ def _convert_to_mp3(path):
         try:
             # -xerror: the first broken frame ends it; -t: never much more than allowed is decoded and
             # written, so a small file that decodes to hours fills neither time nor disk
+            # -fs: a hard cap on what is written, whatever the input's timestamps say; -abort_on: no sound, no file
             code, err = _run_ffmpeg(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-xerror",
+                                     "-abort_on", "empty_output",
                                      "-f", FFMPEG_DEMUXER[ext], "-i", path, "-vn", "-t", str(RECORDING_MAX_S + 1),
+                                     "-fs", str(RECORDING_MAX_BYTES + 1),
                                      "-ar", "44100", "-b:a", "128k", "-f", "mp3", out], timeout=120)
+        except RuntimeError:                # no thread for reading its output
+            raise _UnreadableAudio(503, "Gerade geht das nicht. Versuch es gleich nochmal.") from None
         except FileNotFoundError:
             raise _UnreadableAudio(500, "ffmpeg fehlt auf dem Server: so lassen sich nur mp3, wav und ogg hochladen") from None
         except subprocess.TimeoutExpired:
@@ -4211,7 +4219,9 @@ def _convert_to_mp3(path):
         if code != 0 or size == 0:
             print(f"[upload] not converted ({ext}): {err.decode('utf-8', 'replace')[:300]}", flush=True)
             raise _UnreadableAudio(415, "Diese Aufnahme lässt sich nicht lesen. Ist es wirklich eine Tonaufnahme?")
-        if size > RECORDING_BYTES_PER_S * RECORDING_MAX_S + 8192:
+        if size < RECORDING_MIN_BYTES:
+            raise _UnreadableAudio(415, "In dieser Aufnahme ist kein Ton.")
+        if size > RECORDING_MAX_BYTES:
             raise _UnreadableAudio(413, f"Die Aufnahme ist zu lang (höchstens {RECORDING_MAX_S // 60} Minuten).")
         return out
     except BaseException:
@@ -4412,6 +4422,10 @@ async def api_upload_sound(request):
     except OSError:
         _remove_quiet(tmp)
         return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
+    except Exception as e:                  # FUNK-149: whatever else, the upload is not left in staging
+        _remove_quiet(tmp)
+        print(f"[upload] sound not prepared: {e!r}", flush=True)
+        return web.json_response({"error": "Die Datei konnte nicht verarbeitet werden. Versuch es gleich nochmal."}, status=500)
     try:
         os.makedirs(SOUNDS_DIR, exist_ok=True)
         name = _publish_new(src, SOUNDS_DIR, want, SOUND_DIRS)

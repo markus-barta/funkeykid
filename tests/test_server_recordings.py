@@ -132,7 +132,7 @@ def test_the_demuxer_comes_from_the_ending(data, monkeypatch):
     def run(argv, timeout):
         calls.append(argv)
         with open(argv[-1], "wb") as f:
-            f.write(b"ID3-converted")
+            f.write(b"ID3" + b"\0" * 4000)                # an mp3 of a real recording's size
         return 0, b""
     monkeypatch.setattr(server, "_run_ffmpeg", run)
     for ext, demux in (("m4a", "mov"), ("aac", "aac"), ("webm", "matroska"), ("opus", "ogg")):
@@ -220,7 +220,7 @@ def test_a_hanging_ffmpeg_is_killed():
 def test_a_storage_error_after_converting_leaves_nothing(data, monkeypatch):
     def run(argv, timeout):
         with open(argv[-1], "wb") as f:
-            f.write(b"ID3-converted")
+            f.write(b"ID3" + b"\0" * 4000)                # an mp3 of a real recording's size
         return 0, b""
     monkeypatch.setattr(server, "_run_ffmpeg", run)
     real = os.path.getsize
@@ -241,3 +241,71 @@ def test_only_two_conversions_run_at_once(data, monkeypatch):
     monkeypatch.setattr(server._convert_slots, "acquire", lambda timeout=None: real(timeout=0.05))
     status, out = upload("Oma.m4a", b"whatever")
     assert status == 503 and "gleich nochmal" in out["error"] and leftovers(data) == []
+
+
+@needs_ffmpeg
+def test_squeezed_timestamps_do_not_get_round_the_length_limit(data, tmp_path):
+    """150 s of sound whose timestamps claim 0.15 s: -t trusts them, -fs and the size check do not (gate round 2)."""
+    out = tmp_path / "squeezed.webm"
+    subprocess.run([FFMPEG, "-nostdin", "-loglevel", "quiet", "-f", "lavfi", "-i", "sine=frequency=330:duration=150",
+                    "-af", "asetpts=PTS/1000", "-c:a", "libopus", "-f", "webm", str(out)], check=True)
+    status, body = upload("Oma.webm", out.read_bytes())
+    assert status == 413 and leftovers(data) == [] and sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"]
+
+
+def test_a_recording_without_sound_is_refused(data, monkeypatch):
+    calls = []
+
+    def run(argv, timeout):
+        calls.append(argv)
+        with open(argv[-1], "wb") as f:
+            f.write(b"ID3" + b"\0" * 144)          # what ffmpeg writes for a file with no audio packets
+        return 0, b""
+    monkeypatch.setattr(server, "_run_ffmpeg", run)
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 415 and out["error"] == "In dieser Aufnahme ist kein Ton."
+    argv = calls[0]
+    assert argv[argv.index("-abort_on") + 1] == "empty_output"
+    assert int(argv[argv.index("-fs") + 1]) == server.RECORDING_MAX_BYTES + 1
+    assert leftovers(data) == [] and sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"]
+
+
+def test_no_thread_for_its_output_still_ends_ffmpeg(monkeypatch):
+    started = []
+    real_popen = server.subprocess.Popen
+
+    def popen(*a, **k):
+        p = real_popen(*a, **k)
+        started.append(p)
+        return p
+
+    class NoThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+        def is_alive(self):
+            return False
+    monkeypatch.setattr(server.subprocess, "Popen", popen)
+    monkeypatch.setattr(server.threading, "Thread", NoThread)
+    with pytest.raises(RuntimeError):
+        server._run_ffmpeg([sys.executable, "-c", "import time; time.sleep(30)"], 30)
+    assert started and started[0].returncode is not None and started[0].stderr.closed
+
+
+def test_an_upload_that_cannot_be_converted_now_says_so(data, monkeypatch):
+    def run(argv, timeout):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(server, "_run_ffmpeg", run)
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 503 and leftovers(data) == []
+
+
+def test_any_other_failure_leaves_nothing_in_staging(data, monkeypatch):
+    def broken(tmp, convert):
+        raise ValueError("unexpected")
+    monkeypatch.setattr(server, "_upload_sound_prepare", broken)
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 500 and out["error"].startswith("Die Datei konnte nicht verarbeitet werden") and leftovers(data) == []

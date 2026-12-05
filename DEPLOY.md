@@ -308,13 +308,13 @@ babycam VLC         → (runs as kiosk natively)    → kiosk PipeWire → ALSA 
 - Both streams share the same PipeWire session (kiosk, uid 1001)
 - funkeykid pins sink volume to 100% before every `paplay` call
 - babycam volume controlled independently via VLC telnet (Node-RED MQTT)
-- funkeykid volume controlled via `paplay --volume=N` (per-stream, 0-65536)
+- funkeykid volume controlled via `paplay --volume=N` (per stream; 65536 = 100 %, up to 131072 with a track at 200 %)
 
 ### Volume Stack
 
 ```
 settings.json "volume": 100
-  → pa_vol = int(volume / 100 * 65536)     # 100% = 65536 = 0dB
+  → pa_vol = int(volume / 100 * track_pct / 100 * 65536)   # 100% = 65536 = 0dB; a track goes to 200%
   → pactl set-sink-volume @DEFAULT_SINK@ 100%  # pin sink (prevents drift)
   → paplay --volume=65536 sound.mp3         # per-stream volume
   → PipeWire sink (pinned 100%)

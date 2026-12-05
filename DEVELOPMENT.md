@@ -210,7 +210,7 @@ Every key of the kids' keyboard can do something. The pure logic is in `keymap.p
 
 - **Key id** = the code the keyboard sends: the evdev name without `KEY_`, such as `CUT`, `A`, or `Y` (the German Z). Ctrl, Alt and Meta held at the time are prefixed in a fixed order, as in `CTRL+X`. Shift is not part of the id: Shift + digit stays the favourite shortcut. Ids never depend on the language layout. `keyboard.py` tracks the held modifiers per input node and passes them to `handle_key(key, raw, mods)`.
 - **Storage:** `settings["keymaps"][<profile>][<key id>] = action`, one map per keyboard profile (see below). `PUT /api/settings` never touches `keymaps`, `keyboard_profile` or `keyboard_profiles`.
-- **Resolution:** an entry for the id with modifiers wins; then an entry for the profile key this id belongs to (`also`, see Keyboard profiles); then an entry for the plain key; otherwise the built-in behaviour, unchanged. Built-in: letters, digits, Space = Stopp, + and − = volume, Enter = play again, Tab = favourite, arrows = navigation. Any other key plays a random sound only if "Zufällige Sounds" is on.
+- **Resolution:** an entry for the id with modifiers wins; then an entry for the profile key this id belongs to (`also`, see Keyboard profiles); then an entry for the plain key; otherwise the built-in behaviour, unchanged. Built-in: letters, digits, Space = Stopp, + and − = volume, Enter = play again, Tab = favourite, arrows = navigation. Any other key plays a random sound only if "Zufällige Töne" is on.
 - **Actions:**
   - `letter` (the content of a letter or digit);
   - `sound` (a file from `sounds/` and a volume);
@@ -315,13 +315,12 @@ Response: Binary MP3 audio (application/octet-stream)
 
 ### File Naming
 
-`{letter}_{word}.mp3` — lowercase, umlauts normalized in the letter and the word: ä→ae, ö→oe, ü→ue, ß→ss
+Files generated for letter entries from the editor: `{letter}_{word}_{fx|de|en}.mp3` (pictures `{letter}_{word}.png`); digits and their backgrounds name files their own way, and the older single routes without a requested name use `{word}.mp3` / `{word}.png`. Lowercase, umlauts normalized in the letter and the word: ä→ae, ö→oe, ü→ue, ß→ss; a name already taken gets `-2`, `-3`, … (`_claim_media_name`)
 
 ### Storage
 
-1. Generated → `/data/ai-generated/sounds/{filename}` (preserved forever)
-2. Copied → `/data/sounds/{filename}` (active, used by player)
-3. Archived → `/data/archive/sounds/{filename}` (via archive button)
+1. Generated → staged in `/data/.staging`, normalized there, published to `/data/sounds/{filename}` (active, used by the player); the raw file is linked into `/data/ai-generated/sounds/{filename}`, best effort: if that fails, only the published file is kept — FUNK-73
+2. Archived → `/data/archive/sounds/{filename}` (word menu › „Archivieren (Dateien aufheben)“, or Dateien › Unbenutzt)
 
 ---
 
@@ -333,7 +332,7 @@ Response: Binary MP3 audio (application/octet-stream)
 POST https://openrouter.ai/api/v1/chat/completions
 Header: Authorization: Bearer $OPENROUTER_API_KEY
 Body: {
-  "model": "google/gemini-2.5-flash-image",
+  "model": "google/gemini-3-pro-image-preview",      (default; overridable through `settings.ai_prompts.image_model`, which the page has no field for)
   "messages": [{"role": "user", "content": "Generate a 512x512 image: ..."}]
 }
 Response: JSON with choices[0].message.images[0].image_url.url (base64 data URI)
@@ -391,7 +390,7 @@ Response: {
 }
 ```
 
-Uses OpenRouter (gpt-4.1-nano) with a German-language prompt that:
+Uses OpenRouter (default `openai/gpt-4.1-mini`, settable as „Modell für Wort-Vorschläge“, `suggest_model`) with a German-language prompt that:
 - Targets ages 2-5
 - Requires concrete objects/animals (not abstract concepts)
 - Requires identifiable sounds
@@ -408,10 +407,10 @@ Uses OpenRouter (gpt-4.1-nano) with a German-language prompt that:
 
 ### How It Works
 
-1. User clicks 📦 on an entry in the edit modal
-2. Sound file moved: `/data/sounds/{file}` → `/data/archive/sounds/{file}`
-3. Image file moved: `/data/images/{file}` → `/data/archive/images/{file}`
-4. Entry removed from the letter's entries list
+1. The parent picks „Archivieren (Dateien aufheben)“ in a word's ⋯ menu in the editor (FUNK-72)
+2. Its sound files move: `/data/sounds/{file}` → `/data/archive/sounds/{file}`, unless something else still uses a file (then it stays)
+3. Its picture moves the same way: `/data/images/{file}` → `/data/archive/images/{file}`
+4. The entry is removed from the letter's entries list
 5. Files are preserved forever in archive (never auto-deleted)
 6. Dateien › Archiv plays and shows them; "Zurückholen" puts one back into the library (FUNK-134): under its own name, or under a free one if that is taken
    (a file, a running job). Published first, then taken out of the archive: whatever fails in between, the file is in one of the two places. Not while a set import
@@ -445,7 +444,7 @@ GET  /api/files/usage Returns: {"sounds": {name: [use]}, "images": {name: [use]}
 | Übersicht | What the child played: tiles, 30-day chart, keyboard heat map, top keys, play sessions, CSV export (FUNK-42) |
 | Sets | Set cards (FUNK-81): Aktiv badge, counts, "Aktivieren", a ⋯ menu with Duplizieren / Umbenennen / Exportieren (ZIP) / Löschen (not the last set); "So spielt dieses Set": the track order of the active set with up/down and on/off, numbered by play position; Neues Set and ZIP import in the bar |
 | Tastatur | Key map on the drawn keyboard, keyboard profiles, virtual QWERTZ keyboard for testing |
-| Einstellungen | Five cards (FUNK-82): Tastatur (language, device with refresh, debounce, battery warning), Ton (volume, limit for the keys, random sounds, loudness normalization with target and normalize-all), Pixoo-Anzeige (mode, IP), KI-Anweisungen (sound/picture prompts, suggestion model and prompt), Fortschritt (mastery, reset). Every change saves by itself (autoSave): the page sends only the fields edited on it (`_setDirty`; edits are tracked, not guessed from values), one write at a time, never before the settings were loaded; what a failed save carried stays an edit and is sent again with the next one or by „Nochmal speichern“. Loading is retried until it works (FUNK-108). Another open page reads them again on the SSE event `settings` (FUNK-120) |
+| Einstellungen | Six cards (FUNK-82, FUNK-85): Tastatur (language, device with refresh, debounce, battery warning), Ton (volume, limit for the keys, random sounds, loudness normalization with target and normalize-all), Sprachen & Stimmen (voice and model per language), Pixoo-Anzeige (mode, IP), KI-Anweisungen (sound/picture prompts, suggestion model and prompt), Fortschritt (mastery, reset). For fields handled by `autoSave`: the page sends only the fields edited on it (`_setDirty`; edits are tracked, not guessed from values), one write at a time, never before the settings were loaded; what a failed save carried stays an edit and is sent again with the next one or by „Nochmal speichern“. Loading is retried until it works (FUNK-108). Another open page reads them again on the SSE event `settings` (FUNK-120) |
 | (Buchstaben, Zahlen, Sets, Dateien, Quiz, Tastatur) | A page whose data is not there says „Lade …“ or „Nicht geladen“ with the reason, tries again by itself and makes no claim about the content (FUNK-109): `pageNeed()` says what a page needs (library, quiz, keyboard), `pageWait()` whether it is missing. These loads, and those of files, costs, voices and diagnostics, check deadline, HTTP status and shape (`_getJson(url, check)`, `_okSet`, `_okQuiz`, `_okDrawing`, `_okCosts`), so an error answer never becomes data. Costs are loaded again on a live update or with „Nochmal versuchen“ |
 | Dateien | Töne and Bilder: what uses each file (click opens it), filters Alle, Benutzt and Unbenutzt, search, upload; archive only unused files (FUNK-78) |
 | KI & Dienste | AI log and integration status |
@@ -455,8 +454,8 @@ GET  /api/files/usage Returns: {"sounds": {name: [use]}, "images": {name: [use]}
 The box plays a word (the entry's DE track) or a sound (FX), or either at random ("Gemischt"). The child presses the matching letter.
 - **Right:** the "right" jingle, then the letter's entry (its tracks in the set's order); the Pixoo shows the letter in green.
 - **Wrong:** a soft "wrong" tone and the question again. With "Buchstabe nach einem Fehlversuch" (`hint_letter`, on by default, FUNK-112) the Pixoo shows the sought letter (light blue) instead of "?", so a child who cannot hear it out yet finds the key by its shape. While the question is played again the right letter already counts and every other key is ignored, so hitting all keys does not use up the second try. After `MAX_TRIES` (2) wrong tries the letter is revealed (orange on the Pixoo) and played; then the quiz moves on. First tries ("beim ersten Mal", "gelernt") are never helped ones.
-- **The question stays on the display (FUNK-112):** the scene goes idle 10 s after a message, so an open question is shown again on every repeat, reminder and wrong try, and every `SHOW_AGAIN_SECONDS` (8) otherwise. Showings are numbered; only the latest is renewed, and only while the question is open (`Quiz._open`).
-- **Questions:** a random letter of the active set with an enabled entry that has a word or sound file. Each letter comes once, in random order, before any comes again, and so does each word of a letter (`Quiz._still_to_come`, FUNK-122): over several quizzes, in memory only, counted when the question ended. A new round never starts with the letter that came last if there is another one to ask. Optionally from a chosen subset; only letters of the keyboard language (Ä Ö Ü ß on German keyboards). The Pixoo shows "?", with the entry's picture as a hint if "Hilfe" is on.
+- **The question stays on the display (FUNK-112):** the scene goes idle a while after a message (`idle_timeout_ms`, 15 s by default), so an open question is shown again on every repeat, reminder and wrong try, and every `SHOW_AGAIN_SECONDS` (8) otherwise. Showings are numbered; only the latest is renewed, and only while the question is open (`Quiz._open`).
+- **Questions:** a random letter of the active set with an enabled entry that has a word or sound file. Each letter comes once, in random order, before any comes again, and so does each word of a letter (`Quiz._still_to_come`, FUNK-122): over several quizzes, in memory only, counted when the question ended. A new round never starts with the letter that came last if there is another one to ask. Optionally from a chosen subset; only letters of the keyboard language (Ä Ö Ü ß on German keyboards). The Pixoo shows "?", with the entry's picture as a hint if „Bild auf dem Pixoo“ is on (`hint_image`).
 - **Settings** (`settings["quiz"]`): question type, number of questions (5/10/20/endless), letters, hint picture, hint letter, and a reminder that repeats the question after 10/20/30 s without an answer (at most twice per question; a hard time limit would only punish toddlers).
 - **End:** after its questions, on Stop, or after 5 minutes without a key press. A finished session with at least one answer is recorded in `settings["quiz_history"]` (last 20): counts, letters that needed retries ("schwer"), how it ended.
 - **Keys while a quiz runs:** letter keys and key-map letter actions answer, Enter (and the "replay" function) repeats the question, Space stops the sound, and the volume keys and functions work. Every other key stays silent, so nothing plays over the question; so does a `stand_in` press (the scissors key without an assignment is no answer "X", FUNK-107). The key-map function `quiz` ("Quiz starten/stoppen") starts the quiz with the saved settings, or stops it. Test-keyboard presses answer like real ones, but only real ones count for the progress (FUNK-40).
@@ -535,7 +534,7 @@ The page has one design system: CSS tokens (`--ui-*`) and `ui-` classes in the `
 
 ### Phone layout (FUNK-68)
 
-The page fits a 360 px screen: nothing is wider than the viewport (checked headless at 360, 390 and 768 px on every tab and with the editors open). The navbar wraps, the status group goes below the set selector. The tab bar is a row of `role="tab"` buttons that scrolls sideways (`.fk-tabs`): it is centred when it fits, starts at the first tab when it does not, and scrolls the active tab into view. The drawn keyboard scrolls inside its own box. Keyboard hints (`Esc`) are hidden below 640 px (`.kbd.fk-wide-only`: DaisyUI's `.kbd` display beats Tailwind's `hidden`). Don't hide overflow on `html`/`body`: it would clip content instead of fixing it.
+The page fits a 360 px screen: nothing is wider than the viewport (checked headless at 360, 390 and 768 px on every tab and with the editors open). Since FUNK-72 the sections are in a sidebar on wide screens and in a bottom bar on phones (Buchstaben, Zahlen, Übersicht, KI, Mehr); see § App shell. (The `.fk-navbar`, `.fk-tabs` and `.kbd.fk-wide-only` rules left in the stylesheet belong to the old tab bar and its keyboard hints; no element uses them.) The drawn keyboard scrolls inside its own box. Don't hide overflow on `html`/`body`: it would clip content instead of fixing it.
 
 **Tastatur page (FUNK-133).** Order of the page: picture, panel of the chosen key, legend and lists; from 1316 px the panel stands beside the picture. A chosen key and its panel come
 into view (`kbReveal`: tap, "Bearbeiten", suggestion; a press in learn mode, unless it is a test key, a quiz runs or a field has the focus); nothing moves when both are. The picture is at least 560 px wide and scrolls sideways
@@ -668,7 +667,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 
 ### KI & Dienste: spending by period and a log that survives restarts (FUNK-90)
 
-- **OpenRouter** (`_openrouter_view`, from `GET /api/v1/key`):
+- **OpenRouter** (`_openrouter_view`, from `GET /api/v1/auth/key`):
   - `usage` is the key's **all-time** spend. A key `limit` applies per `limit_reset` period (daily / weekly / monthly in UTC, the week Monday–Sunday) or for ever (`null`), and `limit_remaining` belongs to that period.
   - The card therefore shows what is used against the limit as `limit - limit_remaining`, which is OpenRouter's own count and includes BYOK spend when `include_byok_in_limit` is set. Without `limit_remaining` it uses `usage_<period>` (all-time `usage` for a lifetime limit), plus `byok_usage_<period>` when BYOK counts. Today / week / month / all-time spend are on one line.
   - Before this, it showed "$622.96 verwendet von $100.00".
@@ -836,7 +835,7 @@ The Dockerfile includes bluez + Pillow. After image pull, these are baked in. Ma
 - Renders: bg image + letter (top-left, big font) + word (bottom-center on 50% darkened strip)
 - Bottom 8px of bg image darkened by halving RGB values → readable text on any background
 - Text as the fonts can draw it (PIXD-126): NFC first, then the base letter for anything without a glyph
-- Idle: shows last bg image after 10s
+- Idle: shows the last bg image after `idle_timeout_ms` (device setting, 15 s by default; 10 s if it is not set)
 - Hot-reloads on file change (ScenesWatcher)
 
 Its `name` stays `funkeykid`, because the device's saved settings hang on it. It may import only Node built-ins and pixdcon's two documented modules (`tests/test_scene.py` checks both). Deployment: DEPLOY.md § The Pixoo scene.
@@ -904,7 +903,7 @@ Four arrow keys provide sequential navigation through all sounds:
 | DOWN | Jump to next letter's first entry (A→B→C→...→Z→A) | Yes |
 | UP | Jump to previous letter's first entry (Z→Y→...→A→Z) | Yes |
 
-- They go on from the word played last, however it was played; after a start or a set switch RIGHT and DOWN begin at the first word, LEFT at the last word and UP at the last letter (FUNK-116)
+- They go on from the word played last, however it was played, also after a restart (the place is kept in `/data/place.json`, FUNK-139); after a set switch, or with no kept place, RIGHT and DOWN begin at the first word, LEFT at the last word and UP at the last letter (FUNK-116)
 - Arrow keys bypass debounce for responsive rapid navigation
 - All four directions wrap around — a child can hold RIGHT forever
 
@@ -923,8 +922,8 @@ Rejected AI word suggestions are blacklisted per letter:
 
 ## KI-Log (v2.3.5+)
 
-Debug tab showing all AI requests and responses:
-- Circular buffer of last 50 entries
+The log in the "KI & Dienste" tab shows the AI requests and their answers (a translation that leaves the text unchanged writes no entry; its cost is still counted):
+- The newest 200 entries (`AI_LOG_MAX`), kept in `/data/ai-log.jsonl` across restarts (FUNK-90)
 - Real-time updates via SSE `ai_log` event
 - Each entry: action, model, prompt (truncated), response, status badge
 - Expandable details per entry
@@ -933,11 +932,11 @@ Debug tab showing all AI requests and responses:
 
 ## Configurable AI Models & Prompts (v2.3.4+)
 
-Under Settings → KI-Generierung:
-- **Sound-Prompt**: Template with `{word}` placeholder
-- **Bild-Prompt**: Template with `{description}` placeholder
-- **Wort-Vorschlag-Prompt**: Template with `{letter}` and `{excluded}` placeholders
-- **Vorschlag-Modell**: Dropdown with free/cheap/frontier models (Nemotron, GPT-4.1/5, Claude, Gemini)
+Under Einstellungen → KI-Anweisungen:
+- **Geräusch**: template with the `{word}` placeholder
+- **Bild**: template with the `{description}` placeholder
+- **Modell für Wort-Vorschläge**: dropdown with free/cheap/frontier models
+- **Wort-Vorschlag**: template with the `{letter}` and `{excluded}` placeholders
 
 ---
 
@@ -1035,11 +1034,13 @@ is for whoever wrote the request. The page never compares with a sentence: what 
 | GET | `/api/files/usage` | What uses each sound and picture: letter entries, digits, key maps (FUNK-78) |
 | GET/PUT | `/api/blacklist/{letter}` | Get blacklisted words / reject (`add`) or allow (`remove`) one |
 | GET | `/api/jobs` | List generation jobs |
-| GET | `/api/ai-log` | AI request/response log (last 50) |
+| GET | `/api/ai-log` | AI request/response log (newest 200, kept across restarts) |
 | GET | `/api/favorites` | `{boot, rev, favorites: [{set, letter, id}]}` |
 | PUT | `/api/sets/{id}/favorites` | `{letter, id, on, op?, undo?}`: a word becomes a favorite of its set, or is none any more → `{changed, boot, rev, favorites}` |
-| GET/POST | `/api/sounds` | List/upload sounds |
-| GET/POST | `/api/images` | List/upload images |
+| GET | `/api/sounds` | List sounds |
+| POST | `/api/sounds/upload` | Upload a sound (staged, normalized, published under a free name; FUNK-73) |
+| GET | `/api/images` | List images |
+| POST | `/api/images/upload` | Upload a picture (staged, published under a free name; FUNK-73) |
 | GET | `/ai/{path}` | Serve ai-generated files |
 | GET | `/sounds/{file}` | Serve sound file |
 | GET | `/images/{file}` | Serve image file |
@@ -1077,6 +1078,8 @@ is for whoever wrote the request. The page never compares with a sentence: what 
   }
 }
 ```
+
+The entries above are the legacy shape that the shipped default `settings.json` still has. When the settings load, every entry gets an `id` (FUNK-72) and a `tracks` dict (`_normalize_tracks`: a letter's legacy `sound` becomes `tracks.FX`, a digit's `tracks.DE`, each `{file, enabled, prompt, volume}`); a save writes that shape back. See § Multi-track audio model.
 
 ### Key Concepts
 
@@ -1182,8 +1185,8 @@ Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s 
 
 **Wiring:**
 
-- SFX + TTS workers (`_gen_sound_worker`, `_gen_tts_worker`) route their output through `normalize_mp3(ai_path, sounds_path)`. Originals stay in `/data/ai-generated/sounds`.
-- Upload endpoint (`POST /api/sounds/upload`) writes to `ai-generated/sounds` first, then `normalize_mp3` into `/data/sounds`.
+- SFX + TTS workers (`_gen_sound_worker`, `_gen_tts_worker`) store their output with `_store_generated_sound`: the raw file is staged in `/data/.staging`, normalized there (`_normalize_staged`), published to `/data/sounds`, and the raw file is linked into `/data/ai-generated/sounds` (best effort; FUNK-73).
+- Upload endpoint (`POST /api/sounds/upload`): staged and normalized the same way, then published under a free name.
 - `gen_jobs[job_id].normalized` boolean reflects whether the normalization actually ran (vs. fallback copy).
 
 **Settings:**
@@ -1194,9 +1197,9 @@ Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s 
 **Batch endpoint** — `POST /api/sounds/normalize-all`:
 
 - Iterates `/data/sounds/*.mp3` in a daemon thread.
-- First time a file is processed, the raw clip is backed up to `ai-generated/sounds/<name>_original.mp3` and a `<name>_normalized.marker` file is written. Subsequent runs skip files with a marker (idempotent).
-- Streams `normalize_progress` SSE events (`{file, index, total, status: start|done|skipped|error}`) and a final `{status: complete, total, done, skipped, failed}`.
-- The **"Bestehende Library normalisieren"** button in Settings triggers this; UI shows live progress from the SSE stream.
+- First time a file is processed, the raw clip is backed up to `ai-generated/sounds/<name>_original.mp3` (copied in `/data/.staging`, checked byte for byte, hard-linked into place) and a `<name>_normalized.marker` file is written. Subsequent runs skip files with a marker (idempotent). A sound without a complete backup, or one that changed meanwhile, stays as it is (FUNK-145).
+- Streams `normalize_progress` SSE events (`{file, index, total, status: start|done|skipped|error, error?}`) and a final `{status: complete, total, done, skipped, failed, errors}` (`errors`: the first three reasons, German).
+- The **„Alle vorhandenen Töne angleichen“** button in Einstellungen › Ton triggers this; the page shows live progress from the SSE stream and names the first reason in its end message.
 
 ---
 

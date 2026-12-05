@@ -25,7 +25,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 
 ### Multi-track audio model (v3.0.0)
 - Each entry carries a `tracks` dict keyed by kind: `FX` (sound effect), `DE` (German TTS), `EN` (English TTS). Extensible later.
-- Each set defines its own **playback order + per-kind enable** (Wiedergabe-Reihenfolge in the Sets tab) — e.g. "play FX then DE, skip EN".
+- Each set defines its own **playback order + per-kind enable** ("So spielt dieses Set" in the Sets tab) — e.g. "play FX then DE, skip EN".
 - **Per-track volume** (0–200 %) trims quiet clips up and loud clips down independently of the global volume.
 - Tracks are played back-to-back with a short gap. Any new keypress aborts the running sequence instantly.
 
@@ -40,20 +40,19 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 - **Akku-Warnung ab** (battery-low threshold, default 20 %, 0 = off) in Settings, because rechargeable NiMH cells report low levels early.
 
 ### AI content generation
-- **ElevenLabs** for FX (`sound-generation`) and TTS (`text-to-speech` with `eleven_multilingual_v2`, separate voices per language).
+- **ElevenLabs** for FX (`sound-generation`) and TTS (`text-to-speech`; voice and model per language, default model `eleven_v4`; Einstellungen › Sprachen & Stimmen).
 - **OpenRouter** for images (default `google/gemini-3-pro-image-preview`, Pixar-style prompt baked in, Pillow-resized to 64×64) and for word suggestion.
 - **Unified `/api/generate/track` endpoint** — FX / DE / EN dispatch behind one API call; returns a job id; completion streams over SSE.
-- **KI-Vorschlag (word suggestion)** — expandable editable prompt panel. Server substitutes `{letter}` + `{excluded}`, auto-retries up to 3× on blacklist collisions, returns `{word, word_en, sound_description, image_description}`.
-- **Auto-chain on suggest** — one click populates the entry and fires image + FX + DE + EN generations in parallel; the dropdowns and thumbnail fill in as each finishes.
-- **Per-track "Generieren" + auto-play** — clicking Generieren on a single sound track plays the clip once when ready.
+- **Wort vorschlagen (word suggestion)** — expandable editable prompt panel ("Anweisung für Vorschläge"). Server substitutes `{letter}` + `{excluded}`, tries up to three times in all on blacklist collisions, returns `{word, word_en, sound_description, image_description}`.
+- **Auto-chain on suggest** — "Übernehmen" adds the suggested word and starts the picture plus every sound the set plays (EN only with an English word) in parallel; each lands on its slot when it is done.
+- **Per-track "Erzeugen" + auto-play** — clicking Erzeugen on a single sound track plays the clip once when ready.
 - **Fehlende Stimmen erzeugen (FUNK-75)** — one button on the Buchstaben tab makes the German voice for every word of the active set that has none. It runs on the server, word by word, with progress, "Anhalten" and a summary.
 
 ### Content editor
-- **Letters tab** — 26-tile grid with first-entry thumbnail + FX/DE/EN presence dots.
-- **Letter modal** — two-pane, responsive card grid; each entry gets image track + three sound tracks with per-track dropdown / prompt / volume / Generieren.
-- **Header nav** — `◀ [A ▼] ▶` plus `Shift+←/→` to walk letters; auto-saves on jump.
+- **Buchstaben tab** — one tile per letter of the alphabet (30 for German: A–Z, Ä, Ö, Ü, ß) with a picture, the words and counts of pictures, sounds and voices.
+- **Editor** (FUNK-72) — a letter strip on top (`Shift+←/→` walks letters), the letter's words, and per word its picture (new, library, upload) and one slot per sound kind with instruction, volume and "Erzeugen".
 - **Zahlen tab (FUNK-76)** — the same tiles and editor as Buchstaben: saves by itself, undo, voice/sound slots with "current vs new", plus a backgrounds strip (switch, remove, library, upload, KI-Hintergrund; the digit shows on an active background, pressing again switches).
-- **Sets tab** — multiple content packs; Aktivieren / Duplizieren / Umbenennen / Löschen; active set exposes its Wiedergabe-Reihenfolge editor (reorder ↑↓ + per-kind toggle, auto-saves).
+- **Sets tab** — multiple content packs; Aktivieren / Duplizieren / Umbenennen / Löschen; the active set shows "So spielt dieses Set" (reorder ↑↓ + per-kind toggle, saves by itself).
 - **Blacklist per letter** — rejected KI suggestions remembered so they don't come back.
 - **Editable AI prompts** — system prompt for word suggestion, sound description template, image style prompt, all in Settings.
 - **Virtual keyboard** — QWERTZ + number row with ⌫ + Ü/Ö/Ä/ß + ↵ Enter + Tab ★ favorite + Space + −/+ volume + ◀▲▼▶ arrows. Clicking any key calls the same handler as the physical keyboard.
@@ -67,9 +66,9 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 - **Docker** image on hsb1 with `host` networking, privileged, volume-mounted `/data`. How hsb1 runs it (compose spec, agenix secrets, keyboard pin) is declared in nixcfg (`hosts/hsb1/docker/compose-spec.nix`). See DEPLOY.md § Production Setup.
 - **GitHub Actions CI → GHCR**: `:<commit-sha>` on every push to `main`; on a release tag, `:<version>` first, then `:latest` (BUILD_SHA + BUILD_TIME baked in). hsb1 runs `:latest` and is rolled with a locked single-service compose roll.
 - **SSE live updates** for keypresses, gen jobs, AI log, normalize progress, volume, favorites, keyboard connection.
-- **Versioning**: INSPR Calendar Versioning 3 (`inspr-calver-3`, `YYMMDDhhmmss.0.0`, UTC), authoritative in `version.json`. It was migrated from legacy 3.2.0 in FUNK-60. A release = `scripts/reserve_version.py` → PR → tag `v<version>` → CI publishes the immutable `:<version>` and `:latest` plus a release-set manifest. The footer renders the version through the shared INSPR Pretty/SemVer renderer, vendored and pinned. See DEPLOY.md § Versioning.
+- **Versioning**: INSPR Calendar Versioning 3 (`inspr-calver-3`, `YYMMDDhhmmss.0.0`, UTC), authoritative in `version.json`. It was migrated from legacy 3.2.0 in FUNK-60. A release = `scripts/release_tickets.py` + `scripts/reserve_version.py --tickets` → PR → tag `v<version>` → CI publishes the immutable `:<version>` and `:latest` plus a release-set manifest. The footer renders the version through the shared INSPR Pretty/SemVer renderer, vendored and pinned. See DEPLOY.md § Versioning.
 - **Cache-Control: no-cache** on `index.html` so clients pick up new builds immediately.
-- **AI log** (rolling last 50) + ElevenLabs / OpenRouter credit checks in the "KI & Dienste" tab.
+- **AI log** (the newest 200 entries, kept in `/data/ai-log.jsonl` across restarts) + ElevenLabs / OpenRouter credit checks in the "KI & Dienste" tab.
 
 ## Keyboard controls
 
@@ -104,7 +103,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 
 Normal path: **release, then roll**. A push to `main` alone does not reach hsb1.
 
-1. Reserve the version: `python3 scripts/reserve_version.py`, which updates `version.json`. Merge it through a PR with green CI.
+1. Freeze the ticket texts and reserve the version: `python3 scripts/release_tickets.py FUNK-n > tickets.json`, then `python3 scripts/reserve_version.py --tickets tickets.json` (updates `version.json` and `release-history/history.json`, writes `release-notes/<version>.json`). Merge it through a PR with green CI. DEPLOY.md § Versioning.
 2. Tag `v<version>` on the merge commit and push the tag. CI publishes `:<version>`, the GitHub release with its manifest, then `:latest`.
 3. Roll **only** funkeykid on hsb1 with the locked compose roll (pull, dry run, `up -d --no-deps funkeykid`).
 4. Verify that `/api/version` and the running digest match the release manifest.

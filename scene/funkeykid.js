@@ -942,8 +942,10 @@ export default {
     const volumeBarActive = this._volumeBar && (now - this._volumeBarAt) < 1500;
 
     const keyboardState = this._keyboardState(now);
-    if (!volumeBarActive && this._keyboardInfo &&
-      ["offline", "searching", "unsafe"].includes(keyboardState)) {
+    // FUNK-103: the not-exclusive warning is never hidden, not even by the volume overlay: while it is
+    // due, every key also reaches the computer. Offline and searching give way to the overlay for its 1.5 s.
+    if (this._keyboardInfo && (keyboardState === "unsafe" ||
+      (!volumeBarActive && ["offline", "searching"].includes(keyboardState)))) {
       return this._renderStart(device, now, keyboardState);
     }
 

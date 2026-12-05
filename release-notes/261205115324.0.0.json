@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261205115324.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-05T11:53:24Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-150",
+      "pill_en": "Polished release",
+      "pill_de": "Aufgeräumte Version",
+      "benefit_en": "Everything shipped in the last days is documented, reviewed once more as a whole, and released as one polished version.",
+      "benefit_de": "Alles, was in den letzten Tagen kam, ist dokumentiert, als Ganzes noch einmal geprüft und als eine aufgeräumte Version veröffentlicht.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

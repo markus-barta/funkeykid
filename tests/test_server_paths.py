@@ -269,7 +269,7 @@ def test_a_full_disk_during_the_normalizers_own_copy_still_publishes_the_upload(
 
     def no_ffmpeg(*a, **k):
         raise FileNotFoundError("ffmpeg")
-    monkeypatch.setattr(server.subprocess, "run", no_ffmpeg)
+    monkeypatch.setattr(server, "_run_ffmpeg", no_ffmpeg)          # FUNK-149: ffmpeg runs through it
     real_copy = server.shutil.copy2
 
     def full(src, dst, *a, **k):                      # the fallback copy into staging hits a full disk

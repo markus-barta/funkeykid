@@ -70,8 +70,13 @@ def recording(tmp_path, ext):
     return out.read_bytes()
 
 
-def is_mp3(data):
-    return data[:3] == b"ID3" or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
+def is_mp3(path):
+    """ffprobe calls it mp3 and ffmpeg decodes all of it without an error."""
+    codec = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
+                            "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout.strip()
+    decoded = subprocess.run([FFMPEG, "-nostdin", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
+                             capture_output=True)
+    return codec == "mp3" and decoded.returncode == 0 and not decoded.stderr
 
 
 @needs_ffmpeg
@@ -80,9 +85,9 @@ def test_a_recording_becomes_a_playable_mp3_under_its_name(data, tmp_path, ext):
     status, out = upload(f"Oma.{ext}", recording(tmp_path, ext))
     assert status == 200, out
     assert out["file"] == "Oma.mp3" and out["normalized"] is False
-    published = (data / "sounds/Oma.mp3").read_bytes()
-    assert is_mp3(published) and len(published) > 1000
-    assert (data / "ai-generated/sounds/Oma.mp3").read_bytes() == published       # the reference is the mp3, not the m4a
+    published = data / "sounds/Oma.mp3"
+    assert is_mp3(published)
+    assert (data / "ai-generated/sounds/Oma.mp3").read_bytes() == published.read_bytes()   # the reference: the mp3, not the m4a
     assert not list((data / "sounds").glob(f"*.{ext}")) and leftovers(data) == []
 
 
@@ -106,7 +111,7 @@ def test_with_gleiche_lautheit_on_the_mp3_is_normalized_and_the_reference_stays_
     status, out = upload("Oma.m4a", recording(tmp_path, "m4a"))
     assert status == 200 and out["normalized"] is True and seen == ["mp3"]
     assert (data / "sounds/Oma.mp3").read_bytes() == b"ID3-normalized"
-    assert is_mp3((data / "ai-generated/sounds/Oma.mp3").read_bytes()) and leftovers(data) == []
+    assert is_mp3(data / "ai-generated/sounds/Oma.mp3") and leftovers(data) == []
 
 
 @needs_ffmpeg
@@ -124,14 +129,12 @@ def test_what_is_no_recording_is_refused_and_leaves_nothing(data, content):
 def test_the_demuxer_comes_from_the_ending(data, monkeypatch):
     calls = []
 
-    def run(argv, **k):
+    def run(argv, timeout):
         calls.append(argv)
-        out = argv[-1]
-        if out.endswith(".mp3"):
-            with open(out, "wb") as f:
-                f.write(b"ID3-converted")
-        return subprocess.CompletedProcess(argv, 0, b"", b"")
-    monkeypatch.setattr(server.subprocess, "run", run)
+        with open(argv[-1], "wb") as f:
+            f.write(b"ID3-converted")
+        return 0, b""
+    monkeypatch.setattr(server, "_run_ffmpeg", run)
     for ext, demux in (("m4a", "mov"), ("aac", "aac"), ("webm", "matroska"), ("opus", "ogg")):
         status, out = upload(f"x.{ext}", b"whatever")
         assert status == 200
@@ -141,9 +144,9 @@ def test_the_demuxer_comes_from_the_ending(data, monkeypatch):
 
 
 def test_without_ffmpeg_a_recording_is_refused_but_an_mp3_still_works(data, monkeypatch):
-    def run(argv, **k):
+    def run(argv, timeout):
         raise FileNotFoundError("ffmpeg")
-    monkeypatch.setattr(server.subprocess, "run", run)
+    monkeypatch.setattr(server, "_run_ffmpeg", run)
     status, out = upload("Oma.m4a", b"whatever")
     assert status == 500 and out["error"].startswith("ffmpeg fehlt auf dem Server")
     assert sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"] and leftovers(data) == []
@@ -152,9 +155,9 @@ def test_without_ffmpeg_a_recording_is_refused_but_an_mp3_still_works(data, monk
 
 
 def test_a_conversion_that_takes_too_long_is_refused(data, monkeypatch):
-    def run(argv, **k):
-        raise subprocess.TimeoutExpired(argv, 120)
-    monkeypatch.setattr(server.subprocess, "run", run)
+    def run(argv, timeout):
+        raise subprocess.TimeoutExpired(argv, timeout)
+    monkeypatch.setattr(server, "_run_ffmpeg", run)
     status, out = upload("Oma.webm", b"whatever")
     assert status == 415 and "zu lange" in out["error"] and leftovers(data) == []
 
@@ -168,10 +171,10 @@ def test_the_loudness_step_reads_with_the_demuxer_of_the_ending(monkeypatch, tmp
     calls = []
     monkeypatch.setattr(server, "_normalize_enabled", lambda: True)
 
-    def run(argv, **k):
+    def run(argv, timeout):
         calls.append(argv)
-        return subprocess.CompletedProcess(argv, 0, b"", b"")
-    monkeypatch.setattr(server.subprocess, "run", run)
+        return 0, b""
+    monkeypatch.setattr(server, "_run_ffmpeg", run)
     for ext in ("mp3", "wav", "ogg"):
         server.normalize_mp3(str(tmp_path / f"in.{ext}"), str(tmp_path / "out.mp3"))
         argv = calls[-1]
@@ -188,3 +191,53 @@ def test_every_sound_upload_field_on_the_page_takes_the_servers_types():
     assert page.count(".mp3,.wav") == 1                             # the shared list only: no field has its own
     listed = re.search(r"soundAccept: '([^']+)'", page).group(1).split(",")
     assert listed == ["." + e for e in server.UPLOAD_EXTS["sound"] + server.UPLOAD_CONVERT["sound"]]
+
+
+@needs_ffmpeg
+def test_a_recording_that_is_too_long_is_refused(data, tmp_path):
+    """A small Opus file can decode to hours: at most RECORDING_MAX_S + 1 s are decoded and written."""
+    out = tmp_path / "long.opus"
+    subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                    "-t", str(server.RECORDING_MAX_S + 30), "-c:a", "libopus", "-b:a", "6k", "-f", "ogg", str(out)], check=True)
+    status, body = upload("Oma.opus", out.read_bytes())
+    assert status == 413 and body["error"] == "Die Aufnahme ist zu lang (höchstens 2 Minuten)."
+    assert sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"] and leftovers(data) == []
+
+
+def test_ffmpegs_error_output_is_kept_short():
+    code, err = server._run_ffmpeg([sys.executable, "-c", "import sys; sys.stderr.write('x' * 5_000_000); sys.exit(3)"], 30)
+    assert code == 3 and err == b"x" * server.FFMPEG_ERR_KEEP
+
+
+def test_a_hanging_ffmpeg_is_killed():
+    import time
+    t = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        server._run_ffmpeg([sys.executable, "-c", "import time; time.sleep(30)"], 0.3)
+    assert time.monotonic() - t < 10
+
+
+def test_a_storage_error_after_converting_leaves_nothing(data, monkeypatch):
+    def run(argv, timeout):
+        with open(argv[-1], "wb") as f:
+            f.write(b"ID3-converted")
+        return 0, b""
+    monkeypatch.setattr(server, "_run_ffmpeg", run)
+    real = os.path.getsize
+
+    def getsize(p):
+        if ".staging" in str(p) and str(p).endswith(".mp3"):
+            raise OSError(5, "Input/output error")
+        return real(p)
+    monkeypatch.setattr(server.os.path, "getsize", getsize)
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 507 and leftovers(data) == [] and sorted(os.listdir(data / "sounds")) == ["b_ball.mp3"]
+
+
+def test_only_two_conversions_run_at_once(data, monkeypatch):
+    monkeypatch.setattr(server, "_convert_slots", server.threading.BoundedSemaphore(2))
+    assert server._convert_slots.acquire() and server._convert_slots.acquire()
+    real = server._convert_slots.acquire
+    monkeypatch.setattr(server._convert_slots, "acquire", lambda timeout=None: real(timeout=0.05))
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 503 and "gleich nochmal" in out["error"] and leftovers(data) == []

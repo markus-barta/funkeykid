@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261205081901.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-05T08:19:01Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-146",
+      "pill_en": "No endless spinner",
+      "pill_de": "Kein ewiges Warten",
+      "benefit_en": "An image generation that cannot start now shows an error instead of waiting forever.",
+      "benefit_de": "Eine Bilderzeugung, die nicht starten kann, zeigt jetzt einen Fehler statt endlos zu warten.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

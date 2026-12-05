@@ -5802,18 +5802,76 @@ def _provider_error(provider, exc):
     return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, str(exc)[:300]
 
 
-def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
-    """Mark a generation job failed with the parent-facing reason, and log the provider's words."""
-    msg, code, detail = _provider_error(provider, exc)
-    gen_jobs[job_id].update({"status": "error", "error": msg, "error_code": code,
+JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Schreibrechte?). Versuch es gleich nochmal."
+
+
+def _job_prep_failed(job_id, exc, action, model, prompt):
+    """FUNK-146: a job that failed before its provider was asked: nothing was sent, nothing is paid."""
+    detail = f"{type(exc).__name__}: {exc}"[:300]
+    gen_jobs[job_id].update({"status": "error", "error": JOB_NOT_PREPARED, "error_code": None,
                              "error_detail": detail, "finished": time.time()})
-    _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
+    _diag(f"[gen] {job_id}: not prepared: {detail}")
+    try:
+        _ai_log_entry(action, model, prompt, f"nicht gesendet: {detail}", "error")
+    except Exception as e:
+        _diag(f"[gen] {job_id}: not logged: {e!r}")
+
+
+def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
+    """Mark a generation job failed with the parent-facing reason, and log the provider's words.
+
+    FUNK-146: a job whose file is already made and stored (_done) keeps its result: what fails
+    after that is only its own "ok" log line, and the file is paid and there."""
+    msg, code, detail = _provider_error(provider, exc)
+    job = gen_jobs[job_id]
+    if job.get("_done"):
+        _diag(f"[gen] {job_id}: failed after its result, which stays: {exc!r}")
+        return
+    job.update({"status": "error", "error": msg, "error_code": code,
+                "error_detail": detail, "finished": time.time()})
+    try:
+        _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
+    except Exception as e:
+        _diag(f"[gen] {job_id}: failure not logged: {e!r}")
+
+
+JOB_BROKE_OFF = "Ist abgebrochen. Versuch es gleich nochmal."
+
+
+def _diag(msg):
+    """A diagnostic line, best effort: a closed or full output never stops what it is about (FUNK-146)."""
+    try:
+        print(msg, flush=True)
+    except Exception:
+        pass
+
+
+def _job_run(job_id, worker, *args):
+    """A job's thread (FUNK-146): whatever escapes the worker ends the job as failed (unless it
+    already has a result), and a job whose end was not handed on yet is handed on once here
+    (_job_finished), so no job stays "generating" for good and nothing waits for it forever."""
+    why = None
+    try:
+        worker(job_id, *args)
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}"[:300]
+        _diag(f"[gen] {job_id}: worker broke off: {e!r}")
+    job = gen_jobs.get(job_id)
+    if job is None or job.get("_ended"):     # handed on by the worker (this thread): the loop may be finishing it now
+        return
+    if not job.get("_done") and job.get("status") not in ("done", "error"):
+        job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,        # also one that returned
+                    "error_detail": why or "ended without a result", "finished": time.time()})   # without an end
+    try:
+        _job_finished(job_id)
+    except Exception as e:
+        _diag(f"[gen] {job_id}: end not handed on: {e!r}")
 
 
 def _job_start(job_id, worker, *args):
     """Run a registered job in a thread of its own; without one it has failed, and nothing waits for it (FUNK-130)."""
     try:
-        threading.Thread(target=worker, args=(job_id, *args), daemon=True).start()
+        threading.Thread(target=_job_run, args=(job_id, worker, *args), daemon=True).start()
         return True
     except RuntimeError as e:
         gen_jobs[job_id].update({"status": "error", "error": "Konnte nicht starten. Versuch es gleich nochmal.", "error_code": None,
@@ -5863,6 +5921,8 @@ def _job_finished(job_id):
     the event loop (_finalize_job), where every settings write runs: until then it is still
     "generating" and a parent's explicit choice can detach it (FUNK-72). A failed job is announced."""
     job = gen_jobs.get(job_id)
+    if job is not None:
+        job["_ended"] = True                # handed on: _job_run does not do it again (FUNK-146)
     if job is not None and (job.get("_done") or job.get("status") == "done"):
         if _loop is not None:
             _loop.call_soon_threadsafe(_finalize_job, job_id)
@@ -6125,8 +6185,8 @@ async def api_generate_sound(request):
     job_id = f"snd_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    import threading
-    threading.Thread(target=_gen_sound_worker, args=(job_id, word, prompt, duration, filename), daemon=True).start()
+    if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename):     # FUNK-146
+        return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
 
@@ -6136,9 +6196,14 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
-    os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
-    model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
+    try:                                    # FUNK-146: before anything is sent: no call, no cost
+        model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
+        os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
+        os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
+    except Exception as e:
+        _job_prep_failed(job_id, e, "image", model or "openrouter/image", prompt)
+        _job_finished(job_id)
+        return
     _ai_log_entry("image", model, prompt, None, "sending")
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     try:
@@ -6363,8 +6428,8 @@ async def api_generate_tts(request):
     job_id = f"tts_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    import threading
-    threading.Thread(target=_gen_tts_worker, args=(job_id, text, profile, filename), daemon=True).start()
+    if not _job_start(job_id, _gen_tts_worker, text, profile, filename):               # FUNK-146
+        return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
 
@@ -6923,13 +6988,14 @@ async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, ho
                    "status": "queued", "started": time.time(), "batch": run["id"], "text": text,
                    "target": target, **({"hold": True} if hold else {})})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    try:
-        await asyncio.get_running_loop().run_in_executor(None, _gen_tts_worker, job_id, text, profile, filename)
-    except Exception as ex:                 # escaped the worker: the job still ends, so its slot is free again
+    try:                                    # FUNK-146: through the same net as every other job
+        await asyncio.get_running_loop().run_in_executor(None, _job_run, job_id, _gen_tts_worker, text, profile, filename)
+    except Exception as ex:                 # not run at all: the job still ends, so its slot is free again
         job = gen_jobs.get(job_id)
-        if job is not None and job.get("status") not in ("done", "error"):
-            if not job.get("_done"):
-                _job_failed(job_id, "elevenlabs", ex, "tts", f"elevenlabs/tts/{profile['voice_id']}", text)
+        if job is not None and not job.get("_ended"):
+            if not job.get("_done") and job.get("status") not in ("done", "error"):
+                job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,
+                            "error_detail": f"{type(ex).__name__}: {ex}"[:300], "finished": time.time()})
             _job_finished(job_id)           # failed: announced; stored: finalized on the event loop
     # a successful job becomes "done" on the event loop (_finalize_job, scheduled by the worker)
     for _ in range(400):

@@ -219,9 +219,11 @@ def jobs(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_job_target", lambda t, kind: t)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
-    for w in ("_gen_image_worker", "_gen_sound_worker", "_gen_tts_worker"):
-        monkeypatch.setattr(server, w, lambda job_id, *a: started.append(job_id))
-    return started
+    running = threading.Event()             # FUNK-146: a worker that returns without an end has failed;
+    for w in ("_gen_image_worker", "_gen_sound_worker", "_gen_tts_worker"):    # these are still at work
+        monkeypatch.setattr(server, w, lambda job_id, *a: (started.append(job_id), running.wait(10)))
+    yield started
+    running.set()
 
 
 TARGET = {"set_id": "s", "letter": "A", "entry_id": "e12345", "kind": "FX"}

@@ -15,6 +15,7 @@ import queue
 import random
 import shutil
 import signal
+import stat
 import re
 import tempfile
 import threading
@@ -3004,6 +3005,9 @@ async def api_import_set_commit(request):
             raise _BadRequest("resolutions must map file paths to rename, keep or overwrite")
     except ValueError as e:
         return _refused(e)
+    if _normalize_all_lock.locked():          # FUNK-145: an import writes over sounds by name (or takes them away
+        # again) that the batch has read and backed up; the preview stays for a second try
+        return web.json_response({"error": "Die Töne werden gerade angeglichen. Versuch es danach nochmal."}, status=409)
     imp = set_imports.pop(token, None)        # claimed now: a second commit of the same preview finds nothing
     if imp is None:
         return web.json_response({"error": "Diese Vorschau ist abgelaufen oder schon importiert. Ist das Set nicht in der Liste, lade die Datei nochmal hoch."},
@@ -3913,6 +3917,99 @@ async def api_get_sounds(request):
 _normalize_all_lock = threading.Lock()         # one run at a time: two would write the same files
 
 
+def _same_bytes(a, b):
+    """True when both files hold exactly the same bytes."""
+    if os.path.getsize(a) != os.path.getsize(b):
+        return False
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            ca, cb = fa.read(65536), fb.read(65536)
+            if ca != cb:
+                return False
+            if not ca:
+                return True
+
+
+def _file_id(st):
+    """What tells one state of a file from another: the same inode, size and change time."""
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _normalize_backup(src, backup):
+    """FUNK-145: make sure a complete copy of the sound sits under the backup name.
+
+    Returns (reason, None, False) when the sound must stay as it is (reason in German), else
+    (None, identity of the sound the backup was checked against (see _normalize_swap),
+    whether this call made the backup). The sound is looked at under _library_names_lock:
+    a name is only made under it, with the whole file, so a copy still being written is
+    finished first. The backup is copied in the private staging folder, compared byte for
+    byte and only then hard-linked into place, never over a name and never by copying into
+    it, so a copy that breaks off never looks like a backup (where links do not work there is
+    no backup and the sound stays). A backup that is already there counts only when it is a
+    regular file with the same bytes as the sound: without a marker the sound is still the
+    original, so anything else is a broken or foreign copy. A sound that changes while it is
+    read stays as it is."""
+    import shutil
+    changing = "Der Ton wird gerade geändert, Ton unverändert"
+    try:
+        with _library_names_lock:
+            st = os.lstat(src)
+        if not stat.S_ISREG(st.st_mode):
+            return "Kein normaler Ton, Ton unverändert", None, False
+        before = _file_id(st)
+        if os.path.lexists(backup):
+            if not stat.S_ISREG(os.lstat(backup).st_mode):        # a link to the sound itself would "match"
+                return "Die Sicherung ist keine normale Datei, Ton unverändert", None, False
+            if not _same_bytes(src, backup):
+                return "Die Sicherung passt nicht zum Ton, Ton unverändert", None, False
+            return (None, before, False) if _file_id(os.lstat(src)) == before else (changing, None, False)
+    except OSError:
+        return "Die Sicherung lässt sich nicht prüfen, Ton unverändert", None, False
+    part = None
+    try:
+        part = _staging("mp3")
+        shutil.copy2(src, part)
+        if not _same_bytes(src, part):
+            raise OSError("copy differs")
+        if _file_id(os.lstat(src)) != before:
+            return changing, None, False
+        with _library_names_lock:               # a link only: the backup is whole or not there, even
+            os.link(part, backup, follow_symlinks=False)    # if the process ends (no copy into its name)
+        return None, before, True
+    except Exception as e:
+        print(f"[norm] no backup of {src}: {e}", flush=True)
+        return "Keine Sicherung möglich, Ton unverändert", None, False
+    finally:
+        if part:
+            _remove_quiet(part)
+
+
+def _normalize_swap(src, backup, out, ident):
+    """FUNK-145: put the normalized file over the sound, only while the sound is still exactly
+    the one that was backed up. Returns None when done, else the reason (German).
+
+    Every name in the library is made (_publish_exact) or taken away (_archive_one) under
+    _library_names_lock; held here from the last look until the replace, no other writer
+    comes in between: a sound taken away is not brought back, a newer one is not written
+    over, and a copy still being written is finished first and then seen as changed.
+    (A set import writes names its own way: the batch and an import never run together.)"""
+    with _library_names_lock:
+        try:
+            st = os.lstat(src)
+        except FileNotFoundError:
+            return "Der Ton ist inzwischen weg"
+        if not stat.S_ISREG(st.st_mode) or _file_id(st) != ident:
+            return "Der Ton hat sich inzwischen geändert, Ton unverändert"
+        try:
+            whole = stat.S_ISREG(os.lstat(backup).st_mode) and _same_bytes(src, backup)
+        except FileNotFoundError:
+            whole = False
+        if not whole:
+            return "Die Sicherung passt nicht mehr zum Ton, Ton unverändert"
+        os.replace(out, src)
+    return None
+
+
 async def api_normalize_all_state(request):
     return web.json_response({"running": _normalize_all_lock.locked()})
 
@@ -3941,9 +4038,12 @@ async def api_normalize_all_sounds(request):
         return web.json_response({"error": "ffmpeg antwortet nicht"}, status=500)
     if not _normalize_all_lock.acquire(blocking=False):
         return web.json_response({"error": "Das Angleichen läuft schon"}, status=409)
+    if _committing:                           # FUNK-145: the other way round (both checks run without a pause)
+        _normalize_all_lock.release()
+        return web.json_response({"error": "Gerade wird ein Set importiert. Versuch es gleich nochmal."}, status=409)
 
     def _run():
-        summary = {"total": 0, "done": 0, "skipped": 0, "failed": 1}
+        summary = {"total": 0, "done": 0, "skipped": 0, "failed": 1, "errors": ["Das Angleichen ist abgebrochen"]}
         try:
             summary = _normalize_all()
         except Exception as e:
@@ -3954,13 +4054,19 @@ async def api_normalize_all_sounds(request):
         print(f"[norm] batch complete: {summary}", flush=True)
 
     def _normalize_all():
-        import shutil as _sh
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
-        files = sorted(f for f in os.listdir(SOUNDS_DIR) if f.lower().endswith(".mp3"))
+        files = sorted(f for f in os.listdir(SOUNDS_DIR) if f.lower().endswith(".mp3") and not f.startswith("."))
         total = len(files)
         done = 0
         skipped = 0
         failed = 0
+        errors = []                            # FUNK-145: the first few reasons, for the end
+        def fail(i, fname, why):
+            nonlocal failed
+            failed += 1
+            if len(errors) < 3:
+                errors.append(f"{fname}: {why}")
+            sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error", "error": why})
         for i, fname in enumerate(files):
             sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "start"})
             src = os.path.join(SOUNDS_DIR, fname)
@@ -3970,29 +4076,39 @@ async def api_normalize_all_sounds(request):
                 skipped += 1
                 sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "skipped"})
                 continue
-            # One-time backup of the pre-normalization original
-            if not os.path.exists(backup):
-                try: _sh.copy2(src, backup)
-                except Exception: pass
-            tmp = src + ".norm.mp3"
-            ok = normalize_mp3(src, tmp)
-            if ok and os.path.exists(tmp):
-                try:
-                    os.replace(tmp, src)
-                    # leave a marker so we don't re-normalize a normalized file
-                    with open(marker, "w") as m: m.write(str(int(time.time())))
-                    done += 1
-                    sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "done"})
-                except Exception as e:
-                    failed += 1
-                    sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error", "error": "Die angeglichene Datei konnte nicht gespeichert werden"})
-            else:
-                try:
-                    if os.path.exists(tmp): os.remove(tmp)
-                except Exception: pass
-                failed += 1
-                sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "error"})
-        return {"total": total, "done": done, "skipped": skipped, "failed": failed}
+            # FUNK-145: the original is only written over when a complete backup of it is there,
+            # and only while it is still that very file
+            why, ident, made = _normalize_backup(src, backup)
+            if why:
+                fail(i, fname, why)
+                continue
+            out = None
+            try:
+                out = _staging("mp3")
+                ok = normalize_mp3(backup, out)        # from the backup: what was checked is what is normalized
+                if not (ok and os.path.isfile(out) and os.path.getsize(out) > 0):
+                    fail(i, fname, "Angleichen fehlgeschlagen, Ton unverändert")
+                    continue
+                why = _normalize_swap(src, backup, out, ident)
+            except OSError as e:
+                print(f"[norm] {fname} not saved: {e}", flush=True)
+                why = "Die angeglichene Datei konnte nicht gespeichert werden, Ton unverändert"
+            finally:
+                if out:
+                    _remove_quiet(out)                 # gone already when it replaced the sound
+            if why:
+                if made:                               # this run's backup is of a sound that is not there any more
+                    _remove_quiet(backup)
+                fail(i, fname, why)
+                continue
+            try:                                       # so it is not normalized twice
+                with open(marker, "w") as m:
+                    m.write(str(int(time.time())))
+            except OSError as e:                       # next time the backup differs from the sound: it stays
+                print(f"[norm] {fname} normalized, marker not written: {e}", flush=True)
+            done += 1
+            sse_broadcast("normalize_progress", {"file": fname, "index": i, "total": total, "status": "done"})
+        return {"total": total, "done": done, "skipped": skipped, "failed": failed, "errors": errors}
 
     try:
         threading.Thread(target=_run, daemon=True).start()
@@ -4037,12 +4153,22 @@ def _staging(ext):
     return os.path.join(folder, f"{uuid.uuid4().hex}.{ext}")
 
 
+_library_names_lock = threading.Lock()   # FUNK-145: a name of the library is made or taken away, or a sound
+                                          # is written over by the loudness batch: one at a time (see _normalize_swap)
+
+
 def _publish_exact(src, dst):
     """Put a complete file at dst, never over an existing path and never through one.
 
     link() and open(..., "x") fail on any existing name, a dangling symlink included, and
     never follow it. Raises FileExistsError if dst is taken; a failed copy leaves nothing.
+    Under _library_names_lock, a copy included (FUNK-145): nobody writes over a name meanwhile.
     """
+    with _library_names_lock:
+        _publish_exact_now(src, dst)
+
+
+def _publish_exact_now(src, dst):
     try:
         os.link(src, dst, follow_symlinks=False)
         return
@@ -7417,7 +7543,8 @@ def _archive_one(file_type, filename):
         raise _ArchiveError(404, f"Datei nicht gefunden: {filename}")
     try:
         held = _staging(filename.rpartition(".")[2] or "bin")
-        os.rename(src, held)
+        with _library_names_lock:               # FUNK-145: not between the loudness batch's last look and its replace
+            os.rename(src, held)
     except FileNotFoundError:
         raise _ArchiveError(404, f"Datei nicht gefunden: {filename}")
     except OSError:

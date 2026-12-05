@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261205074201.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-05T07:42:01Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-145",
+      "pill_en": "Sounds stay safe",
+      "pill_de": "Töne bleiben sicher",
+      "benefit_en": "If a sound's backup can't be made, 'Gleiche Lautheit für alle' now leaves that sound untouched and says why.",
+      "benefit_de": "Wenn von einem Ton keine Sicherung gemacht werden kann, lässt „Gleiche Lautheit für alle“ ihn jetzt unverändert und sagt warum.",
+      "group": "fixes"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

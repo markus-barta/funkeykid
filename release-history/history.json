@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-02T00:24:08Z",
+  "generated_at": "2026-12-05T07:42:03Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261202002405.0.0.json",
+        "source": "release-notes/261205074201.0.0.json",
+        "snapshot_sha256": "d30ce97721994b36658ca966540d40c5321ea19b7c6a2fdb3efff87fc5d1f135",
+        "captured_at": "2026-12-05T07:42:01Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-145",
+            "pill_en": "Sounds stay safe",
+            "pill_de": "Töne bleiben sicher",
+            "benefit_en": "If a sound's backup can't be made, 'Gleiche Lautheit für alle' now leaves that sound untouched and says why.",
+            "benefit_de": "Wenn von einem Ton keine Sicherung gemacht werden kann, lässt „Gleiche Lautheit für alle“ ihn jetzt unverändert und sagt warum.",
+            "group": "fixes"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Sounds stay safe",
+        "intro": ""
+      },
+      "version": "261205074201.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 80,
+      "state": "reserved",
+      "reserved_at": "2026-12-05T07:42:01Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Sounds stay safe",
+      "tickets": [
+        "FUNK-145"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261202002405.0.0:release-notes/261202002405.0.0.json",
         "snapshot_sha256": "54cd52265990b6c412834b942ef5245ab7c52f9d3cf26c66808c5a639e813beb",
         "captured_at": "2026-12-02T00:24:05Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261202002405.0.0",
-      "tag": "",
+      "tag": "v261202002405.0.0",
       "release_channel": "stable",
       "release_sequence": 79,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-02T00:24:05Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-02T00:25:35Z",
       "published_at": null,
-      "headline": "Mac ZIP import",
+      "headline": "a set packed again on a Mac can be imported",
       "tickets": [
         "FUNK-143"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "fe52917842c4f26afb8e9c11914d60d7fe27fe71",
+          "subject": "FUNK-143: a set that was unpacked and packed again on a Mac can be imported (#87)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-143"
+          ],
+          "at": "2026-12-02T01:25:26+01:00",
+          "group": "fixes",
+          "linked_tickets": [
+            {
+              "key": "FUNK-143",
+              "pill_en": "Mac ZIP import",
+              "pill_de": "Mac-ZIP importieren",
+              "benefit_en": "A set you exported, opened and packed again on the Mac imports instead of being refused",
+              "benefit_de": "Ein exportiertes Set, das am Mac geöffnet und wieder gepackt wurde, lässt sich importieren statt abgelehnt zu werden",
+              "group": "fixes"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "fe52917842c4f26afb8e9c11914d60d7fe27fe71",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/fe52917842c4f26afb8e9c11914d60d7fe27fe71",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -5883,7 +5955,7 @@
     }
   ],
   "pending": {
-    "base_version": "261202002405.0.0",
+    "base_version": "261205074201.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

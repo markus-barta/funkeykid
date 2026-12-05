@@ -7091,7 +7091,8 @@ function funkeykid() {
         if (d.status === 'complete') {
           this._normAllBusy = false;
           this._normAllStatus = '';
-          this.showToast(`Normalisiert: ${d.done} · übersprungen: ${d.skipped} · Fehler: ${d.failed}`, d.failed > 0 ? 'error' : 'success');
+          const why = (d.errors || [])[0];       // FUNK-145: why a sound stayed as it was
+          this.showToast(`Normalisiert: ${d.done} · übersprungen: ${d.skipped} · Fehler: ${d.failed}` + (why ? ` — ${why}` : ''), d.failed > 0 ? 'error' : 'success');
         } else if (d.total) {
           this._normAllBusy = true;            // also when it was started elsewhere: one run at a time
           this._normAllStatus = `${d.index + 1} / ${d.total} — ${d.file || ''}`;

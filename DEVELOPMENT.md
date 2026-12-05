@@ -155,6 +155,9 @@ not logind (sleep/power), not the in-kernel console or SysRq.
 - The host-side udev isolation in nixcfg (`modules/funkeykid.nix`) stays as
   the second layer for the time funkeykid is not running. It must name the
   same device.
+- Tests: `tests/test_keyboard.py` (pure helpers, device switching, status) and
+  `tests/test_keyboard_devices.py` (FUNK-147: `_sync_nodes`, `_run` and
+  `_battery_loop` with a fake evdev, a fake `select()` and a fake clock).
 
 ### Choosing the keyboard
 
@@ -401,7 +404,7 @@ Uses OpenRouter (default `openai/gpt-4.1-mini`, settable as „Modell für Wort-
 
 ## File routes, uploads and archive stay in their folders (FUNK-73)
 
-`/ai/…`, `/sounds/…` and `/images/…` serve a file only if its resolved path is a regular file inside the route's folder (`_safe_file`): aiohttp decodes `%2f` inside a route's parameter, so `..%2f` used to reach any file the process could read, `/proc/self/environ` with the API keys included. Uploads take only the last part of the browser's file name, only the library's extensions (sounds: mp3, wav, ogg; pictures: png, jpg, jpeg, gif) and at most 20 / 10 MB. They are staged in `/data/.staging` (outside every served folder), normalized there, and published with `_publish_exact` / `_publish_new`: a hard link or an exclusive copy, never over an existing name and never through a symlink, under `_library_names_lock` (FUNK-145: the archive takes a name away under it too, and the loudness batch writes over a sound only under it, after checking that the sound is still the file it backed up). The response names the file. Generated sounds and pictures are published the same way. The archive takes only a plain library name, refuses symlinks, takes the file away atomically before archiving it and never overwrites an archived file. Set export only adds regular files inside their folder. Tests: `tests/test_server_paths.py`, which runs the real routes (`server.create_app()`). CI installs aiohttp, so the server tests run there (they were skipped before).
+`/ai/…`, `/sounds/…` and `/images/…` serve a file only if its resolved path is a regular file inside the route's folder (`_safe_file`): aiohttp decodes `%2f` inside a route's parameter, so `..%2f` used to reach any file the process could read, `/proc/self/environ` with the API keys included. Uploads take only the last part of the browser's file name, only the library's extensions (sounds: mp3, wav, ogg; pictures: png, jpg, jpeg, gif) or, for sounds, a recording (m4a, aac, webm, opus) that is turned into an mp3 (FUNK-149, § Normalization), and at most 20 / 10 MB. They are staged in `/data/.staging` (outside every served folder), normalized there, and published with `_publish_exact` / `_publish_new`: a hard link or an exclusive copy, never over an existing name and never through a symlink, under `_library_names_lock` (FUNK-145: the archive takes a name away under it too, and the loudness batch writes over a sound only under it, after checking that the sound is still the file it backed up). The lock is held only for the moment a name appears or goes (FUNK-150: request handlers wait for it on the event loop): a copy that cannot be linked is first made beside the destination as a hidden `.part` file (only where a folder takes no links at all is the copy made under the lock), and the batch compares the bytes before it takes the lock. Uploads are published in the executor, and hidden names are never served. On hsb1 staging and every library folder are on one file system, so publishing is always a link. The response names the file. Generated sounds and pictures are published the same way. The archive takes only a plain library name, refuses symlinks, takes the file away atomically before archiving it and never overwrites an archived file. Set export only adds regular files inside their folder. Tests: `tests/test_server_paths.py`, which runs the real routes (`server.create_app()`). CI installs aiohttp, so the server tests run there (they were skipped before).
 
 ## Archive System
 
@@ -947,6 +950,7 @@ Sound and image generation runs in background threads:
 - SSE `gen_update` events notify UI on status changes (queued → generating → done/error)
 - The activity button (bottom right) shows running, finished and failed jobs (FUNK-72)
 - File lists auto-refresh on completion
+- Every job thread runs through `_job_run` (FUNK-146): whatever escapes a worker ends its job as failed („Ist abgebrochen …“) unless it already has a result, and every job's end is handed on exactly once (`_ended`, set by `_job_finished`). The fill run goes through it too. An image job whose preparation fails (model setting, folders) ends before anything is sent („Konnte nicht vorbereitet werden …“). A stored result stays done even if its own log line fails afterwards.
 
 ---
 
@@ -1186,7 +1190,8 @@ Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s 
 **Wiring:**
 
 - SFX + TTS workers (`_gen_sound_worker`, `_gen_tts_worker`) store their output with `_store_generated_sound`: the raw file is staged in `/data/.staging`, normalized there (`_normalize_staged`), published to `/data/sounds`, and the raw file is linked into `/data/ai-generated/sounds` (best effort; FUNK-73).
-- Upload endpoint (`POST /api/sounds/upload`): staged and normalized the same way, then published under a free name.
+- Upload endpoint (`POST /api/sounds/upload`): staged and normalized the same way, then published under a free name. A recording (m4a, aac, webm, opus) is first turned into an mp3 by `_convert_to_mp3` (FUNK-149) and published with `.mp3`. ffmpeg reads it with the demuxer of its ending (`FFMPEG_DEMUXER`, never one guessed from the content), stops at the first broken frame (`-xerror`) and at most about 2 minutes are written (`-t`, `-fs`); a longer one is refused (413), one without sound too (415), and two conversions run at a time (`_convert_slots`, else 503).
+- ffmpeg runs through `_run_ffmpeg`, which keeps only the first 4 KB of its error output; `normalize_mp3` also reads with the demuxer of the file's ending.
 - `gen_jobs[job_id].normalized` boolean reflects whether the normalization actually ran (vs. fallback copy).
 
 **Settings:**
@@ -1226,3 +1231,4 @@ Rendering lives in **`scene/funkeykid.js`** (see § Pixoo scene):
 - Overlay TTL **1.5 s**; a real letter/image payload cancels it instantly.
 - Renders a **vertical tapered VU-meter**: 10 segments, narrow-green at the bottom → wide-red at the top, with simple 3-row 3D shading (lighter top row, darker bottom row), neutral-gray "VOLUME" label above, `NN%` in neutral gray below.
 - Takes priority over the idle branch so volume changes show even on an otherwise-idle canvas.
+- Never over the not-exclusive warning (FUNK-103): while keys also reach the computer, the start screen's warning shows whatever the volume does. Offline and searching give way to the overlay for its 1.5 s.

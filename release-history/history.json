@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-05T10:24:25Z",
+  "generated_at": "2026-12-05T11:53:27Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261205102423.0.0.json",
+        "source": "release-notes/261205115324.0.0.json",
+        "snapshot_sha256": "9c3ca81830cda2a6781725c6431be8fca96ec70000c14a47728e64484f237d39",
+        "captured_at": "2026-12-05T11:53:24Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-150",
+            "pill_en": "Polished release",
+            "pill_de": "Aufgeräumte Version",
+            "benefit_en": "Everything shipped in the last days is documented, reviewed once more as a whole, and released as one polished version.",
+            "benefit_de": "Alles, was in den letzten Tagen kam, ist dokumentiert, als Ganzes noch einmal geprüft und als eine aufgeräumte Version veröffentlicht.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Polished release",
+        "intro": ""
+      },
+      "version": "261205115324.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 84,
+      "state": "reserved",
+      "reserved_at": "2026-12-05T11:53:24Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Polished release",
+      "tickets": [
+        "FUNK-150"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261205102423.0.0:release-notes/261205102423.0.0.json",
         "snapshot_sha256": "46a170464c69639cef93d562d9f29f85250191ab419d9b331b6d587bc2fcd39e",
         "captured_at": "2026-12-05T10:24:23Z",
         "release_revision": 0,
@@ -31,30 +83,50 @@
         "intro": ""
       },
       "version": "261205102423.0.0",
-      "tag": "",
+      "tag": "v261205102423.0.0",
       "release_channel": "stable",
       "release_sequence": 83,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-05T10:24:23Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-05T10:25:40Z",
       "published_at": null,
-      "headline": "Warning always visible",
+      "headline": "the not-exclusive warning is never hidden by the volume overlay",
       "tickets": [
         "FUNK-103"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "68df7927a5b7544ce508eab0005f9a37e37e070b",
+          "subject": "FUNK-103: the not-exclusive warning on the Pixoo is never hidden by the volume overlay (#93)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-103"
+          ],
+          "at": "2026-12-05T11:25:32+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-103",
+              "pill_en": "Warning always visible",
+              "pill_de": "Warnung immer sichtbar",
+              "benefit_en": "When the keyboard is not exclusive (keys also reach the computer), the Pixoo's warning stays visible even while the volume is changed.",
+              "benefit_de": "Wenn die Tastatur nicht exklusiv ist (Tasten erreichen auch den Rechner), bleibt die Warnung auf dem Pixoo sichtbar, auch während die Lautstärke geändert wird.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "68df7927a5b7544ce508eab0005f9a37e37e070b",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/68df7927a5b7544ce508eab0005f9a37e37e070b",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -6193,7 +6265,7 @@
     }
   ],
   "pending": {
-    "base_version": "261205102423.0.0",
+    "base_version": "261205115324.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

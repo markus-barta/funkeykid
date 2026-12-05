@@ -219,11 +219,22 @@ def jobs(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_job_target", lambda t, kind: t)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
-    running = threading.Event()             # FUNK-146: a worker that returns without an end has failed;
+    running, threads = threading.Event(), []    # FUNK-146: a worker that returns without an end has failed;
     for w in ("_gen_image_worker", "_gen_sound_worker", "_gen_tts_worker"):    # these are still at work
         monkeypatch.setattr(server, w, lambda job_id, *a: (started.append(job_id), running.wait(10)))
+    real_start = server._job_start
+
+    def job_start(job_id, worker, *args):   # FUNK-150: each job's thread, recorded as it is started
+        before = set(threading.enumerate())
+        ok = real_start(job_id, worker, *args)
+        threads.extend(t for t in threading.enumerate() if t not in before and "_job_run" in t.name)
+        return ok
+    monkeypatch.setattr(server, "_job_start", job_start)
     yield started
     running.set()
+    for t in threads:                       # FUNK-150: ended before the patches are undone
+        t.join(5)
+    assert not [t for t in threads if t.is_alive()]
 
 
 TARGET = {"set_id": "s", "letter": "A", "entry_id": "e12345", "kind": "FX"}

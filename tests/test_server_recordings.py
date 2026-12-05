@@ -309,3 +309,102 @@ def test_any_other_failure_leaves_nothing_in_staging(data, monkeypatch):
     monkeypatch.setattr(server, "_upload_sound_prepare", broken)
     status, out = upload("Oma.m4a", b"whatever")
     assert status == 500 and out["error"].startswith("Die Datei konnte nicht verarbeitet werden") and leftovers(data) == []
+
+
+def test_an_upload_that_cannot_even_be_started_leaves_nothing(data, monkeypatch):
+    """FUNK-150: the executor refuses the job (shut down): the staged upload goes, the page hears why."""
+    def submit(fn, *args):
+        raise RuntimeError("cannot schedule new futures after shutdown")
+    monkeypatch.setattr(server, "_submit", submit)
+    status, out = upload("Oma.m4a", b"whatever")
+    assert status == 503 and out["error"] == "Gerade geht das nicht. Versuch es gleich nochmal." and leftovers(data) == []
+
+
+def test_an_upload_is_published_off_the_event_loop(data, monkeypatch):
+    """FUNK-150: where staging and the library are on different file systems publication copies; the loop never waits."""
+    import threading
+    where, claimed = [], []
+    real, real_free = server._publish_exact, server._free_media_name
+
+    def publish_exact(src, dst):
+        if os.path.dirname(dst) in (server.SOUNDS_DIR, server.IMAGES_DIR):
+            where.append(threading.current_thread() is threading.main_thread())
+        return real(src, dst)
+
+    def free(*a, **k):                      # names are claimed on the event loop only (FUNK-150 gate round 2)
+        claimed.append(threading.current_thread() is threading.main_thread())
+        return real_free(*a, **k)
+    monkeypatch.setattr(server, "_publish_exact", publish_exact)
+    monkeypatch.setattr(server, "_free_media_name", free)
+    assert upload("Opa.mp3", b"ID3-mp3")[0] == 200
+
+    async def go():
+        body = (b'--XyZ\r\nContent-Disposition: form-data; name="file"; filename="bild.png"\r\n'
+                b'Content-Type: application/octet-stream\r\n\r\n' + b"png" + b"\r\n--XyZ--\r\n")
+        async with TestClient(TestServer(server.create_app())) as c:
+            r = await c.post("/api/images/upload", data=body, headers={"Content-Type": "multipart/form-data; boundary=XyZ"})
+            return r.status
+    assert asyncio.run(go()) == 200
+    assert where == [False, False] and claimed == [True, True] and leftovers(data) == []
+
+
+def test_an_upload_and_a_generation_never_get_the_same_name(data, monkeypatch):
+    """The upload's name is claimed before its file work starts: a generation that asks meanwhile gets the next."""
+    import threading
+    going, go_on, real = threading.Event(), threading.Event(), server._publish_exact
+
+    def slow(src, dst):
+        if os.path.dirname(dst) == server.SOUNDS_DIR:
+            going.set()
+            go_on.wait(5)
+        return real(src, dst)
+    monkeypatch.setattr(server, "_publish_exact", slow)
+
+    async def go():
+        body = (b'--XyZ\r\nContent-Disposition: form-data; name="file"; filename="Oma.mp3"\r\n'
+                b'Content-Type: application/octet-stream\r\n\r\n' + b"ID3-mp3" + b"\r\n--XyZ--\r\n")
+        async with TestClient(TestServer(server.create_app())) as c:
+            up = asyncio.ensure_future(c.post("/api/sounds/upload", data=body,
+                                               headers={"Content-Type": "multipart/form-data; boundary=XyZ"}))
+            while not going.is_set():
+                await asyncio.sleep(0.01)
+            generated = server._claim_media_name(None, "Oma", "mp3", server.SOUND_DIRS)    # a job asking now
+            go_on.set()
+            r = await up
+            return generated, json.loads(await r.read())
+    generated, out = asyncio.run(go())
+    assert out["file"] == "Oma.mp3" and generated == "Oma-2.mp3"
+
+
+def test_a_failure_after_a_cancelled_publication_is_consumed_and_cleaned(monkeypatch, caplog):
+    """Cancelled while the file work runs: cleanup waits for it, and its later error is read, not left behind."""
+    import gc
+    import logging
+    import threading
+    going, go_on, cleaned = threading.Event(), threading.Event(), threading.Event()
+
+    def publish(name):
+        going.set()
+        go_on.wait(5)
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server, "_claim_media_name", lambda want, stem, ext, folders: want)
+
+    async def go():
+        t = asyncio.ensure_future(server._publish_upload(publish, "Oma.mp3", (), cleaned.set))
+        while not going.is_set():
+            await asyncio.sleep(0.01)
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+        early = cleaned.is_set()                  # not before the running publish has ended
+        go_on.set()
+        for _ in range(300):
+            if cleaned.is_set():
+                break
+            await asyncio.sleep(0.01)
+        return early
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        early = asyncio.run(go())
+        gc.collect()
+    assert not early and cleaned.is_set()
+    assert not [r for r in caplog.records if "never retrieved" in r.getMessage()]

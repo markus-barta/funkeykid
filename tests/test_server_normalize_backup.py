@@ -353,3 +353,73 @@ def test_a_backup_that_changed_before_the_replace_stops_it(lib):
     end = lib.run()
     assert end["errors"] == ["Ball.mp3: Die Sicherung passt nicht mehr zum Ton, Ton unverändert"]
     assert lib.src.read_bytes() == ORIGINAL
+
+
+# ── FUNK-150: _library_names_lock is held only for moments (request handlers wait for it on the event loop) ──
+
+def test_the_bytes_are_compared_outside_the_lock(lib, server, monkeypatch):
+    held, real = [], server._same_bytes
+
+    def same(a, b):
+        held.append(server._library_names_lock.locked())
+        return real(a, b)
+    monkeypatch.setattr(server, "_same_bytes", same)
+    assert lib.run()["done"] == 1 and held and not any(held)
+
+
+def test_a_backup_swapped_for_an_equal_copy_after_the_compare_stops_the_replace(lib, server, monkeypatch, tmp_path):
+    """Same bytes, another file: what was compared is not there any more, so nothing is written over."""
+    calls, real = [], server._same_bytes
+
+    def same(a, b):
+        calls.append(b)
+        ok = real(a, b)
+        if len(calls) == 2:                               # the swap's compare (the first is the backup's own check)
+            twin = tmp_path / "twin.mp3"
+            twin.write_bytes(lib.backup.read_bytes())
+            os.replace(twin, lib.backup)
+        return ok
+    monkeypatch.setattr(server, "_same_bytes", same)
+    end = lib.run()
+    assert end["errors"] == ["Ball.mp3: Die Sicherung passt nicht mehr zum Ton, Ton unverändert"]
+    assert lib.src.read_bytes() == ORIGINAL
+
+
+def test_a_copy_where_links_fail_is_made_outside_the_lock_and_linked_in(server, monkeypatch, tmp_path):
+    src, folder = tmp_path / "staged.mp3", tmp_path / "lib"
+    folder.mkdir()
+    src.write_bytes(b"sound" * 1000)
+    real_link, real_copy, held = os.link, shutil.copyfileobj, []
+
+    def link(a, b, **k):
+        if not str(a).endswith(".part"):
+            raise OSError(18, "Invalid cross-device link")          # staging on another file system
+        return real_link(a, b, **k)
+
+    def copy(fi, fo, *a, **k):
+        held.append(server._library_names_lock.locked())
+        return real_copy(fi, fo, *a, **k)
+    monkeypatch.setattr(server.os, "link", link)
+    monkeypatch.setattr(server.shutil, "copyfileobj", copy)
+    server._publish_exact(str(src), str(folder / "Ball.mp3"))
+    assert (folder / "Ball.mp3").read_bytes() == src.read_bytes() and held == [False]
+    assert sorted(os.listdir(folder)) == ["Ball.mp3"]                 # the hidden copy is gone
+    with pytest.raises(FileExistsError):
+        server._publish_exact(str(src), str(folder / "Ball.mp3"))
+    assert sorted(os.listdir(folder)) == ["Ball.mp3"]
+
+
+def test_where_no_link_works_at_all_the_copy_is_made_under_the_lock(server, monkeypatch, tmp_path):
+    src, folder = tmp_path / "staged.mp3", tmp_path / "lib"
+    folder.mkdir()
+    src.write_bytes(b"sound")
+    held, real_copy = [], shutil.copyfileobj
+    monkeypatch.setattr(server.os, "link", lambda a, b, **k: (_ for _ in ()).throw(OSError(1, "Operation not permitted")))
+
+    def copy(fi, fo, *a, **k):
+        held.append(server._library_names_lock.locked())
+        return real_copy(fi, fo, *a, **k)
+    monkeypatch.setattr(server.shutil, "copyfileobj", copy)
+    server._publish_exact(str(src), str(folder / "Ball.mp3"))
+    assert (folder / "Ball.mp3").read_bytes() == b"sound" and held == [False, True]
+    assert sorted(os.listdir(folder)) == ["Ball.mp3"]

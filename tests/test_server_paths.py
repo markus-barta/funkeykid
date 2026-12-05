@@ -68,6 +68,14 @@ def test_files_are_never_served_from_outside_their_folder(data, raw):
     assert status == 404 and b"CANARY" not in body and body != b"{}"
 
 
+def test_hidden_names_are_never_served(data):
+    """FUNK-150: a hidden .part file being copied into a library folder is not served half-written."""
+    (data / "sounds/.0123abcd.part").write_bytes(b"HALF")
+    (data / "images/.hidden.png").write_bytes(b"HIDDEN")
+    got = run([("GET", "/sounds/.0123abcd.part", {}), ("GET", "/images/.hidden.png", {}), ("GET", "/sounds/b_ball.mp3", {})])
+    assert [g[0] for g in got[:2]] == [404, 404] and got[2] == (200, b"mp3")
+
+
 def test_a_symlink_out_of_the_folder_is_not_followed(data, tmp_path):
     os.symlink(tmp_path / "secret.txt", data / "sounds/link.mp3")
     ((status, body),) = run([("GET", "/sounds/link.mp3", {})])

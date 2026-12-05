@@ -3992,19 +3992,38 @@ def _normalize_swap(src, backup, out, ident):
     _library_names_lock; held here from the last look until the replace, no other writer
     comes in between: a sound taken away is not brought back, a newer one is not written
     over, and a copy still being written is finished first and then seen as changed.
+    The bytes are compared before, outside the lock (FUNK-150: it is held only for moments,
+    request handlers wait for it on the event loop); under it, the sound and the backup must
+    still be the very files that were compared (same inode, size and change time).
     (A set import writes names its own way: the batch and an import never run together.)"""
+    changed = "Der Ton hat sich inzwischen geändert, Ton unverändert"
+    try:
+        st = os.lstat(src)
+    except FileNotFoundError:
+        return "Der Ton ist inzwischen weg"
+    if not stat.S_ISREG(st.st_mode) or _file_id(st) != ident:
+        return changed
+    try:
+        bst = os.lstat(backup)
+        whole = stat.S_ISREG(bst.st_mode) and _same_bytes(src, backup)
+    except FileNotFoundError:
+        if not os.path.lexists(src):
+            return "Der Ton ist inzwischen weg"
+        whole = False
+    if not whole:
+        return "Die Sicherung passt nicht mehr zum Ton, Ton unverändert"
     with _library_names_lock:
         try:
             st = os.lstat(src)
         except FileNotFoundError:
             return "Der Ton ist inzwischen weg"
         if not stat.S_ISREG(st.st_mode) or _file_id(st) != ident:
-            return "Der Ton hat sich inzwischen geändert, Ton unverändert"
+            return changed
         try:
-            whole = stat.S_ISREG(os.lstat(backup).st_mode) and _same_bytes(src, backup)
+            bnow = os.lstat(backup)
         except FileNotFoundError:
-            whole = False
-        if not whole:
+            return "Die Sicherung passt nicht mehr zum Ton, Ton unverändert"
+        if not stat.S_ISREG(bnow.st_mode) or _file_id(bnow) != _file_id(bst):
             return "Die Sicherung passt nicht mehr zum Ton, Ton unverändert"
         os.replace(out, src)
     return None
@@ -4232,6 +4251,50 @@ def _convert_to_mp3(path):
         _convert_slots.release()
 
 
+def _submit(fn, *args):
+    """fn(*args) on the event loop's executor; a future (raises at once if it cannot be submitted)."""
+    return asyncio.get_running_loop().run_in_executor(None, fn, *args)
+
+
+async def _publish_upload(publish, want, folders, cleanup):
+    """FUNK-150: an upload's publication. The name is claimed on the event loop (_claim_media_name keeps names
+    unique only there, against generation jobs too); the file work runs in the executor, so where it has to
+    copy (staging on another file system) the loop does not wait. publish(name) puts the files under that
+    name and raises FileExistsError if another writer took it meanwhile: then the next free name. cleanup()
+    runs once at the end; after a cancelled request once the running publish has ended (the file is then in
+    the library all the same). A publication that cannot be started raises _UnreadableAudio(503)."""
+    stem, _, ext = want.rpartition(".")
+    deferred = False
+    try:
+        for _ in range(8):
+            name = _claim_media_name(want, stem, ext, folders)
+            try:
+                fut = _submit(publish, name)
+            except Exception as e:
+                print(f"[upload] not published: {e!r}", flush=True)
+                raise _UnreadableAudio(503, "Gerade geht das nicht. Versuch es gleich nochmal.") from None
+            try:
+                await asyncio.shield(fut)
+            except asyncio.CancelledError:
+                deferred = True
+
+                def ended(f):
+                    try:
+                        if not f.cancelled() and f.exception() is not None:
+                            print(f"[upload] publication after a cancelled request failed: {f.exception()!r}", flush=True)
+                    finally:
+                        cleanup()
+                fut.add_done_callback(ended)
+                raise
+            except FileExistsError:
+                continue
+            return name
+        raise FileExistsError(want)
+    finally:
+        if not deferred:
+            cleanup()
+
+
 def _upload_sound_prepare(tmp, convert):
     """The upload's files, made off the event loop: (raw, src, normalized). raw = the complete sound to keep as
     the reference (tmp itself, or its mp3), src = the file to publish (raw, or its normalized copy)."""
@@ -4257,28 +4320,26 @@ _library_names_lock = threading.Lock()   # FUNK-145: a name of the library is ma
                                           # is written over by the loudness batch: one at a time (see _normalize_swap)
 
 
-def _publish_exact(src, dst):
-    """Put a complete file at dst, never over an existing path and never through one.
-
-    link() and open(..., "x") fail on any existing name, a dangling symlink included, and
-    never follow it. Raises FileExistsError if dst is taken; a failed copy leaves nothing.
-    Under _library_names_lock, a copy included (FUNK-145): nobody writes over a name meanwhile.
-    """
-    with _library_names_lock:
-        _publish_exact_now(src, dst)
+_LINK_ERRNOS = (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP)
 
 
-def _publish_exact_now(src, dst):
+def _link_or_none(src, dst):
+    """os.link without following links; False where links do not work, FileExistsError if dst is taken."""
     try:
         os.link(src, dst, follow_symlinks=False)
-        return
+        return True
     except FileExistsError:
         raise
     except NotImplementedError:
-        pass
+        return False
     except OSError as e:
-        if e.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+        if e.errno not in _LINK_ERRNOS:
             raise
+        return False
+
+
+def _copy_exclusive(src, dst):
+    """Copy src into a new file dst ("x": never over a name, never through a link); a failed copy leaves nothing."""
     made = False
     try:
         with open(src, "rb") as fi, open(dst, "xb") as fo:
@@ -4288,6 +4349,29 @@ def _publish_exact_now(src, dst):
         if made:
             _remove_quiet(dst)
         raise
+
+
+def _publish_exact(src, dst):
+    """Put a complete file at dst, never over an existing path and never through one.
+
+    link() and open(..., "x") fail on any existing name, a dangling symlink included, and
+    never follow it. Raises FileExistsError if dst is taken; a failed copy leaves nothing.
+    The name appears under _library_names_lock (FUNK-145), which is held only for that moment
+    (FUNK-150: request handlers wait for it on the event loop): where src cannot be linked
+    (another file system), it is first copied to a hidden file beside dst outside the lock and
+    that one is linked in. Only where the folder takes no links at all is the copy made under it.
+    """
+    with _library_names_lock:
+        if _link_or_none(src, dst):
+            return
+    side = os.path.join(os.path.dirname(dst) or ".", f".{uuid.uuid4().hex}.part")
+    _copy_exclusive(src, side)
+    try:
+        with _library_names_lock:
+            if not _link_or_none(side, dst):
+                _copy_exclusive(side, dst)
+    finally:
+        _remove_quiet(side)
 
 
 def _publish_new(src, folder, want, folders):
@@ -4404,7 +4488,12 @@ async def api_upload_sound(request):
     convert = ext.lower() in UPLOAD_CONVERT["sound"]          # FUNK-149: a phone's recording becomes an mp3
     if convert:
         want = stem + ".mp3"
-    fut = asyncio.get_running_loop().run_in_executor(None, _upload_sound_prepare, tmp, convert)
+    try:
+        fut = _submit(_upload_sound_prepare, tmp, convert)
+    except Exception as e:                  # FUNK-150: not even started (no executor): the upload goes
+        _remove_quiet(tmp)
+        print(f"[upload] not started: {e!r}", flush=True)
+        return web.json_response({"error": "Gerade geht das nicht. Versuch es gleich nochmal."}, status=503)
     try:
         raw, src, normed = await asyncio.shield(fut)
     except asyncio.CancelledError:
@@ -4426,19 +4515,24 @@ async def api_upload_sound(request):
         _remove_quiet(tmp)
         print(f"[upload] sound not prepared: {e!r}", flush=True)
         return web.json_response({"error": "Die Datei konnte nicht verarbeitet werden. Versuch es gleich nochmal."}, status=500)
-    try:
+    def publish(name):
         os.makedirs(SOUNDS_DIR, exist_ok=True)
-        name = _publish_new(src, SOUNDS_DIR, want, SOUND_DIRS)
+        _publish_exact(src, os.path.join(SOUNDS_DIR, name))
         try:
             os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
             _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, name))
         except OSError:
             pass
-    except OSError:
-        return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
-    finally:
+
+    def cleanup():
         for p in {tmp, raw, src}:
             _remove_quiet(p)
+    try:
+        name = await _publish_upload(publish, want, SOUND_DIRS, cleanup)
+    except _UnreadableAudio as e:
+        return web.json_response({"error": e.msg}, status=e.status)
+    except OSError:
+        return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
     return web.json_response({"ok": True, "file": name, "normalized": normed})
 
 
@@ -4453,13 +4547,15 @@ async def api_upload_image(request):
     tmp, want, err = await _receive_upload(request, "image")
     if err:
         return err
-    try:
+    def publish(name):
         os.makedirs(IMAGES_DIR, exist_ok=True)
-        name = _publish_new(tmp, IMAGES_DIR, want, IMAGE_DIRS)
+        _publish_exact(tmp, os.path.join(IMAGES_DIR, name))
+    try:
+        name = await _publish_upload(publish, want, IMAGE_DIRS, lambda: _remove_quiet(tmp))
+    except _UnreadableAudio as e:              # not started: the same answer as for a sound
+        return web.json_response({"error": e.msg}, status=e.status)
     except OSError:
         return web.json_response({"error": "Die Datei konnte nicht gespeichert werden (Speicher voll?)"}, status=507)
-    finally:
-        _remove_quiet(tmp)
     return web.json_response({"ok": True, "file": name})
 
 
@@ -5098,6 +5194,8 @@ def _safe_file(folder, name):
     """
     if not isinstance(name, str) or not name or "\x00" in name:
         return None
+    if any(part.startswith(".") for part in name.replace("\\", "/").split("/")):
+        return None                         # FUNK-150: hidden names (a .part being copied, …) are never served
     try:
         base = os.path.realpath(folder)
         path = os.path.realpath(os.path.join(base, name))

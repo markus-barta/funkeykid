@@ -52,7 +52,7 @@ If babycam volume changed: check if Node-RED sent a VLC volume command, not funk
 
 ### Volume +/- keys don't change audible volume much
 
-The +/- keys change the global volume, which scales `paplay --volume` (per stream; 65536 = 100 % = 0 dB, unity gain). The source MP3 files may be mastered quiet (especially ElevenLabs TTS). A quiet clip can be raised up to 200 % with its own track volume in the editor: `pa_vol = volume × track % × 65536`, so up to 131072 (paplay clamps safely). „Gleiche Lautheit“ (Einstellungen › Ton) evens out the clips instead.
+The +/- keys change the global volume, which scales `paplay --volume` (per stream; 65536 = 100 % = 0 dB, unity gain). The source MP3 files may be mastered quiet (especially ElevenLabs TTS). A quiet clip can be raised up to 200 % with its own track volume in the editor: `pa_vol = int(volume / 100 * track_pct / 100 * 65536)`, so up to 131072 (paplay clamps safely). „Gleiche Lautheit“ (Einstellungen › Ton) evens out the clips instead.
 
 ---
 

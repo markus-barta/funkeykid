@@ -43,7 +43,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 - **ElevenLabs** for FX (`sound-generation`) and TTS (`text-to-speech`; voice and model per language, default model `eleven_v4`; Einstellungen › Sprachen & Stimmen).
 - **OpenRouter** for images (default `google/gemini-3-pro-image-preview`, Pixar-style prompt baked in, Pillow-resized to 64×64) and for word suggestion.
 - **Unified `/api/generate/track` endpoint** — FX / DE / EN dispatch behind one API call; returns a job id; completion streams over SSE.
-- **Wort vorschlagen (word suggestion)** — expandable editable prompt panel ("Anweisung für Vorschläge"). Server substitutes `{letter}` + `{excluded}`, auto-retries up to 3× on blacklist collisions, returns `{word, word_en, sound_description, image_description}`.
+- **Wort vorschlagen (word suggestion)** — expandable editable prompt panel ("Anweisung für Vorschläge"). Server substitutes `{letter}` + `{excluded}`, tries up to three times in all on blacklist collisions, returns `{word, word_en, sound_description, image_description}`.
 - **Auto-chain on suggest** — "Übernehmen" adds the suggested word and starts the picture plus every sound the set plays (EN only with an English word) in parallel; each lands on its slot when it is done.
 - **Per-track "Erzeugen" + auto-play** — clicking Erzeugen on a single sound track plays the clip once when ready.
 - **Fehlende Stimmen erzeugen (FUNK-75)** — one button on the Buchstaben tab makes the German voice for every word of the active set that has none. It runs on the server, word by word, with progress, "Anhalten" and a summary.

@@ -315,11 +315,11 @@ Response: Binary MP3 audio (application/octet-stream)
 
 ### File Naming
 
-`{letter}_{word}_{fx|de|en}.mp3` (pictures `{letter}_{word}.png`) — lowercase, umlauts normalized in the letter and the word: ä→ae, ö→oe, ü→ue, ß→ss; a name already taken gets `-2`, `-3`, … (`_claim_media_name`)
+Files generated from the editor: `{letter}_{word}_{fx|de|en}.mp3` (pictures `{letter}_{word}.png`); the older single routes without a requested name use `{word}.mp3` / `{word}.png`. Lowercase, umlauts normalized in the letter and the word: ä→ae, ö→oe, ü→ue, ß→ss; a name already taken gets `-2`, `-3`, … (`_claim_media_name`)
 
 ### Storage
 
-1. Generated → staged in `/data/.staging`, normalized there, published to `/data/sounds/{filename}` (active, used by the player); the raw file is linked into `/data/ai-generated/sounds/{filename}` (kept) — FUNK-73
+1. Generated → staged in `/data/.staging`, normalized there, published to `/data/sounds/{filename}` (active, used by the player); the raw file is linked into `/data/ai-generated/sounds/{filename}`, best effort: if that fails, only the published file is kept — FUNK-73
 2. Archived → `/data/archive/sounds/{filename}` (word menu › „Archivieren (Dateien aufheben)“, or Dateien › Unbenutzt)
 
 ---
@@ -332,7 +332,7 @@ Response: Binary MP3 audio (application/octet-stream)
 POST https://openrouter.ai/api/v1/chat/completions
 Header: Authorization: Bearer $OPENROUTER_API_KEY
 Body: {
-  "model": "google/gemini-3-pro-image-preview",      (default; Einstellungen › KI-Anweisungen can set another, `image_model`)
+  "model": "google/gemini-3-pro-image-preview",      (default; overridable through `settings.ai_prompts.image_model`, which the page has no field for)
   "messages": [{"role": "user", "content": "Generate a 512x512 image: ..."}]
 }
 Response: JSON with choices[0].message.images[0].image_url.url (base64 data URI)
@@ -922,7 +922,7 @@ Rejected AI word suggestions are blacklisted per letter:
 
 ## KI-Log (v2.3.5+)
 
-The log in the "KI & Dienste" tab shows all AI requests and responses:
+The log in the "KI & Dienste" tab shows the AI requests and their answers (a translation that leaves the text unchanged writes no entry; its cost is still counted):
 - The newest 200 entries (`AI_LOG_MAX`), kept in `/data/ai-log.jsonl` across restarts (FUNK-90)
 - Real-time updates via SSE `ai_log` event
 - Each entry: action, model, prompt (truncated), response, status badge
@@ -1185,7 +1185,7 @@ Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s 
 
 **Wiring:**
 
-- SFX + TTS workers (`_gen_sound_worker`, `_gen_tts_worker`) store their output with `_store_generated_sound`: the raw file is staged in `/data/.staging`, normalized there (`_normalize_staged`), published to `/data/sounds`, and the raw file is linked into `/data/ai-generated/sounds` (FUNK-73).
+- SFX + TTS workers (`_gen_sound_worker`, `_gen_tts_worker`) store their output with `_store_generated_sound`: the raw file is staged in `/data/.staging`, normalized there (`_normalize_staged`), published to `/data/sounds`, and the raw file is linked into `/data/ai-generated/sounds` (best effort; FUNK-73).
 - Upload endpoint (`POST /api/sounds/upload`): staged and normalized the same way, then published under a free name.
 - `gen_jobs[job_id].normalized` boolean reflects whether the normalization actually ran (vs. fallback copy).
 

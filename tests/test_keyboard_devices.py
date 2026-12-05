@@ -277,12 +277,12 @@ def test_a_node_that_fails_while_read_is_dropped_and_the_keyboard_comes_back(wor
     with world.changed:                                 # the next read of the node fails and the node is gone
         world.fail_next_read.add(path)
         world.changed.notify_all()
-    rec.until(lambda: rec.connections[-1] == (False, False))
+    rec.until(lambda: rec.connections and rec.connections[-1] == (False, False))
     assert first.failed_read and first.closed and not first.grabbed and not kl.get_status()["connected"]
     assert kl.last_seen_at is not None
     world.nodes = [node(path)]                          # switched on again
     world.poke()
-    rec.until(lambda: rec.connections[-1] == (True, True))
+    rec.until(lambda: rec.connections and rec.connections[-1] == (True, True))
     again = world.device(path)
     assert again is not first and again.grabbed
     world.press(path, 30)
@@ -334,11 +334,12 @@ def test_the_battery_is_read_while_connected_and_the_last_level_is_kept(world, l
     world.battery = [42, OSError("bluetoothctl hangs"), 17]
     world.nodes = [node("/dev/input/event12")]
     kl.start()
+    rec.until(lambda: rec.connections == [(True, True)])
     rec.until(lambda: kl.get_status().get("battery_level") == 17)
     assert kl.last_battery_level == 17
     world.nodes = []                                    # switched off: no level now, the last one is kept
     world.poke()
-    rec.until(lambda: rec.connections[-1] == (False, False))
+    rec.until(lambda: rec.connections and rec.connections[-1] == (False, False))
     status = kl.get_status()
     assert status["battery_level"] is None and status["last_battery_level"] == 17
 

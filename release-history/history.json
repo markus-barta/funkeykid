@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-05T09:58:42Z",
+  "generated_at": "2026-12-05T10:24:25Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261205095839.0.0.json",
+        "source": "release-notes/261205102423.0.0.json",
+        "snapshot_sha256": "46a170464c69639cef93d562d9f29f85250191ab419d9b331b6d587bc2fcd39e",
+        "captured_at": "2026-12-05T10:24:23Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-103",
+            "pill_en": "Warning always visible",
+            "pill_de": "Warnung immer sichtbar",
+            "benefit_en": "When the keyboard is not exclusive (keys also reach the computer), the Pixoo's warning stays visible even while the volume is changed.",
+            "benefit_de": "Wenn die Tastatur nicht exklusiv ist (Tasten erreichen auch den Rechner), bleibt die Warnung auf dem Pixoo sichtbar, auch während die Lautstärke geändert wird.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "Warning always visible",
+        "intro": ""
+      },
+      "version": "261205102423.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 83,
+      "state": "reserved",
+      "reserved_at": "2026-12-05T10:24:23Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "Warning always visible",
+      "tickets": [
+        "FUNK-103"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261205095839.0.0:release-notes/261205095839.0.0.json",
         "snapshot_sha256": "282350fa2bf78a2b75f88f4cad93138813835b2bafbc86cecf50b8bfc5d6a741",
         "captured_at": "2026-12-05T09:58:39Z",
         "release_revision": 0,
@@ -31,30 +83,72 @@
         "intro": ""
       },
       "version": "261205095839.0.0",
-      "tag": "",
+      "tag": "v261205095839.0.0",
       "release_channel": "stable",
       "release_sequence": 82,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-05T09:58:39Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-05T09:59:59Z",
       "published_at": null,
-      "headline": "Phone recordings",
+      "headline": "a voice memo from the phone can become a word's voice",
       "tickets": [
         "FUNK-149"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "2747065e3a9d8cb14e1b977c1bc13649c4ae410c",
+          "subject": "FUNK-149: a voice memo from the phone (.m4a) can become a word's voice (#92)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-149"
+          ],
+          "at": "2026-12-05T10:59:50+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-149",
+              "pill_en": "Phone recordings",
+              "pill_de": "Aufnahmen vom Handy",
+              "benefit_en": "A voice memo recorded on the phone (.m4a, also .aac, .webm, .opus) can be uploaded into a word's voice and is turned into a playable sound.",
+              "benefit_de": "Eine Sprachaufnahme vom Handy (.m4a, auch .aac, .webm, .opus) lässt sich als Stimme eines Worts hochladen und wird zu einem abspielbaren Ton.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "cb9368da54b3eb06be576655f360e8108b4e9b0d",
+          "subject": "FUNK-148: the docs say what the code does (#91)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-148"
+          ],
+          "at": "2026-12-05T10:22:42+01:00",
+          "group": "other"
+        },
+        {
+          "commit": "ab67f1f6989a97bce1ab5fa9f437e565bea81527",
+          "subject": "FUNK-147: tests for the part of keyboard.py that holds the child's keyboard (#90)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-147"
+          ],
+          "at": "2026-12-05T09:47:19+01:00",
+          "group": "other"
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "2747065e3a9d8cb14e1b977c1bc13649c4ae410c",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/2747065e3a9d8cb14e1b977c1bc13649c4ae410c",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -6099,7 +6193,7 @@
     }
   ],
   "pending": {
-    "base_version": "261205095839.0.0",
+    "base_version": "261205102423.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

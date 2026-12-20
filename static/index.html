@@ -530,9 +530,9 @@
     .ui-dlg { width: min(440px, calc(100vw - 32px)); padding: 22px; border-radius: 20px; background: var(--ui-s2); border: 1px solid var(--ui-line2);
       box-shadow: 0 24px 60px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 12px; }
     .ui-dlg form { display: contents; }
-    .ui-dlg h2 { margin: 0; font-size: 17px; font-weight: 750; }
+    .ui-dlg h2 { overflow-wrap:anywhere; margin: 0; font-size: 17px; font-weight: 750; }
     .ui-dlg p { margin: 0; font-size: 13.5px; color: var(--ui-tx2); line-height: 1.5; }
-    .ui-dlg .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+    .ui-dlg .acts { display: flex; flex-wrap:wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }
     .ui-btn-danger { background: var(--ui-err); color: #280509; } .ui-btn-danger:hover { background: #ff7a87; }
     .ui-menu hr { border: 0; border-top: 1px solid var(--ui-line); margin: 5px 4px; }
     .ui-menu a.ui-menu-a { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 10px; border-radius: 9px; font-size: 13.5px; color: inherit; text-decoration: none; }
@@ -2826,10 +2826,10 @@
                     <template x-if="a.active || accOpen[a.id]">
                       <div :class="a.active ? 'ui-acc-body' : 'b'">
                         <p class="ui-acc-idl" x-text="accIdentity(a)"></p>
-                        <div class="ui-acc-state" x-show="a.health.tone!=='ok'" :class="a.health.tone"><span x-html="ui.ic.alert"></span>
+                        <div class="ui-acc-state" x-show="a.health.tone!=='ok' && !(a.active && a.health.tone==='err')" :class="a.health.tone"><span x-html="ui.ic.alert"></span>
                           <span x-text="a.health.text"></span></div>
                         <div class="ui-acc-avail" :class="a.health.tone">
-                          <div><div class="ui-acc-k" x-text="(a.upper?(a.provider==='openrouter' && a.ceiling_usd!=null || a.balance.usd!=null?'Höchstens':'Stand unbekannt'):a.stale?'Letzter Stand':'Verfügbar')+(a.stale?' · veraltet':'')"></div>
+                          <div><div class="ui-acc-k" x-text="accHeadline(a)"></div>
                             <div class="v"><b class="ui-money" :class="{long:accAmount(a).length>9}" x-text="(a.stale?'≈ ':'')+accAmount(a)"></b><span x-text="p==='openrouter'?'USD':a.quota.remaining===1?'Credit':'Credits'"></span></div></div>
                           <p x-text="accExplanation(a)"></p>
                         </div>
@@ -2846,7 +2846,7 @@
                           <template x-for="(d,k) in a.ready" :key="accKinds[k].cls">
                             <li :class="{no:d.ok===false, few:d.few, maybe:d.ok===null}">
                               <span class="ui-kind" :class="accKinds[k].cls" x-html="ui.ic[accKinds[k].icon]"></span>
-                              <div class="m"><b x-text="accKinds[k].label"></b><span x-text="d.ok?accBasis(acc.reach.items.find(i=>i.kind===k),false):d.text"></span><span x-show="d.last_error" x-text="accErrorNote(d)"></span></div>
+                              <div class="m"><b x-text="accKinds[k].label"></b><span x-text="accRowText(k,d)"></span><span x-show="d.last_error" x-text="accErrorNote(d)"></span></div>
                               <div class="r"><b x-text="accCount(d.reach,d.upper,d.stale)"></b><span x-text="accUnit(k,d.reach)"></span></div>
                             </li>
                           </template>
@@ -2854,7 +2854,7 @@
                         <div class="ui-acc-test">
                           <div class="go"><button class="ui-btn sm ui-btn-line" @click="accTest(a)" :disabled="(!accPending[a.id] && !a.available) || !!accBusy">
                             <span x-html="ui.ic.bolt"></span><span x-text="accBusy===a.id+'/test'?'Test läuft …':accPending[a.id]?'Ergebnis erneut abfragen':accMissing[a.id]?'Erneut testen':a.test?'Nochmal testen':'Echt testen'"></span></button>
-                            <p x-text="accPending[a.id]?'Ergebnis unklar. Die Abfrage ist kostenlos.':(accMissing[a.id]?'Kein Ergebnis gefunden. Ein neuer Test ist kostenpflichtig. ':'')+(p==='openrouter'?'Eine kurze Textantwort für etwa 0,00002 USD. Es wird kein Bild gemalt.':'„Hallo.“ und ein kurzes Geräusch kosten etwa 9 bis 16 Credits.')"></p>
+                            <p x-text="accPending[a.id]?'Ergebnis unklar. Die Abfrage ist kostenlos.':(accMissing[a.id]?accMissing[a.id].reason+' Ein neuer Test ist kostenpflichtig. ':'')+(p==='openrouter'?'Eine kurze Textantwort für etwa 0,00002 USD. Es wird kein Bild gemalt.':'„Hallo.“ und ein kurzes Geräusch kosten etwa 9 bis 16 Credits.')"></p>
                           </div>
                           <div aria-live="polite">
                             <p role="status" class="ui-hint" x-show="accBusy===a.id+'/test'"><span class="ui-ring sm"></span> <span x-text="accStep"></span></p>
@@ -3946,10 +3946,10 @@ function funkeykid() {
     files: { kind: 'sounds', use: 'all', q: '', limit: 200, usage: null, usageErr: '', archiveOpen: false, archive: null, archErr: '', archLimit: 100, archBusy: '', confirm: '', manyBusy: '', undo: null },   // FUNK-78
     _fileUsageSeq: 0, _fileUsageBusy: 0,
     dlg: null, _dlgReturn: null,   // FUNK-80
-    vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
+    vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _vpSelection: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
     fileFilters: [{ id: 'all', label: 'Alle' }, { id: 'used', label: 'Benutzt' }, { id: 'unused', label: 'Unbenutzt' }],
     // One queue orders reads, free checks and writes. A dialog never holds it.
-    acc: null, accQ: Promise.resolve(), accPending: {}, accMissing: {}, accLast: null, accStep: '', accNotice: null, accNewest: 0, accBusy: '', accErr: '', accOpen: {}, accMenu: '', accSheet: null, accLater: false, accFlash: '',
+    acc: null, accQ: Promise.resolve(), accPending: {}, accMissing: {}, accLast: null, accStep: '', accNotice: null, accNewest: 0, accBoot: '', accRetry: null, accRetryMs: 400, accBusy: '', accErr: '', accOpen: {}, accMenu: '', accSheet: null, accLater: false, accFlash: '',
     accProviders: FK_PROVIDERS,
     accKinds: {
       image: { cls:'img', icon:'photo', label:'Bilder malen', plural:'Bilder', one:'Bild', sample:'Bildern', digits:3 },
@@ -3963,15 +3963,50 @@ function funkeykid() {
       this.accQ = run.catch(() => { this.accErr = 'Konten konnten nicht geladen werden.'; });
       return run;
     },
+    accAnnounce({rev,boot_id}) {
+      if (boot_id && boot_id!==this.accBoot) {
+        this.accNewest=0;
+        this.accBoot=boot_id;
+      }
+      this.accNewest=Math.max(this.accNewest,rev);
+      if (this.accNotice && (rev>this.accNotice.rev || this.accBoot!==this.acc?.boot_id)) this.accNotice=null;
+      if (this.accBehind()) this.loadAccounts();
+    },
+    accBehind() {
+      return (this.accBoot && this.accBoot!==this.acc?.boot_id) || this.accNewest>(this.acc?.rev||0);
+    },
+    accReconcile() {
+      if (this.accRetry) return;
+      this.accRetry=setTimeout(()=>{
+        this.accRetry=null;
+        this.loadAccounts();
+      },this.accRetryMs);
+      this.accRetryMs=Math.min(10000,this.accRetryMs*2);
+    },
     async accRequest(path='', options={}) {
+      const expectedBoot=this.accBoot;
       const r = await this._call('/api/ai-accounts'+path, options, { ms:path.endsWith('/test')?95000:35000,
         ok:d=>Number.isSafeInteger((d.snapshot||d).rev) && (d.snapshot||d).providers?.openrouter?.accounts });
       if (r.ok) {
         const snap = r.d.snapshot || r.d;
-        if (!this.acc || snap.rev > this.acc.rev || (!path && snap.boot_id!==this.acc.boot_id)) {
-          if (this.acc && snap.boot_id!==this.acc.boot_id) this.accNewest=0;
+        const sameBoot=snap.boot_id===(this.accBoot || this.acc?.boot_id);
+        // SSE may have announced a newer decision before this response arrived.
+        // Leave the last installed selection and its editor gates together.
+        if (sameBoot ? snap.rev<this.accNewest : (this.accBoot!==expectedBoot || !!path)) {
+          this.accReconcile();
+          return {...r,superseded:true};
+        }
+        this.accBoot=snap.boot_id;
+        this.accNewest=Math.max(sameBoot?this.accNewest:0,snap.rev);
+        clearTimeout(this.accRetry);
+        this.accRetry=null;
+        this.accRetryMs=400;
+        if (!this.acc || snap.boot_id!==this.acc.boot_id || snap.rev>this.acc.rev) {
           const binding=this.vpBinding();
           this.acc = snap;
+          for (const [id,missing] of Object.entries(this.accMissing)) {
+            if (!this.accSameTest(id,missing)) delete this.accMissing[id];
+          }
           if (this.vp && binding!==this.vpBinding()) {
             this._vpTok++;
             this.vpStop();
@@ -3983,7 +4018,7 @@ function funkeykid() {
           if (this.accNotice && snap.rev!==this.accNotice.rev) this.accNotice=null;
         }
         this.accErr = '';
-      }
+      } else if (this.accBehind()) this.accReconcile();
       return r;
     },
     loadAccounts(refresh=false) {
@@ -3992,9 +4027,11 @@ function funkeykid() {
         if (refresh) this.accBusy='checking';
         try {
           const r = await this.accRequest();
+          if (r.superseded) return false;
           if (!r.ok) { this.accErr=r.error; return false; }
           if (refresh) for (const a of this.accAll().filter(a=>a.available)) {
             const check = await this.accRequest('/'+a.id+'/refresh', {method:'POST',json:{rev:this.acc.rev}});
+            if (check.superseded) return false;
             if (!check.ok) {
               if (check.status===409) await this.accRequest();
               else this.accErr=check.error;
@@ -4033,13 +4070,32 @@ function funkeykid() {
       return this.accRows(p).filter(a=>!a.active && a.available && Object.values(a.ready).every(d=>d.ok!==false)).sort((a,b)=>(a.health.state==='unknown')-(b.health.state==='unknown') || b.words-a.words)[0];
     },
     accTitle(a) {
-      const tasks=Object.entries(a.ready).filter(([,d])=>d.ok===false).map(([k])=>this.accKinds[k].label);
-      if (tasks.length>2) return 'Bilder malen, Wörter vorschlagen und Bildideen übersetzen geht gerade nicht';
-      return tasks.join(' und ')+' geht gerade nicht';
+      const phrases={image:'Bilder malen',suggest:'Wörter vorschlagen',translate:'Bildideen übersetzen',
+        tts:'Stimmen erzeugen',sfx:'Geräusche erzeugen'};
+      const tasks=Object.keys(phrases).filter(k=>a.ready[k]?.ok===false).map(k=>phrases[k]);
+      const last=tasks.pop();
+      return 'Du kannst gerade keine '+(tasks.length?tasks.join(', ')+' oder ':'')+last+'.';
+    },
+    accRowText(k,d) {
+      if (d.why==='key_rejected') return {
+        image:'Bilder gesperrt.',suggest:'Vorschläge gesperrt.',translate:'Übersetzungen gesperrt.',
+        tts:'Sprachausgabe gesperrt.',sfx:'Geräusche gesperrt.'}[k];
+      if (d.why==='no_balance' || d.why==='minimum') return {
+        image:'Für ein Bild ist mindestens 1 USD nötig.',suggest:'Kein Guthaben für Vorschläge.',
+        translate:'Kein Guthaben für Übersetzungen.'}[k];
+      if (d.why==='empty') return k==='tts'?'Keine Credits für Sprache.':'Keine Credits für Geräusche.';
+      if (d.reach==null) return 'Zahl der '+this.accKinds[k].plural+' unbekannt.';
+      return this.accBasis(this.acc.reach.items.find(i=>i.kind===k),false);
+    },
+    accHeadline(a) {
+      const known=a.provider==='openrouter'?a.spendable_usd!=null||a.ceiling_usd!=null:a.quota.remaining!=null;
+      if (!known) return 'Stand unbekannt';
+      const last=a.stale || (a.check_error && a.measured_at);
+      return (last?'Letzter Stand'+(a.upper?' · höchstens':''):a.upper?'Höchstens':'Verfügbar')+(a.stale?' · veraltet':'');
     },
     accErrorNote(d) {
       const e=d?.last_error;
-      return e?'Letzter Fehler am '+this.accTime(e.at)+' · '+e.text:'';
+      return e?'Letzter Fehler am '+this.accTime(e.at)+' · '+(e.kind==='key_invalid'?'Schlüssel abgelehnt.':e.text):'';
     },
     accUnit(k,n) { return n===1?this.accKinds[k].one:this.accKinds[k].plural; },
     accReadiness(action) {
@@ -4077,7 +4133,7 @@ function funkeykid() {
     accStand(a) {
       if (!a) return '';
       if (this.accBusy==='checking'||this.accBusy===a.id+'/refresh') return 'Prüft …';
-      const stand=a.measured_at?'Stand '+this.accTime(a.measured_at):'Kein Messwert';
+      const stand=a.measured_at?(a.check_error?'Letzter Stand ':'Stand ')+this.accTime(a.measured_at):'Kein Messwert';
       return stand+(a.stale?' · veraltet':'')+(a.check_error && a.attempted_at?' · Prüfversuch '+this.accTime(a.attempted_at):'');
     },
     accIdentity(a) {
@@ -4095,7 +4151,7 @@ function funkeykid() {
       if (!a.available) return '';
       if (a.provider==='elevenlabs') return a.quota.limit==null?'': 'von '+this.accCredits(a.quota.limit)+' im Abrechnungsmonat.'+
         (a.quota.resets_at?' Am '+new Date(a.quota.resets_at*1000).toLocaleDateString('de-AT',{day:'numeric',month:'long'})+' füllt sich das Kontingent wieder auf.':'');
-      if (a.spendable_usd==null) return 'Kontoguthaben unbekannt.';
+      if (a.spendable_usd==null) return 'Kontoguthaben unbekannt'+(a.measured_at?' (letzter Stand '+this.accTime(a.measured_at)+')':'')+'.';
       if (a.upper) return 'Der genaue Betrag lässt sich erst ermitteln, wenn Guthaben und Limit bekannt sind.';
       if (a.limit.budget!=null) return 'Auch das Budget zählt. Davon sind noch '+this.costUsd(a.limit.budget)+' frei.';
       return a.limit.state==='unlimited'?'Dieser Schlüssel hat kein eigenes Limit. Es zählt das Kontoguthaben.':'Es zählt der kleinere Wert aus Kontoguthaben und übrigem Schlüssel-Limit.';
@@ -4169,6 +4225,11 @@ function funkeykid() {
       this.accLast={id,name,receipt_id:receipt.receipt_id,cost:receipt.cost,steps:receipt.steps,at:receipt.at,ok:receipt.ok};
       this.accOpen[id]=true;
     },
+    accSameTest(id,request) {
+      const current=this.accAll().find(a=>a.id===id);
+      return current && request.boot===this.acc.boot_id && current.generation===request.generation &&
+        current.test?.receipt_id===request.previous;
+    },
     accLookup(id) {
       const request=this.accPending[id];
       if (!request || this.accBusy) return;
@@ -4178,7 +4239,10 @@ function funkeykid() {
           const r=await this._call('/api/ai-accounts/'+id+'/receipts/'+encodeURIComponent(request.op),{},
             {ms:95000,ok:d=>!!d.receipt?.receipt_id});
           if (r.ok) this.accReceipt(id,request.name,r.d.receipt);
-          else if (r.status===404 && r.d.error_code==='not_found') this.accMissing[id]=true;
+          else if (r.status===404 && ['not_found','not_run'].includes(r.d.error_code)) {
+            if (this.accSameTest(id,request)) this.accMissing[id]={...request,reason:r.error};
+            else this.showToast(r.error);
+          }
           else { this.showToast(r.error,'error'); return; }
           delete this.accPending[id];
         } finally { this.accBusy=''; }
@@ -4191,7 +4255,8 @@ function funkeykid() {
         this.showToast('Bitte warte zehn Sekunden bis zum nächsten Test.');
         return;
       }
-      const request={op:this._newId()+this._newId(),name:a.name};
+      const request={op:this._newId()+this._newId(),name:a.name,boot:this.acc.boot_id,
+        generation:a.generation,previous:a.test?.receipt_id};
       this.accStep='Schritt 1 von 3 · Konto wird geprüft …';
       this.accLast=null;
       delete this.accMissing[a.id];
@@ -4290,6 +4355,7 @@ function funkeykid() {
           r=await send();
         }
         if (!r.ok) { if (r.d.error_code==='stale') s.invalidated=true; s.error=r.answered?r.error:'Keine Bestätigung erhalten. Bitte prüfe die Konten.'; return; }
+        if (r.superseded) { s.invalidated=true; return; }
         s.rev=r.d.rev;
         s.saved=this.accAll().find(a=>a.id===(s.id||r.d.created));
       } finally {
@@ -7301,6 +7367,7 @@ function funkeykid() {
       this._voiceUnsure[code] = !r.answered;
       if (r.ok) { this.vlangs = r.d; return true; }
       this._voiceFails++;
+      if (r.d.error_code==='voice_binding' && this.vp) await this.vpReconcile(this.vp,this.vp.seq);
       this.showToast(this._callErr('Nicht gespeichert', r), 'error');
       await this._loadVoiceLangsNow();
       return false;
@@ -7386,9 +7453,12 @@ function funkeykid() {
       });
     },
     vpStop() { if (this._vpAudio) { this._vpAudio.pause(); this._vpAudio = null; } this.vpPlaying = null; },
-    vpBinding() {
+    vpExpected() {
       const a=this.accActive('elevenlabs');
-      return [this.acc?.boot_id,a?.id,a?.generation].join('/');
+      return {boot_id:this.acc?.boot_id,account_id:a?.id,generation:a?.generation};
+    },
+    vpBinding(binding=this.vpExpected()) {
+      return JSON.stringify([binding.boot_id,binding.account_id,binding.generation]);
     },
     vpContains(v) {
       return this.vp?.binding===this.vpBinding() && this.vp.voices.includes(v);
@@ -7409,12 +7479,20 @@ function funkeykid() {
       const l = this.vp && (this.vlangs.languages || []).find(x => x.code === this.vp.code);
       return !!(l && l.voice_id === v.voice_id);
     },
-    async vpLoad() {
+    async vpReconcile(vp,seq) {
+      if (this.vp!==vp || vp.seq!==seq) return;
+      vp.voices=[];
+      vp.loading=false;
+      vp.error='Das Konto hat sich geändert. Die Stimmen werden neu geladen.';
+      const ok=await this.loadAccounts();
+      if (this.vp===vp && vp.seq===seq && ok) return this.vpLoad(false);
+    },
+    async vpLoad(retry=true) {
       const vp = this.vp;
       if (!vp) return;
       const seq = ++vp.seq;
       vp.binding=this.vpBinding();
-      vp.loading = true; vp.error = '';
+      vp.loading = true; vp.error = ''; vp.voices=[];
       const q = new URLSearchParams({ source: vp.source, lang: vp.code });
       if (vp.source === 'library') {
         if (vp.gender) q.set('gender', vp.gender);
@@ -7423,6 +7501,13 @@ function funkeykid() {
       }
       const r = await this._call('/api/voices?' + q.toString(), {}, { ms: 45000, ok: d => Array.isArray(d.voices) });
       if (this.vp !== vp || vp.seq !== seq || vp.binding!==this.vpBinding()) return;
+      if (r.status===409 || (r.ok && (!r.d.boot_id || !r.d.account_id || !Number.isSafeInteger(r.d.generation)
+          || this.vpBinding(r.d)!==vp.binding))) {
+        if (retry) return this.vpReconcile(vp,seq);
+        vp.loading=false;
+        vp.error='Das Konto hat sich geändert. Bitte lade die Stimmen neu.';
+        return;
+      }
       vp.loading = false;
       vp.error = r.ok ? '' : r.error;
       vp.voices = r.ok ? r.d.voices : [];
@@ -7430,11 +7515,17 @@ function funkeykid() {
     async vpChoose(v) {
       const vp = this.vp;
       if (!vp || vp.choosing || !this.vpContains(v)) return;
-      vp.choosing = true;
-      const ok = await this._voiceSerial(() => this.vpContains(v) && this._voicePatch(vp.code, { voice_id: v.voice_id, voice_name: v.name, voice_language: v.language || '' }));
-      if (!this.vpContains(v)) return;
-      vp.choosing = false;
-      if (!ok) return;
+      const selection=++this._vpSelection;
+      vp.choosing=selection;
+      const expected=this.vpExpected();
+      let ok;
+      try {
+        ok=await this._voiceSerial(()=>this.vpContains(v) && this._voicePatch(vp.code,
+          {...expected,voice_id:v.voice_id,voice_name:v.name,voice_language:v.language || ''}));
+      } finally {
+        if (this.vp===vp && vp.choosing===selection) vp.choosing=false;
+      }
+      if (!ok || !this.vpContains(v)) return;
       this.loadOutdated();
       const saved = this._vlang(vp.code);                     // FUNK-89: the server's verdict on exactly this voice
       if (saved && saved.voice_id === v.voice_id && saved.native === false)
@@ -7878,7 +7969,7 @@ function funkeykid() {
         if (d.origin === FK_CLIENT) return;
         clearTimeout(this._setsTimer);
         this._setsTimer = setTimeout(() => this.refresh(), 300);
-        if (d.set_id === this.activeSetId) this._quizSoon();            // what a quiz can ask follows the order
+        if (d.set_id === this.activeSetId) { this._quizSoon(); this.loadAccounts(); }            // what a quiz can ask follows the order
         else if (this.ed && d.set_id === this.ed.setId) this._edOrderSoon();
       });
       es.addEventListener('quiz_config', (e) => { if (JSON.parse(e.data).origin !== FK_CLIENT) this._quizSoon(); });   // FUNK-126
@@ -7894,12 +7985,7 @@ function funkeykid() {
       es.addEventListener('fill_update', (e) => { const d = JSON.parse(e.data); this._fillInstall(d, d.seq); });   // FUNK-75
       // FUNK-87: a voice chosen or approved on another page: the voice card and the redo count follow
       es.addEventListener('voices', () => { this.loadVoiceLangs(); this.loadOutdated(); this.loadAccounts(); });
-      es.addEventListener('ai_accounts', e => {
-        const rev=JSON.parse(e.data).rev;
-        this.accNewest=Math.max(this.accNewest,rev);
-        if (this.accNotice && rev>this.accNotice.rev) this.accNotice=null;
-        if (rev>(this.acc?.rev||0)) this.loadAccounts();
-      });
+      es.addEventListener('ai_accounts', e => this.accAnnounce(JSON.parse(e.data)));
       es.addEventListener('ai_test_step', e => {
         const {id,step}=JSON.parse(e.data);
         if (this.accBusy===id+'/test') this.accStep=({check:'Schritt 1 von 3 · Konto wird geprüft …',credits:'Schritt 2 von 3 · Kontoguthaben',chat:'Schritt 3 von 3 · Kurze Textantwort',tts:'Schritt 2 von 3 · Deutsche Stimme',sfx:'Schritt 3 von 3 · Geräusch (0,5 s)'})[step];
@@ -8560,7 +8646,7 @@ function funkeykid() {
           if (!this._orderPending) this._orderSaving = false;
         }
         // all are saved: what a set switch meanwhile showed may be from between two of them (FUNK-126)
-        if (!this._orderPending) { this._scheduleSetReload(); this._edOrderSoon(0); }
+        if (!this._orderPending) { this._scheduleSetReload(); this._edOrderSoon(0); this.loadAccounts(); }
         if (!failed) { this.statesFresh(); return; }
         this.showToast('Reihenfolge nicht gespeichert: ' + failed, 'error');      // and back to what the device has
       });

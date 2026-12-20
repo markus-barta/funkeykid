@@ -46,7 +46,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
     monkeypatch.setattr(server, "sse_broadcast", lambda *a: None)
     monkeypatch.setattr(server, "_loop", None)
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     server._ensure_voice_languages()
     return tmp_path
 

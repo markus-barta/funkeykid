@@ -53,7 +53,7 @@ def server(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "gen_jobs", {})
     monkeypatch.setattr(server, "gen_ops", {})
     monkeypatch.setattr(server, "_loop", None)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     return server
 
 
@@ -237,7 +237,7 @@ def test_a_timeout_is_not_paid_and_says_so(server, world):
                                          ("api_generate_tts", {"text": "Ball"})])
 def test_the_old_sound_routes_start_through_the_same_door(server, world, monkeypatch, route, body):
     """They started their thread by hand: a thread that could not start left the job "queued" for good."""
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     monkeypatch.setattr(server, "_claim_media_name", lambda want, stem, ext, folders: f"{stem}.{ext}")
 
     class NoThread:
@@ -261,7 +261,7 @@ def test_the_old_sound_routes_run_their_worker_through_the_net(server, world, mo
 
         def start(self):
             pass
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     monkeypatch.setattr(server.threading, "Thread", Thread)
     asyncio.run(server.api_generate_sound(Req({"word": "Ball", "prompt": "boing"})))
     assert started and started[0][0] is server._job_run and started[0][1][1] is server._gen_sound_worker

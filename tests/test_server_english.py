@@ -42,7 +42,7 @@ def openrouter(monkeypatch, answer=None, fail=None):
             raise fail
         return Resp(json.dumps({"choices": [{"message": {"content": answer}}]}).encode())
     monkeypatch.setattr(urllib.request, "urlopen", fake)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     return calls
 
 
@@ -64,14 +64,14 @@ def test_a_rewrite_that_fails_for_credit_says_so(monkeypatch, tmp_path):
 
 
 def sound_worker(monkeypatch, tmp_path):
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "fake-elevenlabs")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     import urllib.request
     monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "queued"}})
     monkeypatch.setattr(server, "_loop", None)
     monkeypatch.setattr(server, "sse_broadcast", lambda *a: None)
     monkeypatch.setattr(server, "AI_SOUNDS_DIR", str(tmp_path / "ai"))
     monkeypatch.setattr(server, "_store_generated_sound", lambda data, name: False)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     sent = []
 
     def eleven(req, timeout=None):

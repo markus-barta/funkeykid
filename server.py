@@ -3055,7 +3055,7 @@ async def api_export_set(request):
         secrets = ai_accounts.snapshot()
         body = await asyncio.get_running_loop().run_in_executor(
             None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION,
-            functools.partial(aiaccounts.check_output, secrets))
+            secrets.check)
         if ai_accounts.snapshot() is secrets:
             break
     fname = re.sub(r"[^A-Za-z0-9._-]+", "-", set_id)[:60] or "set"
@@ -5641,7 +5641,7 @@ def _log_kind(e):
 def _ai_log_text(v, secrets):
     v = v if isinstance(v, str) else "" if v is None else str(v)
     v = v.encode("utf-8", "replace").decode("utf-8")
-    return "" if aiaccounts.sensitive(v, secrets) else v[:500]
+    return "" if secrets.contains(v) else v[:500]
 
 
 def _ai_log_clean(e, secrets=None):
@@ -5711,7 +5711,7 @@ def _log_lines(f):
 
 def _replace_log(path, entries, mode, secrets):
     payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode()
-    aiaccounts.check_output(secrets, payload)
+    secrets.check(payload)
     atomicwrite.replace(path, payload, mode=mode, require_atomic=True)
 
 
@@ -5792,7 +5792,7 @@ def _ai_log_persist(entry):
             return
         else:
             line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", "replace")
-            aiaccounts.check_output(secrets, line)
+            secrets.check(line)
             if not _ai_log_tail_checked:                  # never glue an entry onto an unfinished last line
                 if _ai_log_needs_newline():
                     line = b"\n" + line

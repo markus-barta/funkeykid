@@ -678,7 +678,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
   - Kept in `DATA_DIR/ai-log.jsonl`: one JSON object per line, the newest `AI_LOG_MAX` (200), read at start (`_ai_log_load`).
   - Appended under a lock, because worker threads log too. The file is rewritten to the newest entries at 2 × 200 lines.
   - Broken lines are skipped; a write error is printed and never fails the request.
-  - Successful entries keep prompts and short answers. Fields containing an exact known secret are blanked. Errors keep a classification and a local explanation. Startup rewrites changed logs and discards historical error text even when the vault is locked.
+  - Successful entries keep prompts and short answers. The app checks provider output against the exact credentials it holds. API, SSE and MQTT checks add best-effort protection. This excludes user content, request echoes, coincidental matches and data predating a key, apart from the log migration. Errors keep a classification and a local explanation. Startup rewrites changed logs and discards historical error text even when the vault is locked.
   - Writes run on one writer thread behind a bounded queue, never on the request path. Compaction starts from the writer's own copy of what is on disk, and a missing final newline is repaired before the next append.
 - **Stopping (SIGTERM):** the container runs `python3 server.py` as PID 1 without an init, so before FUNK-90 it ignored docker stop's SIGTERM and was SIGKILLed 10 s later (measured: 10.1 s, exit 137).
   - `_watch_sigterm` handles SIGTERM as an event-loop callback: it writes the queued log entries (at most 2 s) and ends with `os._exit(143)`.

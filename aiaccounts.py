@@ -1,4 +1,19 @@
-"""Private AI credentials. Only the encrypted document goes to disk (FUNK-152)."""
+"""FUNK-152 threat model.
+
+The app must never publish or persist its provider keys (host, vault and
+management), vault master, ciphertexts or nonces outside the vault.
+P1 confines key handling and auth headers to this module and the transport.
+Exceptions, repr, logs and errors must keep values private. Source tests
+enforce the boundary. P2 admits only typed provider metadata and maps failures
+to classifications and local German messages. P3 checks generated text and
+bytes for exact known values before publication or persistence. P4 checks
+API, SSE and MQTT output as best-effort defense in depth.
+
+User input, uploads, imports, memos, request echoes (including parser errors)
+and coincidental matches with ordinary content are outside this model.
+Protection is prospective. Earlier data, including an AI-log append racing
+key registration, is outside scope except for the historical log migration.
+"""
 import base64
 import hashlib
 import hmac
@@ -97,12 +112,30 @@ def check_output(secrets, *parts):
         raise ProtectedData
 
 
-def _check_key(provider, value):
+@dataclass(frozen=True)
+class SecretSnapshot:
+    version: int
+    _values: tuple = field(repr=False)
+
+    def contains(self, content):
+        return sensitive(content, self._values)
+
+    def check(self, *parts):
+        check_output(self._values, *parts)
+
+
+def _usable_key(provider, value):
     # Accept both opaque tokens and provider-prefixed keys. Reject pasted names,
     # previews, placeholders and credentials for the other provider.
+    if not isinstance(value, str):
+        return None
     prefix = r"sk-or-v1-" if provider == "openrouter" else r"(?:sk_|xi-)"
     match = re.fullmatch(rf"(?:{prefix}([A-Za-z0-9_-]{{12,}})|([A-Za-z0-9]{{32,}}))", value)
-    if not match or len(set(match[1] or match[2])) < 6:
+    return value if match and len(set(match[1] or match[2])) >= 6 else None
+
+
+def _check_key(provider, value):
+    if not _usable_key(provider, value):
         raise ValueError("Der Schlüssel hat kein gültiges Format für diesen Anbieter.")
 
 
@@ -154,10 +187,10 @@ def _validate(doc, cipher):
                 raise ValueError
         elif a["source"] == "vault" and doc["kid"] and _id(ident):
             fields = common | {"ciphertext", "nonce"}
-            decrypted[ident] = _unseal(cipher, a)
+            decrypted[ident] = _usable_key(provider, _unseal(cipher, a))
             if provider == "openrouter" and "mgmt_ciphertext" in a:
                 fields.update(("mgmt_ciphertext", "mgmt_nonce"))
-                decrypted[ident + "-mgmt"] = _unseal(cipher, a, "mgmt_")
+                decrypted[ident + "-mgmt"] = _usable_key(provider, _unseal(cipher, a, "mgmt_"))
             if set(a) != fields:
                 raise ValueError
         else:
@@ -375,11 +408,11 @@ class Auth:
                     transfer.read()
 
     def check_output(self, *parts):
-        check_output(self.store.snapshot() + (self.key.encode(),), *parts)
+        check_output(self.store.snapshot()._values + (self.key.encode(),), *parts)
 
     def check_fields(self, values):
         """One snapshot covers every selected field, including the original request key."""
-        secrets = self.store.snapshot() + (self.key.encode(),)
+        secrets = self.store.snapshot()._values + (self.key.encode(),)
         if any(sensitive(value, secrets) for value in values):
             raise ValueError
 
@@ -415,9 +448,9 @@ class Accounts:
         self._inflight = {}
         self._decrypted = {}
         self._stored = ()
-        self._snapshot = ()
+        self._snapshot_lock = threading.Lock()
+        self._snapshot = SecretSnapshot(0, ())
         self._snapshot_inputs = None
-        self.secret_version = 0
         self.on_secrets_changed = None
 
     @property
@@ -474,7 +507,7 @@ class Accounts:
         now = int(time.time())
         for provider, (var, name) in HOST.items():
             ident = "env-" + provider
-            if self._env.get(var) and not any(a["id"] == ident for a in accounts):
+            if self._host_key(provider) and not any(a["id"] == ident for a in accounts):
                 accounts.append(dict(id=ident, provider=provider, name=name, source="env",
                                      env_var=var, created_at=now, deleted_at=None))
                 active[provider] = active[provider] or ident
@@ -506,8 +539,11 @@ class Accounts:
         self._doc, self._decrypted, self._stored = doc, decrypted, stored
         self.snapshot()
 
+    def _host_key(self, provider):
+        return _usable_key(provider, self._env.get(HOST[provider][0]))
+
     def _credentials(self):
-        values = [self._env.get(var) for var, _ in HOST.values()]
+        values = [self._host_key(provider) for provider in HOST]
         values.extend(self._decrypted.values())
         return [v for v in values if v]
 
@@ -516,7 +552,7 @@ class Accounts:
 
     def _host_secrets(self, inputs=None):
         *providers, encoded = inputs or self._host_inputs()
-        values = tuple(v.encode() for v in providers if v)
+        values = tuple(v.encode() for p, v in zip(HOST, providers) if _usable_key(p, v))
         raw = _master(encoded)
         return values + (encoded.encode(), raw) if raw is not None else values
 
@@ -534,26 +570,33 @@ class Accounts:
             _validate_name(account["name"], secrets)
         return decrypted, tuple(stored)
 
+    @property
+    def secret_version(self):
+        return self._snapshot.version
+
     def snapshot(self):
-        """One immutable set of exact byte strings for a whole response or log scan."""
-        with self._lock:
+        """Readers never take the settings lock or wait for filesystem work."""
+        changed = False
+        with self._snapshot_lock:
             inputs = self._host_inputs()
-            sources = (inputs, self._stored)
+            stored = self._stored
+            sources = (inputs, stored)
             if self._snapshot_inputs != sources:
+                updated = self._host_secrets(inputs) + stored
                 self._snapshot_inputs = sources
-                updated = self._host_secrets(inputs) + self._stored
-                if updated != self._snapshot:
-                    self._snapshot = updated
-                    self.secret_version += 1
-                    if self.on_secrets_changed:
-                        self.on_secrets_changed(updated)
-            return self._snapshot
+                if updated != self._snapshot._values:
+                    self._snapshot = SecretSnapshot(self.secret_version + 1, updated)
+                    changed = True
+            snapshot = self._snapshot
+        if changed and self.on_secrets_changed:
+            self.on_secrets_changed(snapshot)
+        return snapshot
 
     def check_output(self, *parts):
-        check_output(self.snapshot(), *parts)
+        self.snapshot().check(*parts)
 
     def contains_secret(self, text):
-        return sensitive(text, self.snapshot())
+        return self.snapshot().contains(text)
 
     def rename(self, ident, name):
         with self._lock:
@@ -640,8 +683,8 @@ class Accounts:
     def _selected(self, provider):
         ident = self._doc["active"][provider]
         if self.locked or ident is None or ident == "env-" + provider:
-            return "env-" + provider if self._env.get(HOST[provider][0]) else None
-        return ident
+            return "env-" + provider if self._host_key(provider) else None
+        return ident if self._decrypted.get(ident) else None
 
     def bind(self):
         """Bind provider IDs at enqueue, including optional translation and all bulk retries.
@@ -653,7 +696,7 @@ class Accounts:
 
     def _resolve(self, provider, ident):
         if ident == "env-" + provider:
-            key = self._env.get(HOST[provider][0])
+            key = self._host_key(provider)
         else:
             try:
                 account = self._find(ident)

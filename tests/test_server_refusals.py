@@ -204,8 +204,8 @@ def body_routes():
 @pytest.mark.parametrize("method,path", sorted(set(body_routes())))
 @pytest.mark.parametrize("body", [b"{", b"[]", b'"x"', b"\xff", b"null"])
 def test_a_body_nobody_can_read_is_refused_in_german(st, monkeypatch, method, path, body):
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "synthetic-provider-key")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "synthetic-provider-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     paid = []
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: paid.append(a) or (_ for _ in ()).throw(OSError("lab")))
     monkeypatch.setattr(server, "_job_start", lambda *a: paid.append(a))
@@ -409,8 +409,8 @@ def test_an_answer_that_is_no_json_is_not_shown_as_python_says_it():
     (json.JSONDecodeError("Expecting value", "", 0), "{} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal."),
 ])
 def test_the_services_page_says_in_german_what_a_service_answered(monkeypatch, exc, text):
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "synthetic-provider-key")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "synthetic-provider-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
 
     def urlopen(*a, **kw):
         raise exc

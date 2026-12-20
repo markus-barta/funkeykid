@@ -31,7 +31,7 @@ class Req:
 
 @pytest.fixture
 def ledger(tmp_path, monkeypatch):
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "fake-elevenlabs")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     monkeypatch.setattr(server, "AI_COSTS_PATH", str(tmp_path / "ai-costs.json"))
     monkeypatch.setattr(server, "AI_LOG_PATH", str(tmp_path / "ai-log.jsonl"))
     monkeypatch.setattr(server, "_costs", {"days": {}, "since": None})
@@ -159,7 +159,7 @@ def test_a_voice_counts_its_characters(ledger, monkeypatch):
 
 def test_a_translation_counts_openrouters_cost_and_logs_it(ledger, monkeypatch):
     import urllib.request
-    monkeypatch.setenv("OPENROUTER_API_KEY", "lab-dummy")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_en_cache", {})
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp(
         {"choices": [{"message": {"content": "barking dog"}}], "usage": {"cost": 0.00021}}))

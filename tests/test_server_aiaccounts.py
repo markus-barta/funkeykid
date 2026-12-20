@@ -36,6 +36,8 @@ def test_only_aiaccounts_handles_credentials_in_app_sources():
         source = path.read_text()
         if path.suffix == ".html":  # static "nicht gesetzt" messages are not executable
             source = re.sub(r"(OPENROUTER|ELEVENLABS)_API_KEY nicht gesetzt", "", source)
+        if path.suffix == ".py":
+            assert not re.search(r"\bauth\.(?:key|headers)\b|\b(?:ai_accounts|host_accounts)\._(?:decrypted|keys|env)\b", source), rel
         assert not re.search(r"OPENROUTER_API_KEY|ELEVENLABS_API_KEY|FUNKEYKID_VAULT_KEY|xi-api-key|Authorization|Bearer ",
                              source, re.I), rel
     assert "integrations.openrouter.label" not in (root / "static/index.html").read_text()
@@ -639,10 +641,10 @@ def test_response_in_flight_defers_purge_and_keeps_original_key(accounts, monkey
         future = aiaccounts.time.time() + aiaccounts.RETENTION + 1
         monkeypatch.setattr(aiaccounts.time, "time", lambda: future)
         accounts.purge()
-        assert OR.encode() in accounts.snapshot()
+        assert accounts.snapshot().contains(OR)
         body = stream.read()
     accounts.purge()
-    assert OR.encode() not in accounts.snapshot()
+    assert not accounts.snapshot().contains(OR)
     with pytest.raises(ValueError):
         auth.checked(body)
 
@@ -1003,3 +1005,26 @@ def test_http_200_audio_error_is_never_saved(accounts, tmp_path, monkeypatch):
     with pytest.raises(ValueError) as failed:
         server._tts_bytes("Test", {"voice_id": "voice1234", "model": "m"})
     assert server._provider_error("elevenlabs", failed.value)[2] == server.Failure.INVALID_RESPONSE
+
+
+def test_version_response_does_not_wait_for_settings_io(accounts):
+    import threading
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with server._settings_write_lock:
+            held.set()
+            release.wait(5)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            thread = threading.Thread(target=hold)
+            thread.start()
+            try:
+                assert held.wait(2)
+                result = await client.get("/api/version")
+                assert result.status == 200 and thread.is_alive()
+            finally:
+                release.set()
+                thread.join()
+    asyncio.run(run())

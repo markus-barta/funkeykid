@@ -36,7 +36,7 @@ class Req:
 def suggest(monkeypatch, letter, answers):
     import urllib.request
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
     monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: t)
     asked, queue = [], list(answers)
@@ -79,7 +79,7 @@ def test_the_returned_word_has_no_article_and_is_nfc(monkeypatch):
 def test_stored_exclusions_are_compared_normalized(monkeypatch, stored, answer):
     import urllib.request
     monkeypatch.setattr(server, "settings", {"sets": {}, "blacklist": {"Ö": [stored]}, "ai_prompts": {}})
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
     monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: t)
     queue = [answer, "Öl"]

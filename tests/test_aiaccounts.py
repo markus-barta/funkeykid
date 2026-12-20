@@ -10,7 +10,7 @@ import pytest
 import aiaccounts as ai
 
 MASTER = base64.b64encode(bytes(range(32))).decode()
-HOST = {"OPENROUTER_API_KEY": "sk-or-v1-CANARY-host", "ELEVENLABS_API_KEY": "sk_CANARY-host"}
+HOST = {"OPENROUTER_API_KEY": "sk-or-v1-CANARY-host-123", "ELEVENLABS_API_KEY": "sk_CANARY-host-123"}
 SECRET = "sk-or-v1-CANARY-saved"
 MGMT = "sk-or-v1-CANARY-management"
 
@@ -193,10 +193,10 @@ def test_invalid_schema_quarantined_before_host_import(tmp_path, damage):
 
 
 def test_add_and_rename_never_store_known_credentials(tmp_path):
-    store = start(tmp_path, host={"OPENROUTER_API_KEY": "opaque-host"})
+    store = start(tmp_path, host={"OPENROUTER_API_KEY": "01234abcdef56789" * 2})
     ident = store.add("openrouter", "Router", "0123456789abcdef" * 2, "fedcba9876543210" * 2)
     before = store.path.read_bytes()
-    for secret in ("0123456789abcdef" * 2, "opaque-host", "fedcba9876543210" * 2, MASTER, "sk_abc…xyz", "sk-or-v1-a...b", "xi-a...x"):
+    for secret in ("0123456789abcdef" * 2, "01234abcdef56789" * 2, "fedcba9876543210" * 2, MASTER, "sk_abc…xyz", "sk-or-v1-a...b", "xi-a...x"):
         with pytest.raises(ValueError):
             store.add("openrouter", "My " + secret, SECRET)
         with pytest.raises(ValueError):
@@ -283,8 +283,10 @@ def test_output_checks_snapshot_all_secrets_without_decrypting(tmp_path, monkeyp
 
 def test_changed_host_configuration_cannot_quarantine_a_valid_document(tmp_path):
     store = start(tmp_path)
+    future = "deadbeef12345678" * 2
+    store.rename("env-openrouter", "Router " + future)
     before = store.path.read_bytes()
-    conflict = start(tmp_path, host={"OPENROUTER_API_KEY": "Augmentoring"})
+    conflict = start(tmp_path, host={"OPENROUTER_API_KEY": future})
     assert conflict.locked and conflict.path.read_bytes() == before
     assert not list(store.path.parent.glob("*.corrupt-*"))
     assert not start(tmp_path).locked
@@ -297,6 +299,37 @@ def test_snapshot_is_reused_until_credentials_change(tmp_path):
     assert store.snapshot() is first and store.secret_version == version
     ident = store.add("openrouter", "Router", SECRET)
     second = store.snapshot()
-    assert SECRET.encode() in second and store.secret_version == version + 1
+    assert second.contains(SECRET) and store.secret_version == version + 1
     store.activate(ident)
     assert store.snapshot() is second
+
+
+@pytest.mark.parametrize("bad", ["x", "a", "dev", " ", "placeholder"])
+def test_implausible_host_keys_are_unconfigured(tmp_path, bad):
+    store = start(tmp_path, host=dict.fromkeys(HOST, bad))
+    assert not store.openrouter_auth() and not store.elevenlabs_auth()
+    assert not read(store)["accounts"]
+    assert not store.contains_secret("Taxi-Hupe... Maxi-Cosi… dev placeholder")
+
+
+@pytest.mark.parametrize("field", ["", "mgmt_"])
+def test_legacy_short_key_is_ignored_without_rewriting_vault(tmp_path, field):
+    store = start(tmp_path)
+    ident = store.add("openrouter", "Router", SECRET, MGMT)
+    store.activate(ident)
+    doc = read(store)
+    row = doc["accounts"][-1]
+    row.update(ai._seal(ai._derive(MASTER)[0], row, "x", field))
+    original = json.dumps(doc).encode()
+    store.path.write_bytes(original)
+    restored = start(tmp_path)
+    assert not restored.locked and restored.path.read_bytes() == original
+    assert not restored.contains_secret("Taxi-Hupe...")
+    assert restored.contains_secret(row[field + "nonce"])
+    assert restored.contains_secret(row[field + "ciphertext"])
+    if field:
+        assert restored.openrouter_auth().key == SECRET
+    else:
+        assert restored.openrouter_auth() is None and restored.bind()["openrouter"] is None
+        assert restored.contains_secret(MGMT)
+    assert "CANARY" not in repr(restored.snapshot())

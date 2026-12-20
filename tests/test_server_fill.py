@@ -74,7 +74,7 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_issued_media_names", set())
     monkeypatch.setattr(server, "_loop", None)
     monkeypatch.setattr(server, "FILL_RETRY_429", (0, 0))
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     sent = []
     monkeypatch.setattr(server, "sse_broadcast", lambda ev, d: sent.append((ev, json.loads(json.dumps(d)))))
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)

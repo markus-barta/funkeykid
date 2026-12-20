@@ -1140,6 +1140,7 @@
 
     /* editor: the gate next to "Bild malen" */
     .ui-acc-edgate { margin-top: 12px; }
+    .ui-acc-ednote > span:nth-child(2) { min-width:0; overflow-wrap:anywhere; }
     .ui-acc-ednote { margin: 10px 0 0; font-size: 12.5px; color: var(--ui-tx3); display: flex; align-items: center; gap: 7px; line-height: 1.4; }
     .ui-acc-ednote svg.ui-i { width: 15px; height: 15px; }
     .ui-acc-ednote.warn { color: #f3d79b; }
@@ -2735,6 +2736,12 @@
       <template x-if="acc">
         <div class="ui-accounts" :aria-busy="!!accBusy">
           <p role="status" class="ui-hint" x-show="accBusy==='checking'"><span class="ui-ring sm"></span> Kontostände werden kostenlos geprüft …</p>
+          <template x-if="accValidation">
+            <div class="ui-acc-alert warn" id="acc-validation" role="alert" tabindex="-1">
+              <span x-html="ui.ic.alert"></span><div><p x-text="accValidation"></p>
+                <button class="ui-link" @click="accValidation=''">Schließen</button></div>
+            </div>
+          </template>
           <template x-for="id in Object.keys(accPending).filter(id=>!accAll().some(a=>a.id===id))" :key="id">
             <button class="ui-link" @click="accLookup(id)" :disabled="!!accBusy" x-text="accPending[id]?.name+' · Ergebnis erneut abfragen'"></button>
           </template>
@@ -3440,7 +3447,7 @@
                                   </div>
                                 </template>
                                 <!-- nothing yet -->
-                                <template x-if="cfg.enabled && acc">
+                                <template x-if="acc && (cfg.enabled || e.tracks[k].file || !canDo(k))">
                                   <p class="ui-acc-ednote" :id="'acc-track-'+k" :class="{warn:!canDo(k)}"><span x-html="canDo(k)?ui.ic.info:ui.ic.alert"></span><span x-text="accTrackNote(k)"></span>
                                     <button class="ui-link" x-show="!canDo(k)" @click="closeEditor(); go('ailog')">KI &amp; Dienste</button></p>
                                 </template>
@@ -3952,7 +3959,7 @@ function funkeykid() {
     vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _vpSelection: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
     fileFilters: [{ id: 'all', label: 'Alle' }, { id: 'used', label: 'Benutzt' }, { id: 'unused', label: 'Unbenutzt' }],
     // One queue orders reads, free checks and writes. A dialog never holds it.
-    acc: null, accQ: Promise.resolve(), accPending: {}, accMissing: {}, accLast: null, accStep: '', accNotice: null, accNewest: 0, accBoot: '', accRetry: null, accRetryMs: 400, accBusy: '', accErr: '', accOpen: {}, accMenu: '', accSheet: null, accLater: false, accFlash: '',
+    acc: null, accQ: Promise.resolve(), accPending: {}, accMissing: {}, accLast: null, accStep: '', accProgress: '', accValidation: '', accNotice: null, accNewest: 0, accBoot: '', accRetry: null, accRetryMs: 400, accBusy: '', accErr: '', accOpen: {}, accMenu: '', accSheet: null, accLater: false, accFlash: '',
     accProviders: FK_PROVIDERS,
     accKinds: {
       image: { cls:'img', icon:'photo', label:'Bilder malen', plural:'Bilder', one:'Bild', sample:'Bildern', digits:3 },
@@ -4129,7 +4136,7 @@ function funkeykid() {
     },
     accNum(n, digits=0) { return n==null?'–':n.toLocaleString('de-DE',{maximumFractionDigits:digits}); },
     usd(v) { return v==null?'–':v.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:v>0 && (v<.01 || v>=.995 && v<1)?16:2}); },
-    accCredits(n) { return this.accNum(n,1)+(n===1?'\u00a0Credit':'\u00a0Credits'); },
+    accCredits(n) { return this.accNum(n,12)+(n===1?'\u00a0Credit':'\u00a0Credits'); },
     accAmount(a) { return a.provider==='openrouter'?this.usd(a.spendable_usd??a.ceiling_usd):this.accNum(a.quota.remaining,1); },
     accCount(n,upper,stale=false) {
       if (n==null) return '–';
@@ -4259,6 +4266,12 @@ function funkeykid() {
         } finally { this.accBusy=''; }
       });
     },
+    accTestStep({id,step,progress_id}) {
+      if (!this.accProgress || this.accProgress!==progress_id || this.accBusy!==id+'/test') return;
+      const label=({check:'Schritt 1 von 3 · Konto wird geprüft …',credits:'Schritt 2 von 3 · Kontoguthaben',
+        chat:'Schritt 3 von 3 · Kurze Textantwort',tts:'Schritt 2 von 3 · Deutsche Stimme',sfx:'Schritt 3 von 3 · Geräusch (0,5 s)'})[step];
+      if (label) this.accStep=label;
+    },
     async accTest(a) {
       if (this.accBusy) return;
       if (this.accPending[a.id]) return this.accLookup(a.id);
@@ -4268,10 +4281,12 @@ function funkeykid() {
       }
       const request={op:this._newId()+this._newId(),name:a.name,boot:this.acc.boot_id,
         generation:a.generation,previous:a.test?.receipt_id};
+      this.accProgress=this._newId()+this._newId();
       this.accStep='Schritt 1 von 3 · Konto wird geprüft …';
       this.accLast=null;
       delete this.accMissing[a.id];
-      const r=await this.accWrite('/'+a.id+'/test', {boot_id:this.acc.boot_id}, 'POST', true, this.acc.rev, request.op);
+      const r=await this.accWrite('/'+a.id+'/test', {boot_id:this.acc.boot_id,progress_id:this.accProgress}, 'POST', true, this.acc.rev, request.op);
+      this.accProgress='';
       this.accStep='';
       if (r.ok || r.d.receipt) this.accReceipt(a.id,request.name,r.d.receipt||r.d);
       else if (!r.answered || r.status>=500) this.accPending[a.id]=request;
@@ -4298,7 +4313,7 @@ function funkeykid() {
       this.accFlash=active.id;
       const notice={name:active.name,unknown:active.health.state==='unknown',rev:r.d.rev,was:undo?null:r.d.was};
       this.accNotice=notice;
-      this.$nextTick(()=>document.querySelector(this.ed?'.ui-acc-edgate .ui-btn:not(:disabled), .ui-picacts .ui-btn-soft:not(:disabled)':'[data-account="'+active.id+'"] h3')?.focus({preventScroll:true}));
+      this.$nextTick(()=>document.querySelector(this.ed?'.ui-acc-edgate .ui-btn:not(:disabled), .ui-picacts .ui-btn-soft:not(:disabled), .ui-bg.add:not(:disabled), #edBgIdea':'[data-account="'+active.id+'"] h3')?.focus({preventScroll:true}));
       setTimeout(()=>{if(this.accFlash===a.id)this.accFlash='';},950);
       setTimeout(()=>{if(this.accNotice?.rev===notice.rev)this.accNotice=null;},6000);
     },
@@ -4327,14 +4342,19 @@ function funkeykid() {
       return this.acc.rev===s.rev && this.acc.boot_id===s.boot;
     },
     accInvalidate() {
+      const reason=this.accSheet?.error;
       this.accClose();
-      this.showToast('Konten geändert. Bitte öffne das Formular erneut.');
+      if (reason) {
+        this.accValidation=reason;
+        this.$nextTick(()=>document.getElementById('acc-validation')?.focus());
+      } else this.showToast('Konten geändert. Bitte öffne das Formular erneut.');
     },
     accForm(p,a=null,management=false) {
       if (this.accSheet && !this.accCurrentSheet()) return this.accInvalidate();
       if (this.accBusy) return;
       const back=a?document.querySelector('[data-account="'+a.id+'"] .ui-acc-more'):document.activeElement;
       this.accNotice=null;
+      this.accValidation='';
       this.accSheet={p,id:a?.id,name:a?.name,management,detach:!management && a?.identity.management_key,remove:management && a.identity.management_key,
         busy:false,error:'',saved:null,back,rev:this.acc.rev,boot:this.acc.boot_id};
       this.$nextTick(()=>document.getElementById(a?'acc-key':'acc-name')?.focus());
@@ -4360,6 +4380,10 @@ function funkeykid() {
         const send=()=>this.accWrite(s.id?'/'+s.id+'/key':'',body,s.id?'PUT':'POST',true,s.rev);
         let r=await send();
         if (r.d.error_code==='needs_confirm') {
+          // A shared management check can itself advance the revision. Ask
+          // afresh only on that exact result, never on a later account edit.
+          if (s.management && r.d.confirm_rev===this.acc.rev && s.boot===this.acc.boot_id) s.rev=r.d.confirm_rev;
+          if (!this.accCurrentSheet()) return;
           if (!await this.ask({title:'Trotzdem speichern?',text:r.error,ok:'Trotzdem speichern'})) return;
           if (!this.accCurrentSheet()) return;
           body.accept_unready=true;
@@ -6803,6 +6827,7 @@ function funkeykid() {
         this.ed.blacklist = this.ed.blacklist.concat([w]);
         this._edBlacklistOp(L, { add: w });
       }
+      this.edSuggest = null;
       this.edRunSuggest(false);
     },
 
@@ -8005,10 +8030,7 @@ function funkeykid() {
       // FUNK-87: a voice chosen or approved on another page: the voice card and the redo count follow
       es.addEventListener('voices', () => { this.loadVoiceLangs(); this.loadOutdated(); this.loadAccounts(); });
       es.addEventListener('ai_accounts', e => this.accAnnounce(JSON.parse(e.data)));
-      es.addEventListener('ai_test_step', e => {
-        const {id,step}=JSON.parse(e.data);
-        if (this.accBusy===id+'/test') this.accStep=({check:'Schritt 1 von 3 · Konto wird geprüft …',credits:'Schritt 2 von 3 · Kontoguthaben',chat:'Schritt 3 von 3 · Kurze Textantwort',tts:'Schritt 2 von 3 · Deutsche Stimme',sfx:'Schritt 3 von 3 · Geräusch (0,5 s)'})[step];
-      });
+      es.addEventListener('ai_test_step', e => this.accTestStep(JSON.parse(e.data)));
       es.addEventListener('ai_costs', () => { this._costsSoon(); this.loadAccounts(); });          // FUNK-52: every paid call, the limit or the rate
       es.addEventListener('ai_log', (e) => {
         const d = JSON.parse(e.data);

@@ -768,6 +768,7 @@
     .ui-cmp .new figcaption { color: var(--ui-pri-hi); }
     .ui-cmp .new img { box-shadow: 0 0 0 2px var(--ui-pri-hi); }
     .ui-picacts { display: flex; gap: 8px; margin-top: 12px; }
+    .ui-cmp + .ui-picacts { flex-wrap: wrap; }
     .ui-picacts .ui-btn { flex: 1; }
     .ui-pixoo { display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 12px; border-radius: 14px; background: var(--ui-s1); border: 1px solid var(--ui-line); }
     .ui-pixoo-screen { width: 72px; height: 72px; padding: 4px; border-radius: 10px; background: #000; box-shadow: inset 0 0 0 2px #2b2f3a, 0 0 18px rgba(255,209,102,.08); flex: none; }
@@ -3278,7 +3279,7 @@
                               </div>
                               <div class="ui-picacts">
                                 <button type="button" class="ui-btn sm ui-btn-ghost" @click="edDiscard(e, 'IMG')">Verwerfen</button>
-                                <button type="button" class="ui-btn sm ui-btn-line" @click="edGen(e, 'IMG')" :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Nochmal</button>
+                                <button type="button" class="ui-btn sm ui-btn-line" data-picture-action @click="edGen(e, 'IMG')" :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Nochmal</button>
                                 <button type="button" class="ui-btn sm ui-btn-pri" @click="edTake(e, 'IMG')">Übernehmen</button>
                               </div>
                             </div>
@@ -3288,7 +3289,7 @@
                               <span x-html="ui.ic.alert"></span>
                               <div><b>Bild konnte nicht gemalt werden</b><p x-text="edSlot(e, 'IMG').msg"></p>
                                 <details x-show="edSlot(e, 'IMG').detail"><summary>Details</summary><span x-text="edSlot(e, 'IMG').detail"></span></details>
-                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, 'IMG')" :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
+                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" data-picture-action @click="edGen(e, 'IMG')" :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
                                   <button type="button" class="ui-btn xs ui-btn-ghost" @click="edClearSlot(e, 'IMG')">Schließen</button></div>
                               </div>
                             </div>
@@ -3309,7 +3310,7 @@
                           </template>
                           <template x-if="!edNum()"><div style="display:contents">
                           <div class="ui-picacts" x-show="edSlot(e, 'IMG').state !== 'cand'">
-                            <button type="button" class="ui-btn sm ui-btn-soft" @click="edGen(e, 'IMG')"
+                            <button type="button" class="ui-btn sm ui-btn-soft" data-picture-action @click="edGen(e, 'IMG')"
                                     :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG') || edSlot(e, 'IMG').state === 'run' || !e.word.trim()">
                               <span x-html="ui.ic.sparkle"></span><span x-text="e.image ? 'Neues Bild' : 'Bild malen'"></span></button>
                             <button type="button" class="ui-btn sm ui-btn-line" @click="libOpen(e, 'IMG')"><span x-html="ui.ic.folder"></span>Bibliothek</button>
@@ -3360,7 +3361,7 @@
                                 </div>
                               </div>
                             </template>
-                            <button type="button" class="ui-bg add" @click="edGen(e, 'BG')" :aria-describedby="!canDo('BG')?'acc-image-gate':null" :disabled="!canDo('BG') || edSlot(e, 'BG').state === 'run' || !edBgSubject(e)"
+                            <button type="button" class="ui-bg add" data-picture-action @click="edGen(e, 'BG')" :aria-describedby="!canDo('BG')?'acc-image-gate':null" :disabled="!canDo('BG') || edSlot(e, 'BG').state === 'run' || !edBgSubject(e)"
                                     :title="edBgSubject(e) ? 'Einen neuen Hintergrund mit KI malen' : 'Trag zuerst unten ein Bild-Motiv ein'">
                               <span x-html="ui.ic.sparkle" aria-hidden="true"></span><span>KI-Hintergrund</span>
                             </button>
@@ -3370,7 +3371,7 @@
                               <span x-html="ui.ic.alert"></span>
                               <div><b>Hintergrund konnte nicht gemalt werden</b><p x-text="edSlot(e, 'BG').msg"></p>
                                 <details x-show="edSlot(e, 'BG').detail"><summary>Details</summary><span x-text="edSlot(e, 'BG').detail"></span></details>
-                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, 'BG')" :aria-describedby="!canDo('BG')?'acc-image-gate':null" :disabled="!canDo('BG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
+                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" data-picture-action @click="edGen(e, 'BG')" :aria-describedby="!canDo('BG')?'acc-image-gate':null" :disabled="!canDo('BG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
                                   <button type="button" class="ui-btn xs ui-btn-ghost" @click="edClearSlot(e, 'BG')">Schließen</button></div>
                               </div>
                             </div>
@@ -3571,9 +3572,10 @@
             <button type="button" class="ui-link" x-show="accSheet.remove" @click="accSubmit($el.form,true)">Verwaltungsschlüssel entfernen</button>
             <div class="ui-errbox" role="alert" x-show="accSheet.error"><span x-html="ui.ic.alert"></span><p x-text="accSheet.error"></p></div>
           </div>
-          <p class="ui-hint" role="status" x-show="accSheet.busy"><span class="ui-ring sm"></span> Schlüssel und Kontostand werden kostenlos geprüft …</p>
+          <p class="ui-hint" role="status" x-show="accSheet.busy"><span class="ui-ring sm"></span>
+            <span x-text="accSheet.removing?'Verwaltungsschlüssel wird entfernt …':'Schlüssel und Kontostand werden kostenlos geprüft …'"></span></p>
           <template x-if="accSheet.saved"><div class="ui-acc-done" role="status">
-            <div class="ic" x-html="ui.ic.check"></div><h3 x-text="'„'+accSheet.saved.name+'“ ist gespeichert'"></h3>
+            <div class="ic" x-html="ui.ic.check"></div><h3 x-text="accSheet.removing?'Verwaltungsschlüssel entfernt':accSheet.management?'Verwaltungsschlüssel gespeichert':accSheet.id?'Schlüssel ersetzt':'„'+accSheet.saved.name+'“ ist gespeichert'"></h3>
             <p x-text="accIdentity(accSheet.saved)"></p>
             <dl class="ui-acc-facts"><template x-for="g in accMeters(accSheet.saved)" :key="g.title">
               <div><dt x-text="g.title"></dt><dd x-text="g.value+' '+g.unit"></dd></div>
@@ -3586,7 +3588,7 @@
         </div>
         <div class="ui-sheet-f">
           <button type="button" class="ui-btn sm ui-btn-ghost" :disabled="accSheet.busy" @click="accClose()" x-text="accSheet.saved?'Fertig':'Abbrechen'"></button>
-          <button class="ui-btn sm ui-btn-pri" type="submit" :disabled="accSheet.busy" x-show="!accSheet.saved" x-text="accSheet.busy?'Wird geprüft …':'Prüfen und speichern'"></button>
+          <button class="ui-btn sm ui-btn-pri" type="submit" :disabled="accSheet.busy" x-show="!accSheet.saved && !(accSheet.busy && accSheet.removing)" x-text="accSheet.busy?'Wird geprüft …':'Prüfen und speichern'"></button>
           <button class="ui-btn sm ui-btn-pri" type="button" x-show="accSheet.saved && !accSheet.id && accActive(accSheet.p)?.id!==accSheet.saved.id" @click="const s=accSheet;accClose();accSwitch(s.saved,s.rev)">
             <span x-html="ui.ic.swap"></span>Jetzt aktiv schalten</button>
         </div>
@@ -4036,19 +4038,39 @@ function funkeykid() {
         if (refresh && this.accSheet) refresh=false;
         if (refresh) this.accBusy='checking';
         try {
-          const r = await this.accRequest();
-          if (r.superseded) return false;
-          if (!r.ok) { this.accErr=r.error; return false; }
-          if (refresh) for (const a of this.accAll().filter(a=>a.available)) {
-            const check = await this.accRequest('/'+a.id+'/refresh', {method:'POST',json:{rev:this.acc.rev}});
-            if (check.superseded) return false;
-            if (!check.ok) {
-              if (check.status===409) await this.accRequest();
-              else this.accErr=check.error;
-              return false;
+          const read = async () => {
+            for (let n=0; n<(refresh?3:1); n++) {
+              const r=await this.accRequest();
+              if (r.superseded) continue;
+              if (!r.ok) this.accErr=r.error;
+              return r.ok;
+            }
+            return false;
+          };
+          if (!await read()) return false;
+          if (!refresh) return true;
+          // Only free reads may resume. Rebuild the remaining list after
+          // reconciliation and give untouched accounts priority over retries.
+          const done=new Set();
+          const key=a=>[this.acc.boot_id,a.id,a.generation].join('/');
+          const pending=()=>this.accAll().filter(a=>a.available && !done.has(key(a)));
+          for (let pass=0; pass<3; pass++) {
+            const batch=pending().map(key);
+            if (!batch.length) return true;
+            for (const id of batch) {
+              const a=pending().find(row=>key(row)===id);
+              if (!a) continue;
+              const check=await this.accRequest('/'+a.id+'/refresh',{method:'POST',json:{rev:this.acc.rev}});
+              if (check.ok) done.add(id);
+              if (check.superseded || check.status===409) {
+                if (!await read()) return false;
+              } else if (!check.ok) {
+                this.accErr=check.error;
+                return false;
+              }
             }
           }
-          return true;
+          return !pending().length;
         } finally { if (refresh) this.accBusy=''; }
       });
     },
@@ -4192,8 +4214,15 @@ function funkeykid() {
     },
     accBasis(i,full) {
       const k=this.accKinds[i.kind], unit=['tts','sfx'].includes(i.kind)?(i.unit===1?'\u00a0Credit':'\u00a0Credits'):'\u00a0USD';
-      const price=this.accNum(i.unit,k.digits)+unit+' pro '+k.one;
-      if (i.basis==='list') return price+' · Listenpreis, geschätzt'+(i.sample?' ('+i.sample+' von 3 Messungen)':'');
+      const value=i.unit>0 && i.unit<10**(1-k.digits)
+        ? i.unit.toLocaleString('de-DE',{maximumSignificantDigits:3,notation:i.unit<1e-12?'scientific':'standard'})
+        : this.accNum(i.unit,k.digits);
+      const price=value+unit+' pro '+k.one;
+      if (i.basis==='list') {
+        const note=i.sample>=3?' · Kein nutzbarer Durchschnitt aus '+this.accNum(i.sample)+' Messungen':
+          i.sample?' ('+i.sample+' von 3 Messungen)':'';
+        return price+' · Listenpreis, geschätzt'+note;
+      }
       return 'Ø '+price+' aus '+this.accNum(i.sample)+' '+(i.sample===1?k.one:k.sample)+(full && i.sample<5?' · grob':'');
     },
     accWord(b) {
@@ -4313,7 +4342,14 @@ function funkeykid() {
       this.accFlash=active.id;
       const notice={name:active.name,unknown:active.health.state==='unknown',rev:r.d.rev,was:undo?null:r.d.was};
       this.accNotice=notice;
-      this.$nextTick(()=>document.querySelector(this.ed?'.ui-acc-edgate .ui-btn:not(:disabled), .ui-picacts .ui-btn-soft:not(:disabled), .ui-bg.add:not(:disabled), #edBgIdea':'[data-account="'+active.id+'"] h3')?.focus({preventScroll:true}));
+      this.$nextTick(()=>{
+        const target=this.ed
+          ? [...document.querySelectorAll('.ui-acc-edgate button:enabled, [data-picture-action]:enabled')].find(el=>el.offsetWidth)
+            || document.querySelector(this.edNum()?'#edBgIdea':'#edWord')
+          : document.querySelector('[data-account="'+active.id+'"] h3');
+        target?.focus({preventScroll:true});
+        if (this.ed) target?.scrollIntoView({block:'center'});
+      });
       setTimeout(()=>{if(this.accFlash===a.id)this.accFlash='';},950);
       setTimeout(()=>{if(this.accNotice?.rev===notice.rev)this.accNotice=null;},6000);
     },
@@ -4375,6 +4411,7 @@ function funkeykid() {
       const body=s.management?{mgmt_key:remove?null:field.value.trim()}:{key:field.value.trim()};
       field.value='';
       if (!s.id) Object.assign(body,{provider:s.p,name:form.querySelector('#acc-name').value});
+      s.removing=remove;
       s.busy=true;
       try {
         const send=()=>this.accWrite(s.id?'/'+s.id+'/key':'',body,s.id?'PUT':'POST',true,s.rev);
@@ -8154,6 +8191,7 @@ function funkeykid() {
         // an open editor goes on with the order of its set as it was shown last (FUNK-126)
         if (moved && this.ed && this.ed.setId === this.activeSetId && this.activeSet) this._edOrderSet(JSON.parse(JSON.stringify(this.activeSet.track_order)), ++this._orderReads);
         this.activeSetId = setId;
+        if (moved) this.loadAccounts();
         if (moved && this.ed && this.ed.setId !== setId) this._edOrderSoon(0);      // and reads it: what was shown may be from before
         if (moved && this.libOk) this.loadOutdated();      // the count belongs to the set (FUNK-87): another page may have switched it
         if (!this._setsGoing) this.setPick = setId;
@@ -8267,7 +8305,6 @@ function funkeykid() {
     },
     async _setMoved() {
       await this.refresh();
-      this.loadAccounts();
       this.loadKeymap();                     // built-in labels follow the set's content
       this.loadQuiz();                       // the quiz asks the active set's letters (FUNK-39)
     },

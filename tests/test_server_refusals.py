@@ -214,7 +214,7 @@ def test_a_body_nobody_can_read_is_refused_in_german(st, monkeypatch, method, pa
     assert "{" not in path
     status, out = ask(method, path, data=body, headers={"Content-Type": "application/json"})
     assert status < 500 and not paid and not server.gen_jobs and server.fill_run is None, (method, path, status, out)
-    if path.startswith(("/api/generate", "/api/suggest", "/api/voices/test")) or path.endswith("/fill-voices"):
+    if path.startswith(("/api/generate", "/api/suggest", "/api/voices/test", "/api/ai-accounts")) or path.endswith("/fill-voices"):
         assert (status, out["error"]) == (400, server._BAD_REQUEST)
     if status >= 400:
         assert wrong(out["error"]) is None, (method, path, out)

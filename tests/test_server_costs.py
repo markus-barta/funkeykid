@@ -156,7 +156,7 @@ def test_a_voice_counts_its_characters(ledger, monkeypatch):
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(b"ID3" + b"\x00" * 1997))
     server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
     day = server._cost_day()
-    assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 9.0, "units_n": 1}
+    assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 9.0, "units_n": 1, "estimated_n": 1, "estimated_units": 9.0}
 
 
 def test_a_translation_counts_openrouters_cost_and_logs_it(ledger, monkeypatch):
@@ -241,7 +241,7 @@ def test_a_voice_whose_download_breaks_off_is_still_counted(ledger, monkeypatch)
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: BreakingResp())
     with pytest.raises(Exception):
         server._tts_bytes("Bär", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
-    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 3, "units": 3.0, "units_n": 1}
+    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 3, "units": 3.0, "units_n": 1, "estimated_n": 1, "estimated_units": 3.0}
 
 
 def test_elevenlabs_own_figure_is_used_when_it_sends_one(ledger, monkeypatch):

@@ -1,0 +1,21 @@
+{
+  "schema": "inspr.release-note-snapshot.v1",
+  "version": "261220142121.0.0",
+  "version_scheme": "inspr-calver-3",
+  "captured_at": "2026-12-20T14:21:21Z",
+  "membership_source": "release-manifest-tickets",
+  "field_source": "nodes.fields",
+  "frozen": true,
+  "items": [
+    {
+      "key": "FUNK-152",
+      "pill_en": "AI accounts managed",
+      "pill_de": "KI-Konten verwalten",
+      "benefit_en": "OpenRouter and ElevenLabs accounts can be stored, switched and tested with one click, with balance and an estimate of how many pictures, sounds and words are left.",
+      "benefit_de": "OpenRouter- und ElevenLabs-Konten lassen sich hinterlegen, wechseln und mit einem Klick testen, mit Guthaben und einer Schätzung, wie viele Bilder, Töne und Wörter sich noch ausgehen.",
+      "group": "features"
+    }
+  ],
+  "hidden": 0,
+  "gaps": []
+}

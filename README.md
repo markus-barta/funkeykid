@@ -40,11 +40,12 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 - **Akku-Warnung ab** (battery-low threshold, default 20 %, 0 = off) in Settings, because rechargeable NiMH cells report low levels early.
 
 ### AI content generation
+- **AI accounts (FUNK-152)** — In "KI & Dienste", add, test and switch OpenRouter and ElevenLabs accounts and see roughly how many pictures, sounds and words the balance will buy.
 - **ElevenLabs** for FX (`sound-generation`) and TTS (`text-to-speech`; voice and model per language, default model `eleven_v4`; Einstellungen › Sprachen & Stimmen).
 - **OpenRouter** for images (default `google/gemini-3-pro-image-preview`, Pixar-style prompt baked in, Pillow-resized to 64×64) and for word suggestion.
 - **Unified `/api/generate/track` endpoint** — FX / DE / EN dispatch behind one API call; returns a job id; completion streams over SSE.
 - **Wort vorschlagen (word suggestion)** — expandable editable prompt panel ("Anweisung für Vorschläge"). Server substitutes `{letter}` + `{excluded}`, tries up to three times in all on blacklist collisions, returns `{word, word_en, sound_description, image_description}`.
-- **Auto-chain on suggest** — "Übernehmen" adds the suggested word and starts the picture plus every sound the set plays (EN only with an English word) in parallel; each lands on its slot when it is done.
+- **Auto-chain on suggest** — "Übernehmen" adds the suggested word and checks the picture and each sound the set plays separately (EN only with an English word). It skips blocked actions and starts the rest in parallel. Each result lands on its slot when it is done.
 - **Per-track "Erzeugen" + auto-play** — clicking Erzeugen on a single sound track plays the clip once when ready.
 - **Fehlende Stimmen erzeugen (FUNK-75)** — one button on the Buchstaben tab makes the German voice for every word of the active set that has none. It runs on the server, word by word, with progress, "Anhalten" and a summary.
 
@@ -88,13 +89,13 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 
 ```
 /data/
-├── settings.json            # All config: sets, letters, numbers, track_order, AI prompts, voices, quiz, progress
+├── settings.json            # Config: sets, letters, numbers, track_order, AI prompts, voices, quiz, progress
 ├── place.json               # Where the keys are in the words, and what ENTER repeats: kept across a restart
 ├── sounds/                  # Active mp3s (normalized, served to paplay + browser preview)
 ├── images/                  # Active 64×64 pngs (shown by the Pixoo scene + letters UI)
 ├── ai-generated/
 │   ├── sounds/              # Pre-normalization originals + _original backups
-│   ├── images-original/     # Raw AI output (512×512)
+│   ├── images-original/     # Full-resolution PNGs
 │   └── images-resized/      # Resized 64×64 twins
 └── archive/                 # Archived (unused) assets kept for rollback
 ```

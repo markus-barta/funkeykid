@@ -3,6 +3,7 @@ import asyncio
 import atexit
 import bisect
 import contextlib
+import contextvars
 import errno
 import functools
 import ipaddress
@@ -714,6 +715,7 @@ def save_settings():
             payload = (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         except UnicodeEncodeError:
             payload = (json.dumps(settings, indent=2, ensure_ascii=True) + "\n").encode("ascii")
+        _check_save(payload)
         before = _settings_bytes()
         try:
             _write_settings_bytes(payload)
@@ -834,6 +836,43 @@ def _save_ids():
         save_settings()
     except Exception as e:
         print(f"[settings] entry ids not saved: {e}", flush=True)
+
+
+_PROTECTED = "Antwort enthielt geschützte Daten und wurde nicht gesendet."
+# Some handlers translate save failures into their own responses after rollback.
+# Remember a refusal for this request only, even when such a handler catches it.
+_save_blocked = contextvars.ContextVar("save_blocked", default=False)
+
+
+def _check_save(payload):
+    try:
+        ai_accounts.check_output(payload)
+    except aiaccounts.ProtectedData:
+        _save_blocked.set(True)
+        raise
+
+
+@web.middleware
+async def _protect_response(request, handler):
+    """Check buffered output last, including cache hits and error responses.
+    SSE checks each event at write time. FileResponse streams bypass this
+    middleware. Generated audio and image bytes are checked before storage.
+    """
+    token = _save_blocked.set(False)
+    try:
+        try:
+            response = await handler(request)
+        except web.HTTPException as error:
+            response = error
+        if _save_blocked.get():
+            raise aiaccounts.ProtectedData
+        if isinstance(response, web.Response) and response.body is not None:
+            ai_accounts.check_output(response.body)
+        return response
+    except aiaccounts.ProtectedData:
+        return web.json_response({"error": _PROTECTED}, status=500)
+    finally:
+        _save_blocked.reset(token)
 
 
 @web.middleware
@@ -2448,22 +2487,28 @@ async def api_sse(request):
     resp.content_type = "text/event-stream"
     resp.headers["Cache-Control"] = "no-cache"
     resp.headers["X-Accel-Buffering"] = "no"
-    await resp.prepare(request)
-
-    q = asyncio.Queue()
-    sse_clients.add(q)
-
     # Send initial status immediately
     status = _keyboard_status()
     status["volume"] = current_volume
     status["mqtt_connected"] = display._mqtt_connected if display else False
     # the ping first: a page that has the status knows whether this server pings, whatever comes after it
-    await resp.write(f"{SSE_PING}event: status\ndata: {json.dumps(status)}\n\n".encode())
+    initial = f"{SSE_PING}event: status\ndata: {json.dumps(status)}\n\n".encode()
+    ai_accounts.check_output(initial)
+    await resp.prepare(request)
+    q = asyncio.Queue()
+    sse_clients.add(q)
 
     try:
+        await resp.write(initial)
         while True:
-            msg = await q.get()
-            await resp.write(msg.encode())
+            payload = (await q.get()).encode()
+            try:
+                ai_accounts.check_output(payload)
+            except aiaccounts.ProtectedData:
+                # The HTTP status is committed. Replace only this event.
+                error = json.dumps({"status": 500, "error": _PROTECTED})
+                payload = f"event: error\ndata: {error}\n\n".encode()
+            await resp.write(payload)
     except (asyncio.CancelledError, ConnectionResetError):
         pass
     finally:
@@ -2760,7 +2805,7 @@ def _state_set(s):
     return out
 
 
-set_backups = setbackup.SetBackups(os.path.join(DATA_DIR, "set-backups"), lambda s: _state_set(s))
+set_backups = setbackup.SetBackups(os.path.join(DATA_DIR, "set-backups"), lambda s: _state_set(s), check_output=_check_save)
 
 
 def _keep_sets(why):
@@ -2999,7 +3044,7 @@ async def api_export_set(request):
         return web.json_response(_NO_SET, status=404)
     data = _export_copy(stored)               # snapshot now; the ZIP is built off the event loop
     body = await asyncio.get_running_loop().run_in_executor(
-        None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION)
+        None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION, ai_accounts.check_output)
     fname = re.sub(r"[^A-Za-z0-9._-]+", "-", set_id)[:60] or "set"
     print(f"[sets] exported {set_id} ({len(body)} bytes)", flush=True)
     return web.Response(body=body, content_type="application/zip",
@@ -6935,6 +6980,12 @@ async def api_voice_languages(request):
     return web.json_response(_voice_language_view())
 
 
+def _voice_name(value):
+    name = str(value or "")
+    ai_accounts.check_output(name)
+    return name[:80]
+
+
 async def api_patch_voice_language(request):
     """Body {voice_id?, voice_name?, model?}: the voice of one language. Copies go to tts_voices (and
     numbers_tts for German) so an older version after a rollback speaks with the same voice."""
@@ -6956,7 +7007,7 @@ async def api_patch_voice_language(request):
         if not _VOICE_ID_RE.match(vid):
             return web.json_response({"error": "Ungültige Stimmen-ID"}, status=400)
         cfg["voice_id"] = vid
-        cfg["voice_name"] = str(data.get("voice_name") or KNOWN_VOICE_NAMES.get(vid, ""))[:80]
+        cfg["voice_name"] = _voice_name(data.get("voice_name") or KNOWN_VOICE_NAMES.get(vid, ""))
         # FUNK-89: the language the voice itself speaks (from the library or account), if known
         vlang = _voice_lang_code(data.get("voice_language"))
         if vlang:
@@ -7007,12 +7058,21 @@ def _voice_row(v, shared):
             value = labels.get(key)
         return value if isinstance(value, str) else ""
 
-    return {"voice_id": text("voice_id"), "name": text("name")[:80],
-            "description": (text("descriptive", True) or text("description"))[:140],
+    return {"voice_id": text("voice_id"), "name": text("name"),
+            "description": text("descriptive", True) or text("description"),
             "accent": text("accent", True), "locale": text("locale"),
             "language": text("language", True), "gender": text("gender", True), "age": text("age", True),
             "preview_url": text("preview_url"), "category": text("category"),
             "rate": _num(v.get("rate")), "shared": shared}
+
+
+def _voice_response(payload):
+    # Keep complete fields in the cache. A key learned after fetching might
+    # straddle a display limit, making the shortened fragment unrecognizable.
+    rows = payload["voices"]
+    ai_accounts.check_output(*(v for row in rows for v in row.values() if isinstance(v, str)))
+    limited = [dict(row, name=row["name"][:80], description=row["description"][:140]) for row in rows]
+    return web.json_response(dict(payload, voices=limited))
 
 
 async def api_voice_list(request):
@@ -7038,7 +7098,7 @@ async def api_voice_list(request):
     cache_key = (auth.account_id, path)
     hit = _voice_list_cache.get(cache_key)
     if hit and time.time() - hit[0] < VOICE_LIST_TTL:
-        return web.json_response(hit[1])
+        return _voice_response(hit[1])
     try:
         d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path, auth)
         voices = d.get("voices")
@@ -7055,7 +7115,7 @@ async def api_voice_list(request):
         rows.sort(key=lambda r: (r["category"] == "premade", r["name"]))
     payload = {"voices": rows, "source": source, "lang": lang}
     _voice_list_cache[cache_key] = (time.time(), payload)
-    return web.json_response(payload)
+    return _voice_response(payload)
 
 
 def _voice_test_dir():
@@ -7076,7 +7136,7 @@ async def api_voice_test(request):
     if data.get("voice_id"):
         if not _VOICE_ID_RE.match(str(data["voice_id"])):
             return web.json_response({"error": "Ungültige Stimmen-ID"}, status=400)
-        profile = dict(profile, voice_id=data["voice_id"], voice_name=str(data.get("voice_name") or "")[:80])
+        profile = dict(profile, voice_id=data["voice_id"], voice_name=_voice_name(data.get("voice_name")))
     if data.get("model"):
         if data["model"] not in TTS_MODELS:
             return web.json_response({"error": "Unbekanntes Modell"}, status=400)
@@ -8565,7 +8625,7 @@ def _reload_runtime():
 
 
 def create_app():
-    app = web.Application(middlewares=[_check_writes, _note_changes, _save_errors])
+    app = web.Application(middlewares=[_protect_response, _check_writes, _note_changes, _save_errors])
     app.cleanup_ctx.append(_sse_pings)
     # Status
     app.router.add_get("/api/events", api_sse)
@@ -8727,7 +8787,7 @@ def main():
 
     # Display (MQTT). Every (re)connect re-publishes keyboard-info, which also
     # clears a retained last-will "offline" message.
-    display = Display(settings)
+    display = Display(settings, check_output=ai_accounts.check_output)
     display.on_connected = _publish_keyboard_status
     display.connect()
 

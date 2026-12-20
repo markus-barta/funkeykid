@@ -730,3 +730,53 @@ def test_sound_rechecks_translator_at_both_boundaries(accounts, tmp_path, monkey
     else:
         assert calls == (["translate"] if when == "translating" else [])
         assert job["error_kind"] == "account_gone"
+
+
+@pytest.mark.parametrize("field,limit", [("name", 80), ("description", 140)])
+def test_voice_limit_cannot_publish_or_store_partial_key(accounts, tmp_path, monkeypatch, field, limit):
+    setup_data(tmp_path, monkeypatch)
+    secret = "sk_" + "0123456789abcdef" * 3
+    accounts.add("elevenlabs", "Other", secret)
+    before = Path(server.SETTINGS_PATH).read_bytes()
+    text = "a" * (limit - len(secret) + 1) + secret
+    row = {"voice_id": "voice1234", field: text}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: response({"voices": [row]}))
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            voices = await client.get("/api/voices")
+            assert voices.status == 502 and secret[:-1] not in await voices.text()
+            selected = await client.patch("/api/voice-languages/de", json={"voice_id": "voice1234", "voice_name": text})
+            assert selected.status == 500 and (await selected.json()) == {"error": server._PROTECTED}
+    asyncio.run(run())
+    assert Path(server.SETTINGS_PATH).read_bytes() == before and not server._voice_list_cache
+
+
+def test_persistence_and_mqtt_reject_known_secrets(accounts, tmp_path, monkeypatch, caplog, capsys):
+    from types import SimpleNamespace
+    setup_data(tmp_path, monkeypatch)
+    original = Path(server.SETTINGS_PATH).read_bytes()
+    folder = Path(server.set_backups.folder)
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    server.settings["sets"]["s"]["name"] = EL
+    with pytest.raises(aiaccounts.ProtectedData):
+        server.save_settings()
+    assert not server._keep_sets("day")
+    assert original == Path(server.SETTINGS_PATH).read_bytes()
+    assert before == {p.name: p.read_bytes() for p in folder.iterdir()}
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            for path in ("/api/settings", "/api/sets/s/export"):
+                result = await client.get(path)
+                assert result.status == 500 and (await result.json()) == {"error": server._PROTECTED}
+    asyncio.run(run())
+
+    calls = []
+    display = server.Display({}, check_output=accounts.check_output)
+    display._prefix = "test"
+    display._mqtt_client = SimpleNamespace(publish=lambda *a, **k: calls.append(a))
+    display._mqtt_connected = True
+    display._mqtt_publish("display", {"word": OR})
+    assert not calls and OR not in caplog.text and EL not in caplog.text
+    assert all(OR not in data and EL not in data for data in capsys.readouterr())

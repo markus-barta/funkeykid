@@ -115,6 +115,11 @@ def play_sound(sound_file, device=None):
     mqtt_log(f"Playing: {os.path.basename(sound_file)}")
 
 
+def _publish(topic, payload, **options):
+    host_accounts.check_output(topic, payload)
+    mqtt_client.publish(topic, payload, **options)
+
+
 def mqtt_log(message, level="info"):
     """Send debug log to MQTT."""
     global mqtt_client
@@ -125,7 +130,7 @@ def mqtt_log(message, level="info"):
                 "level": level,
                 "message": message
             })
-            mqtt_client.publish(
+            _publish(
                 f"{mqtt_topic_prefix}/debug",
                 payload, qos=0
             )
@@ -144,7 +149,7 @@ def mqtt_publish_status(key_name=None, sound_file=None, word=None):
                 "word": word,
                 "sound_playing": os.path.basename(sound_file) if sound_file else None
             })
-            mqtt_client.publish(
+            _publish(
                 f"{mqtt_topic_prefix}/status",
                 payload, qos=0, retain=True
             )
@@ -163,7 +168,7 @@ def mqtt_publish_display(letter, word, color=None):
                 "color": color or random_color(),
                 "timestamp": time.time()
             })
-            mqtt_client.publish(
+            _publish(
                 pixoo_mqtt_topic,
                 payload, qos=0
             )

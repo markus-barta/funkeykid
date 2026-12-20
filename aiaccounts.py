@@ -83,6 +83,17 @@ def sensitive(content, secrets):
     return any(secret in data for secret in secrets)
 
 
+class ProtectedData(Exception):
+    """Publication refused. Never attach the matching value to the exception."""
+
+
+def check_output(secrets, *parts):
+    """Last check of the actual bytes or strings leaving the process."""
+    if any(sensitive(part, secrets) for part in parts):
+        log.warning("Ausgabe mit geschützten Daten blockiert.")
+        raise ProtectedData
+
+
 def _check_key(provider, value):
     # Accept both opaque tokens and provider-prefixed keys. Reject pasted names,
     # previews, placeholders and credentials for the other provider.
@@ -396,6 +407,9 @@ class Accounts:
                     if self.on_secrets_changed:
                         self.on_secrets_changed(updated)
             return self._snapshot
+
+    def check_output(self, *parts):
+        check_output(self.snapshot(), *parts)
 
     def contains_secret(self, text):
         return sensitive(text, self.snapshot())

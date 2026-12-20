@@ -6381,7 +6381,7 @@ def _to_english(text, what="sound", bound=None):
     return result
 
 
-def _to_english_ex(text, what="sound", bound=None):
+def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
     """(English, None) via OpenRouter, unchanged if it already is English; or (None, the exception) so a
     caller can tell the parent why (credit, key, connection). Blocking: call from a worker thread or an
     executor."""
@@ -6402,7 +6402,7 @@ def _to_english_ex(text, what="sound", bound=None):
         auth = ai_accounts.openrouter_auth(bound)
         if not auth:
             return None, _Refused(_no_key("OpenRouter"))
-        with auth.open(req, timeout=20) as resp:
+        with auth.open(req, timeout=20, needs_voice=bound if needs_voice else None) as resp:
             d = json.load(resp)
         cost = _or_cost(d)
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
@@ -6426,7 +6426,7 @@ def _english_sfx_prompt(prompt, bound):
     (credit, key, connection) instead of paying for a prompt the sound model does not understand."""
     if not bound["openrouter"]:
         return prompt, None
-    return _to_english_ex(prompt, "sound", bound)
+    return _to_english_ex(prompt, "sound", bound, needs_voice=True)
 
 
 def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
@@ -6437,6 +6437,8 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
     bound = bound or ai_accounts.bind()
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
+        if not ai_accounts.elevenlabs_auth(bound):
+            raise _Refused(_no_key("ElevenLabs"))
         sent, err = _english_sfx_prompt(prompt, bound)         # FUNK-83: the sound model understands English
         if err is not None:                             # the rewrite failed: nothing is paid for, the reason shows
             _job_failed(job_id, "openrouter", err, "translate", TRANSLATE_MODEL, prompt)

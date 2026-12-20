@@ -56,7 +56,7 @@ def test_the_rewrite_is_cached(monkeypatch):
 def test_a_rewrite_that_fails_for_credit_says_so(monkeypatch, tmp_path):
     import urllib.error
     sent = sound_worker(monkeypatch, tmp_path)
-    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound", bound=None: (None, urllib.error.HTTPError("u", 402, "x", {}, io.BytesIO(b'{"error":{"message":"Insufficient credits"}}'))))
+    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound", bound=None, **kw: (None, urllib.error.HTTPError("u", 402, "x", {}, io.BytesIO(b'{"error":{"message":"Insufficient credits"}}'))))
     server._gen_sound_worker("j1", "Hund", "dog barking", 4, "h_hund_fx.mp3")
     job = server.gen_jobs["j1"]
     assert sent == [] and job["status"] == "error" and job["error_code"] == 402
@@ -83,7 +83,7 @@ def sound_worker(monkeypatch, tmp_path):
 
 def test_the_sound_worker_sends_english_and_records_it(monkeypatch, tmp_path):
     sent = sound_worker(monkeypatch, tmp_path)
-    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound", bound=None: ("branch cracking", None))
+    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound", bound=None, **kw: ("branch cracking", None))
     server._gen_sound_worker("j1", "Äste", "Knacken wenn ein Ast bricht", 4, "ae_aeste_fx.mp3")
     assert sent[0]["text"] == "branch cracking"
     assert server.gen_jobs["j1"]["prompt_sent"] == "branch cracking" and server.gen_jobs["j1"]["status"] == "done"
@@ -109,7 +109,7 @@ def test_a_suggestion_asks_for_english_and_gets_english_descriptions(monkeypatch
     asked = openrouter(monkeypatch, answer=json.dumps({"word": "Äste", "word_en": "branches", "sound_description": "Knacken wenn ein Ast bricht",
                                                       "image_description": "Mehrere Äste mit Blättern"}))
     rewrites = []
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: rewrites.append((t, w)) or ("EN " + w))
+    monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None, **kw: rewrites.append((t, w)) or ("EN " + w))
     d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": "Ä"}))).body)
     user = asked[0]["messages"][1]["content"]
     assert "IMMER auf Englisch" in user and "word_en" in user
@@ -125,7 +125,7 @@ def test_a_failed_rewrite_gives_none(monkeypatch, fail, answer):
 
 def test_a_failed_rewrite_stops_the_job_before_elevenlabs(monkeypatch, tmp_path):
     sent = sound_worker(monkeypatch, tmp_path)
-    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound", bound=None: (None, OSError("connection reset")))
+    monkeypatch.setattr(server, "_to_english_ex", lambda t, w="sound", bound=None, **kw: (None, OSError("connection reset")))
     server._gen_sound_worker("j1", "Äste", "Knacken wenn ein Ast bricht", 4, "ae_aeste_fx.mp3")
     job = server.gen_jobs["j1"]
     assert sent == [] and job["status"] == "error" and job["error"].startswith("Übersetzung ins Englische: ")

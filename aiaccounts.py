@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -198,17 +199,19 @@ class Auth:
     key: str = field(repr=False)
     headers: dict = field(repr=False)
     state: State = field(repr=False)
+    provider: str
     store: "Accounts" = field(repr=False)
     test_sequence: int | None = None
 
-    def open(self, request, timeout):
+    def open(self, request, timeout, *, needs_voice=None):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
         for name, value in self.headers.items():
             request.add_unredirected_header(name, value)
         if request.data is not None:
             request.add_header("Content-Type", "application/json")
         try:
-            return urllib.request.urlopen(request, timeout=timeout)
+            with self.store.reserve(self, needs_voice):
+                return urllib.request.urlopen(request, timeout=timeout)
         except urllib.error.HTTPError as error:
             if error.code in (401, 402) and self.test_sequence is None:
                 self.state.denied(error.code)
@@ -236,6 +239,7 @@ class Accounts:
         self._doc = _empty()
         self._keys = None
         self.states = {}
+        self._inflight = {}
         self._decrypted = {}
         self._stored = ()
 
@@ -423,7 +427,8 @@ class Accounts:
             if self.locked:
                 return
             cutoff = time.time() - RETENTION
-            keep = [a for a in self._doc["accounts"] if a["deleted_at"] is None or a["deleted_at"] > cutoff]
+            keep = [a for a in self._doc["accounts"]
+                    if a["deleted_at"] is None or a["deleted_at"] > cutoff or a["id"] in self._inflight]
             if len(keep) != len(self._doc["accounts"]):
                 self._save(keep, self._doc["active"], "purge")
 
@@ -441,26 +446,52 @@ class Accounts:
         with self._lock:
             return {provider: self._selected(provider) for provider in HOST}
 
+    def _resolve(self, provider, ident):
+        if ident == "env-" + provider:
+            key = self._env.get(HOST[provider][0])
+        else:
+            try:
+                account = self._find(ident)
+            except KeyError:
+                raise AccountUnavailable from None
+            if account["provider"] != provider:
+                raise AccountUnavailable
+            key = self._decrypted.get(ident) if self._keys else None
+        if not key:
+            raise AccountUnavailable
+        return key
+
+    @contextmanager
+    def reserve(self, auth, needs_voice=None):
+        """Reservation starts dispatch. Deletion marks the account unavailable
+        immediately for new reservations. Already reserved calls may finish,
+        and purge waits for them. The settings lock never covers network I/O.
+        """
+        ident = auth.account_id
+        with self._lock:
+            if self._resolve(auth.provider, ident) != auth.key:
+                raise AccountUnavailable
+            # A sound must still have its bound voice account before paying for translation.
+            if needs_voice is not None:
+                self._resolve("elevenlabs", needs_voice["elevenlabs"])
+            self._inflight[ident] = self._inflight.get(ident, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._inflight[ident] -= 1
+                if not self._inflight[ident]:
+                    del self._inflight[ident]
+
     def _auth(self, provider, bound, test):
         with self._lock:
             ident = self._selected(provider) if bound is None else bound[provider]
             if ident is None:
                 return None
-            if ident == "env-" + provider:
-                key = self._env.get(HOST[provider][0])
-            else:
-                try:
-                    account = self._find(ident)
-                except KeyError:
-                    raise AccountUnavailable from None
-                if account["provider"] != provider:
-                    raise AccountUnavailable
-                key = self._decrypted.get(ident) if self._keys else None
-            if not key:
-                raise AccountUnavailable
+            key = self._resolve(provider, ident)
             headers = {"Authorization": f"Bearer {key}"} if provider == "openrouter" else {"xi-api-key": key}
             state = self.states.setdefault(ident, State())
-            return Auth(ident, key, headers, state, self, state.start_test() if test else None)
+            return Auth(ident, key, headers, state, provider, self, state.start_test() if test else None)
 
     def openrouter_auth(self, bound=None, *, test=False):
         return self._auth("openrouter", bound, test)

@@ -435,3 +435,57 @@ def test_ordinary_words_ending_in_xi_are_not_key_prefixes(accounts):
     text = "Taxi-Fahrt, Taxi-Hupe"
     assert accounts.openrouter_auth().checked(text) == text
     assert not accounts.contains_secret(text)
+
+
+def test_deleted_queued_voice_prevents_translation(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    bound = accounts.bind()
+    accounts.delete(bound["elevenlabs"])
+    server.gen_jobs["queued"] = {"id": "queued"}
+    monkeypatch.setattr(server, "_loop", None)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: pytest.fail("paid dispatch"))
+    server._gen_sound_worker("queued", "Hund", "Bellen", 4, "hund.mp3", bound)
+    assert "entfernt" in server.gen_jobs["queued"]["error"]
+
+
+@pytest.mark.parametrize("after_reservation", [True, False])
+def test_voice_deletion_at_dispatch_boundary(accounts, monkeypatch, after_reservation):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    paused, resume = threading.Event(), threading.Event()
+    real = aiaccounts.Auth.open
+    bound = accounts.bind()
+    ident = bound["elevenlabs"]
+
+    def wait():
+        paused.set()
+        assert resume.wait(5)
+
+    def delayed(auth, *args, **kwargs):
+        if not after_reservation:
+            wait()
+        return real(auth, *args, **kwargs)
+
+    def dispatch(*args, **kwargs):
+        if not after_reservation:
+            pytest.fail("deleted between auth and dispatch")
+        wait()
+        return io.BytesIO(b"x" * 2000)
+
+    monkeypatch.setattr(aiaccounts.Auth, "open", delayed)
+    monkeypatch.setattr(urllib.request, "urlopen", dispatch)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(server._tts_bytes, "Hund", {"voice_id": "v", "model": "m"}, bound=bound)
+        try:
+            assert paused.wait(5)
+            assert accounts._inflight.get(ident, 0) == int(after_reservation)
+            accounts.delete(ident)
+        finally:
+            resume.set()
+        if after_reservation:
+            assert len(future.result()) == 2000
+        else:
+            with pytest.raises(aiaccounts.AccountUnavailable):
+                future.result()
+        assert not accounts._inflight

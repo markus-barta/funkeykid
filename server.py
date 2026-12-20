@@ -5697,7 +5697,7 @@ def _ai_log_clean(e, secrets=None):
                 out[k] = _ai_log_text(e.get(k), secrets)
         usd, chars = _cost_num(e.get("cost_usd")), _cost_num(e.get("chars"))
         if usd is not None:
-            out["cost_usd"] = round(float(usd), 6)
+            out["cost_usd"] = usd if out["action"] == "test" else round(float(usd), 6)
         ident = e.get("account_id")
         if (isinstance(ident, str) and re.fullmatch(r"env-(?:openrouter|elevenlabs)|[0-9a-f]{32}", ident)
                 and not secrets.contains(ident)):
@@ -8194,8 +8194,18 @@ def _free_check(auth, management, steps, details, *, check=None):
     if _invalid_inference(balance):
         raise aiaccounts.AccountRefusal(422, "key_rejected", balance["warning"])
     if management and balance.get("warning"):
-        raise aiaccounts.AccountRefusal(422, "management", balance["warning"])
+        raise aiaccounts.AccountRefusal(422, "management", _proposal_error(balance))
     details["balance"] = balance
+
+
+def _proposal_error(balance, installed=None):
+    reason = balance["warning"]
+    if balance.get("code") == 403:
+        reason = "Guthaben unbekannt. Dem neuen Verwaltungsschlüssel fehlt die Berechtigung für diese Abfrage."
+    elif balance.get("code") == 401:
+        reason = "Guthaben unbekannt. OpenRouter hat den neuen Verwaltungsschlüssel abgelehnt."
+    return (reason + " Der Schlüssel wurde nicht gespeichert."
+            + (" Der bisherige bleibt erhalten." if installed else ""))
 
 
 def _invalid_inference(balance):
@@ -8330,7 +8340,7 @@ def _measure(check):
         balance = _balance(auth, proposal or check.management, key)
         if proposal and balance.get("warning"):
             # A rejected proposal is not evidence against the installed key.
-            check.rejection = balance["warning"]
+            check.rejection = _proposal_error(balance, check.management)
             balance = _balance(auth, check.management, key)
         with ai_accounts.transaction():
             if proposal is not None or not check.proposal or _invalid_inference(balance):
@@ -8340,7 +8350,7 @@ def _measure(check):
             proposal = check.proposal
         proposed = _balance(auth, proposal, key)
         if proposed.get("warning"):
-            check.rejection = proposed["warning"]
+            check.rejection = _proposal_error(proposed, check.management)
         else:
             balance = proposed
     else:

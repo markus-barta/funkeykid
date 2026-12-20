@@ -31,6 +31,7 @@ class Provider:
         self.calls = []
         self.errors = {}
         self.balance = 12.6
+        self.charge = .000023
         self.limit = {"limit": 10, "limit_remaining": 3, "limit_reset": "monthly"}
         self.used = 10
         self.header = True
@@ -65,7 +66,7 @@ class Provider:
             "keys": {"data": self.keys},
             "credits": {"data": dict(total_credits=self.balance + 2, total_usage=2, label=MASK)},
             "subscription": dict(character_limit=1000, character_count=self.used, tier="creator", xi_api_key_preview=MASK),
-            "completions": {"choices": [{"message": {"content": "ok"}}], "usage": {"cost": .000023}},
+            "completions": {"choices": [{"message": {"content": "ok"}}], "usage": {"cost": self.charge}},
         }[action]
         return io.BytesIO(json.dumps(result).encode())
 
@@ -187,6 +188,22 @@ def test_validation_never_saves_errors(lab, error, status, kind):
             assert (await send(data=add(), status=status))["error_code"] == kind
     asyncio.run(run())
     assert server.ai_accounts.path.read_bytes() == before
+
+
+def test_tiny_test_charge_survives_log_reload(lab):
+    lab.charge = .00000045
+
+    async def run():
+        async with routes() as send:
+            result = await send("/env-openrouter/test", {"op": "tiny"})
+            assert result["cost"]["amount"] == lab.charge
+            assert server.ai_log[-1]["cost_usd"] == lab.charge
+
+    asyncio.run(run())
+    assert server._ai_log_flush(5)
+    server.ai_log.clear()
+    server._ai_log_load()
+    assert server.ai_log[-1]["cost_usd"] == lab.charge
 
 
 def test_locked_vault_host_works(lab, tmp_path, monkeypatch):
@@ -404,6 +421,23 @@ def test_management_binding_must_be_proven(lab, problem):
             out = await send("/" + saved["created"] + "/key", dict(mgmt_key=MGMT, op="m"), "PUT", 422)
             assert "Guthaben unbekannt" in out["error"]
             assert server.ai_accounts.path.read_bytes() == before
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("installed", [False, True])
+def test_rejected_management_proposal_explains_what_was_kept(lab, status, installed):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(mgmt_key=MGMT) if installed else add(), status=201)
+            lab.errors["credits", "Bearer " + REPLACEMENT] = status
+            result = await send("/" + saved["created"] + "/key", dict(mgmt_key=REPLACEMENT, op="attach"), "PUT", 422)
+            message = result["error"]
+            assert "nicht gespeichert" in message and "entfernen" not in message
+            assert ("bisherige bleibt erhalten" in message) is installed
+            current = account(await send(method="GET"))
+            assert current["identity"]["management_key"] is installed
+            assert current["balance"]["usd"] == 12.6
     asyncio.run(run())
 
 

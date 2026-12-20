@@ -4519,18 +4519,19 @@ def _publish_new(src, folder, want, folders):
     raise FileExistsError(want)
 
 
-def _normalize_staged(raw):
+def _normalize_staged(raw, *, generated=False):
     """Normalize a staged sound into a second staged file. Returns (path to publish, normalized).
 
-    The raw file is complete, so when normalization does not run or fails, the raw file is
-    what gets published (FUNK-1: the caller always gets a usable file); a half-written
-    normalized file is never used. Storage errors outside normalize_mp3 propagate.
+    Uploads retain their original file on failure. A failed encode of provider
+    audio must stop the job before either file enters the library.
     """
     out = _staging(raw.rpartition(".")[2])
     try:
-        normed = normalize_mp3(raw, out)
+        normed = normalize_mp3(raw, out, generated=generated)
     except OSError:                         # its own fallback copy failed (disk full): the raw file is complete
         _remove_quiet(out)
+        if generated:
+            raise
         return raw, False
     except BaseException:
         _remove_quiet(out)
@@ -4549,7 +4550,7 @@ def _store_generated_sound(audio_data, filename):
     try:
         with open(raw, "xb") as f:
             f.write(audio_data)
-        src, normed = _normalize_staged(raw)
+        src, normed = _normalize_staged(raw, generated=True)
         os.makedirs(SOUNDS_DIR, exist_ok=True)
         parts = (audio_data, Path(src).read_bytes()) if normed else (audio_data,)
         with ai_accounts.provider_commit(*parts):
@@ -5536,11 +5537,11 @@ def _normalize_target_lufs():
         return -16.0
 
 
-def normalize_mp3(in_path, out_path):
+def normalize_mp3(in_path, out_path, *, generated=False):
     """Apply EBU R128 loudnorm with ffmpeg. Returns True on success.
 
-    Falls back to `shutil.copy2` if ffmpeg is absent, normalization is
-    disabled, or the encode fails — the caller always gets a usable file.
+    Copy when disabled or unavailable. Only user files may fall back to
+    the original after FFmpeg rejects the input.
     """
     import shutil
     if not _normalize_enabled():
@@ -5564,6 +5565,8 @@ def normalize_mp3(in_path, out_path):
             ],
             timeout=60,
         )
+        if generated and (code != 0 or not os.path.isfile(out_path) or not os.path.getsize(out_path)):
+            raise aiaccounts.InvalidAudio
         if code != 0:
             err = err.decode("utf-8", errors="replace")[:300]
             print(f"[norm] ffmpeg failed on {in_path}: {err}", flush=True)
@@ -5575,6 +5578,8 @@ def normalize_mp3(in_path, out_path):
         shutil.copy2(in_path, out_path)
         return False
     except subprocess.TimeoutExpired:
+        if generated:
+            raise aiaccounts.InvalidAudio from None
         print(f"[norm] ffmpeg timeout on {in_path}", flush=True)
         try:
             shutil.copy2(in_path, out_path)
@@ -5582,6 +5587,8 @@ def normalize_mp3(in_path, out_path):
             pass
         return False
     except Exception as e:
+        if generated:
+            raise
         print(f"[norm] unexpected error on {in_path}: {e}", flush=True)
         try:
             shutil.copy2(in_path, out_path)
@@ -6275,6 +6282,8 @@ def _provider_error(provider, exc):
         return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, Failure.NETWORK
     if isinstance(exc, aiaccounts.TTSInputError):
         return str(exc), None, Failure.VALIDATION
+    if isinstance(exc, aiaccounts.InvalidAudio):
+        return "ElevenLabs hat keine lesbare Audiodatei geliefert.", None, Failure.INVALID_RESPONSE
     if isinstance(exc, _MissingImage):
         return "OpenRouter: Keine Bilddaten erhalten", None, Failure.INVALID_RESPONSE
     if isinstance(exc, _Refused):                   # our own checks: empty result, no image data

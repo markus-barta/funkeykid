@@ -136,6 +136,8 @@ def test_a_failed_save_keeps_the_old_config(ledger, monkeypatch):
 
 
 class FakeResp:
+    headers = {"Content-Type": "audio/mpeg"}
+
     def __init__(self, body):
         self._b = body if isinstance(body, bytes) else json.dumps(body).encode()
 
@@ -151,7 +153,7 @@ class FakeResp:
 
 
 def test_a_voice_counts_its_characters(ledger, monkeypatch):
-    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(b"\x00" * 2000))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(b"ID3" + b"\x00" * 1997))
     server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
     day = server._cost_day()
     assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 9.0, "units_n": 1}
@@ -207,7 +209,7 @@ def test_a_save_that_fails_after_the_file_was_replaced_leaves_memory_as_on_disk(
 
 
 def test_flash_characters_count_half_for_the_estimate(ledger, monkeypatch):
-    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(b"\x00" * 2000))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(b"ID3" + b"\x00" * 1997))
     server.settings["ai_costs"] = {"elevenlabs_usd_per_1k_chars": 0.3}
     server._tts_bytes("x" * 1000, {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
     server._tts_bytes("y" * 1000, {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
@@ -245,8 +247,8 @@ def test_a_voice_whose_download_breaks_off_is_still_counted(ledger, monkeypatch)
 def test_elevenlabs_own_figure_is_used_when_it_sends_one(ledger, monkeypatch):
     class WithHeader(FakeResp):
         def __init__(self):
-            super().__init__(b"\x00" * 2000)
-            self.headers = {"character-cost": "7"}
+            super().__init__(b"ID3" + b"\x00" * 1997)
+            self.headers = {**self.headers, "character-cost": "7"}
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: WithHeader())
     server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
     assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 7.0, "units_n": 1}

@@ -19,6 +19,8 @@ import server  # noqa: E402
 
 
 class Resp(io.BytesIO):
+    headers = {"Content-Type": "audio/mpeg"}
+
     def __enter__(self):
         return self
 
@@ -74,7 +76,7 @@ def sound_worker(monkeypatch, tmp_path):
 
     def eleven(_transfer, req, timeout=None):
         sent.append(json.loads(req.data))
-        return Resp(b"x" * 2000)
+        return Resp(b"ID3" + b"x" * 1997)
     monkeypatch.setattr("aiaccounts._Transfer._open", eleven)
     return sent
 

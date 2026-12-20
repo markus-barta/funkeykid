@@ -57,6 +57,12 @@ def response(payload):
     return io.BytesIO(json.dumps(payload).encode())
 
 
+def mp3_response():
+    stream = io.BytesIO(b"ID3" + b"x" * 1997)
+    stream.headers = {"Content-Type": "audio/mpeg"}
+    return stream
+
+
 def rejected(code):
     return urllib.error.HTTPError("https://example.invalid", code, OR, {},
                                   response({"error": {"message": f"{EL} {MASK} {OR}"}}))
@@ -569,7 +575,7 @@ def test_voice_deletion_at_dispatch_boundary(accounts, monkeypatch, after_reserv
         if not after_reservation:
             pytest.fail("deleted between auth and dispatch")
         wait()
-        return io.BytesIO(b"x" * 2000)
+        return mp3_response()
 
     monkeypatch.setattr(aiaccounts.Auth, "open", delayed)
     monkeypatch.setattr("aiaccounts._Transfer._open", dispatch)
@@ -723,7 +729,7 @@ def test_sound_rechecks_translator_at_both_boundaries(accounts, tmp_path, monkey
             accounts.delete(bound["openrouter"])
             return response({"choices": [{"message": {"content": "barking"}}]})
         calls.append(json.loads(req.data)["text"])
-        return io.BytesIO(b"a" * 2000)
+        return mp3_response()
 
     monkeypatch.setattr(server, "_loop", None)
     monkeypatch.setattr(server, "_store_generated_sound", lambda *a: False)
@@ -1144,12 +1150,27 @@ def offline_connection(monkeypatch, response_bytes):
     return sockets
 
 
-@pytest.mark.parametrize("declared,delivered", [(8192, 2048), (0, 0), (999, 999), (2048, 2048)])
-def test_complete_audio_required_by_server_and_player(accounts, tmp_path, monkeypatch, declared, delivered):
+def audio_reply(data, media="audio/mpeg", declared=None):
+    length = len(data) if declared is None else declared
+    return f"HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nContent-Length: {length}\r\n\r\n".encode() + data
+
+
+def standalone_player(monkeypatch):
     import runpy
     import sys
     from types import SimpleNamespace
-    wire = f"HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\n\r\n".encode() + b"x" * delivered
+    monkeypatch.setitem(sys.modules, "evdev", SimpleNamespace())
+    monkeypatch.setenv("ELEVENLABS_API_KEY", EL)
+    player = runpy.run_path(str(Path(server.__file__).with_name("funkeykid.py")))
+    speak = player["tts_speak"]
+    played = []
+    monkeypatch.setitem(speak.__globals__, "play_sound", played.append)
+    return speak, played
+
+
+@pytest.mark.parametrize("declared,delivered", [(8192, 2048), (0, 0), (999, 999), (2048, 2048)])
+def test_complete_audio_required_by_server_and_player(accounts, tmp_path, monkeypatch, declared, delivered):
+    wire = audio_reply((b"ID3" + b"x" * delivered)[:delivered], declared=declared)
     sockets = offline_connection(monkeypatch, wire)
     good = delivered == declared and delivered >= 1000
     profile = {"voice_id": "voice1234", "model": "eleven_v4"}
@@ -1159,12 +1180,7 @@ def test_complete_audio_required_by_server_and_player(accounts, tmp_path, monkey
         with pytest.raises(ValueError) as failed:
             server._tts_bytes("Test", profile)
         assert server._provider_error("elevenlabs", failed.value)[2] == server.Failure.INVALID_RESPONSE
-    monkeypatch.setitem(sys.modules, "evdev", SimpleNamespace())
-    monkeypatch.setenv("ELEVENLABS_API_KEY", EL)
-    player = runpy.run_path(str(Path(server.__file__).with_name("funkeykid.py")))
-    speak = player["tts_speak"]
-    played = []
-    monkeypatch.setitem(speak.__globals__, "play_sound", played.append)
+    speak, played = standalone_player(monkeypatch)
     cache = tmp_path / "cache"
     speak("Test", {"tts": {"cache_dir": str(cache)}})
     assert bool(played) == (cache / "Test.mp3").exists() == good
@@ -1244,7 +1260,7 @@ def test_tts_budget_before_dispatch(accounts, model, monkeypatch):
     profile = {"model": model, "voice_id": "voice1234"}
     charges = []
     monkeypatch.setattr(server, "_cost_record", lambda *args, **kw: charges.append(kw))
-    sockets = offline_connection(monkeypatch, b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n\r\n" + b"x" * 1024)
+    sockets = offline_connection(monkeypatch, audio_reply(b"ID3" + b"x" * 1021))
     with pytest.raises(aiaccounts.TTSInputError) as failed:
         server._tts_bytes("ä" * (cap + 1), profile)
     assert server._provider_error("elevenlabs", failed.value)[2] == server.Failure.VALIDATION
@@ -1270,3 +1286,83 @@ def test_long_flash_request_never_starts_a_job(accounts, tmp_path, monkeypatch):
 
     asyncio.run(run())
     assert not server.gen_jobs and not sockets and not charges
+
+
+@pytest.mark.parametrize("media,signature,valid", [
+    ("audio/mpeg", b"ID3", True), ("audio/mpeg; charset=binary", b"\xff\xfb", True),
+    ("audio/ogg", b"OggS", True), ("audio/wav", b"RIFF1234WAVE", True),
+    ("application/octet-stream", b"\xff\xe3", True), ("application/octet-stream", b"<html>", False),
+    ("audio/mpeg", b"<html>", False), ("audio/wav", b"RIFF1234AVI ", False),
+    ("audio/mpeg", b"\xff\x00", False), ("text/html", b"ID3", False), ("", b"ID3", False),
+])
+def test_audio_requires_supported_header_and_signature(accounts, monkeypatch, media, signature, valid):
+    data = signature + b"x" * 2000
+    offline_connection(monkeypatch, audio_reply(data, media))
+    profile = {"voice_id": "v", "model": "eleven_v4"}
+    if valid:
+        assert server._tts_bytes("Test", profile) == data
+    else:
+        with pytest.raises(aiaccounts.InvalidAudio):
+            server._tts_bytes("Test", profile)
+
+
+HTML_PAGE = audio_reply(b"<html>" + b"maintenance " * 200 + b"</html>", "text/html")
+
+
+def test_html_never_becomes_a_voice_sample_or_player_cache(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    sockets = offline_connection(monkeypatch, HTML_PAGE)
+    speak, played = standalone_player(monkeypatch)
+    cache = tmp_path / "cache"
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            for _ in range(2):
+                result = await client.post("/api/voices/test", json={"lang": "de"})
+                assert result.status == 502 and "Audiodatei" in (await result.json())["error"]
+                speak("Test", {"tts": {"cache_dir": str(cache)}})
+
+    asyncio.run(run())
+    assert len(sockets) == 4 and not played and not list(cache.iterdir())
+    assert [p.name for p in Path(server._voice_test_dir()).iterdir()] == ["test.mp3"]
+
+
+@pytest.mark.parametrize("ffmpeg_rejects", [False, True])
+def test_invalid_audio_is_billed_but_never_published_or_applied(accounts, tmp_path, monkeypatch, ffmpeg_rejects):
+    setup_data(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "fill_run", None)
+    monkeypatch.setattr(server, "_issued_media_names", set())
+    monkeypatch.setattr(server, "SOUND_DIRS", (server.SOUNDS_DIR,))
+    monkeypatch.setattr(server, "_run_ffmpeg", lambda *a, **k: (1, b"invalid frame") if ffmpeg_rejects
+                        else pytest.fail("HTML reached FFmpeg"))
+    charges = []
+    monkeypatch.setattr(server, "_cost_record", lambda *a, **k: charges.append(a))
+    sockets = offline_connection(monkeypatch, audio_reply(b"ID3" + b"x" * 2000) if ffmpeg_rejects else HTML_PAGE)
+    server.settings["voice_languages"]["de"]["approved"] = server._voice_profile("de")
+    entries = server.settings["sets"]["s"]["letters"]["A"]["entries"]
+    entries[:] = [dict(entries[0], id=f"test000{i}", word=word, tracks={"DE": {"file": "a.mp3"}})
+                  for i, word in enumerate(("Apfel", "Affe", "Ampel", "Auto"))]
+    before = server._fill_items("s", "DE", "redo")
+    assert len(before) == 4
+
+    async def run():
+        monkeypatch.setattr(server, "_loop", asyncio.get_running_loop())
+        async with TestClient(TestServer(server.create_app())) as client:
+            result = await client.post("/api/generate/tts", json={"text": "Test"})
+            job = server.gen_jobs[(await result.json())["job_id"]]
+            async with asyncio.timeout(5):
+                while job["status"] in ("queued", "generating"):
+                    await asyncio.sleep(.01)
+            assert job["status"] == "error"
+            result = await client.post("/api/sets/s/fill-voices", json={"mode": "redo"})
+            assert result.status == 200
+            await asyncio.wait_for(server.fill_run["_task"], 5)
+
+    asyncio.run(run())
+    assert server.fill_run["done"] == 0 and server.fill_run["failed"] == server.FILL_MAX_FAILS_IN_ROW
+    assert len(charges) == len(sockets) == len(server.gen_jobs) == 1 + server.fill_run["failed"]
+    assert all(j["error_kind"] == "invalid_response" and "Audiodatei" in j["error"] for j in server.gen_jobs.values())
+    assert server._fill_items("s", "DE", "redo") == before and not server._voice_meta()
+    assert all(e["tracks"]["DE"]["file"] == "a.mp3" for e in entries)
+    assert [p.name for p in Path(server.SOUNDS_DIR).iterdir()] == ["a.mp3"]
+    assert not list(Path(server.AI_SOUNDS_DIR).iterdir()) and not list((tmp_path / ".staging").glob("*"))

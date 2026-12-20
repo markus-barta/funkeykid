@@ -1185,7 +1185,7 @@ ffmpeg -y -i in.mp3 \
        out.mp3
 ```
 
-Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s per clip. Falls back to `shutil.copy2` when ffmpeg is absent, disabled, times out, or exits non-zero — the caller always gets a usable file.
+Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s per clip. Falls back to `shutil.copy2` when ffmpeg is absent or normalization is disabled. A timeout or failed encode stops generated audio jobs. Uploads retain the original file.
 
 **Wiring:**
 

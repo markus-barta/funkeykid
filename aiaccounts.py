@@ -298,6 +298,10 @@ def check_tts_input(text, model):
         raise TTSInputError(f"Der Text für die Sprachausgabe ist zu lang. Bitte kürze ihn auf höchstens {limit} Zeichen.")
 
 
+class InvalidAudio(ValueError):
+    """The provider returned an unusable recording."""
+
+
 class ProviderError(urllib.error.HTTPError):
     """Only these local values cross from the transport to the application."""
 
@@ -503,10 +507,14 @@ class Auth:
             raise ValueError
 
     def audio(self, response):
-        # A JSON error returned with HTTP 200 must not become a playable file.
         data = response.read()
-        if len(data) < 1000 or data.lstrip().startswith((b"{", b"[")):
-            raise ValueError
+        media = (response.headers or {}).get("Content-Type", "").partition(";")[0].strip().lower()
+        if len(data) < 1000 or not (media == "application/octet-stream" or re.fullmatch(r"audio/[a-z0-9.+_-]+", media)):
+            raise InvalidAudio
+        if not (data.startswith((b"ID3", b"OggS"))
+                or data[0] == 0xff and data[1] & 0xe0 == 0xe0
+                or data.startswith(b"RIFF") and data[8:12] == b"WAVE"):
+            raise InvalidAudio
         return self.checked(data)
 
     def checked(self, content):

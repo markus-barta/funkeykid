@@ -39,7 +39,7 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "IMAGE_DIRS", (str(d / "images"),))
     monkeypatch.setattr(server, "settings", {"sets": {}})
     monkeypatch.setattr(server, "_issued_media_names", set())
-    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst: False)
+    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst, **kw: False)
     return d
 
 
@@ -135,7 +135,7 @@ def test_an_upload_never_writes_through_a_dangling_symlink(data, tmp_path):
 
 
 def test_the_normalized_file_is_what_gets_published(data, monkeypatch):
-    def norm(src, dst):
+    def norm(src, dst, **kw):
         with open(dst, "wb") as f:
             f.write(b"NORM")
         return True

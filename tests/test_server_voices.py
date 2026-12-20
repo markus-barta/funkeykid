@@ -20,6 +20,8 @@ RACHEL, ADAM, LEA = "21m00Tcm4TlvDq8ikWAM", "pNInz6obpgDQGcFmaJgB", "LeaVoice123
 
 
 class Resp(io.BytesIO):
+    headers = {"Content-Type": "audio/mpeg"}
+
     def __enter__(self):
         return self
 
@@ -74,7 +76,7 @@ def test_the_worker_speaks_with_the_profile_and_records_the_voice(env, monkeypat
     sent = []
     monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "queued"}})
     monkeypatch.setattr(server, "_store_generated_sound", lambda data, name: False)
-    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: sent.append(req) or Resp(b"x" * 2000))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: sent.append(req) or Resp(b"ID3" + b"x" * 1997))
     server.settings["voice_languages"]["de"].update(voice_id=LEA, voice_name="Lea")
     server._gen_tts_worker("j1", "Bär", server._profile_for_kind("DE"), "b_baer_de.mp3")
     assert sent[0].full_url.endswith("/" + LEA) and json.loads(sent[0].data)["language_code"] == "de"

@@ -1469,6 +1469,7 @@ def seed_voice_temps(folder, target):
     folder.mkdir(parents=True, exist_ok=True)
     keep = {target, "other.tmp", ".notes.mp3.save.tmp", ".fk-incomplete.tmp", ".other.json." + "a" * 32 + ".tmp"}
     if target == "voice_meta.json":
+        keep.update({".voice_meta.json.bak.tmp", ".voice_meta.json.work-in-progress.tmp"})
         keep.add(atomicwrite.tmp_prefix("other.json") + "b" * 16 + ".tmp")
     for name in keep | {"." + target + "." + "a" * 32 + ".tmp", atomicwrite.tmp_prefix(target) + "b" * 16 + ".tmp"}:
         (folder / name).write_bytes(b"fixture")

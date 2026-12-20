@@ -8881,7 +8881,7 @@ def main():
     atomicwrite.purge_temp_files(SETTINGS_PATH)   # FUNK-67: a temp file a crash left before its rename
     atomicwrite.purge_temp_files(AI_LOG_PATH)
     if not os.path.islink(AI_DIR):
-        atomicwrite.purge_temp_files(_voice_meta_path())
+        atomicwrite.purge_temp_files(_voice_meta_path(), legacy_uuid_only=True)
         atomicwrite.purge_audio_temps(_voice_test_dir())
     set_backups.purge_temp_files()
     ai_accounts.load()

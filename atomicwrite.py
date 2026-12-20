@@ -72,7 +72,7 @@ def replace(path, payload, in_place=False, *, mode=None, require_atomic=False):
     return IN_PLACE, why
 
 
-def purge_temp_files(path):
+def purge_temp_files(path, *, legacy_uuid_only=False):
     """Remove temp files a crash left between write and rename (call when nothing writes)."""
     folder, prefix = os.path.dirname(path) or ".", tmp_prefix(path)
     legacy = "." + os.path.basename(path) + "."
@@ -82,9 +82,12 @@ def purge_temp_files(path):
         return 0
     removed = 0
     for name in names:
-        if ((name.startswith(prefix) and TEMP_NAME.fullmatch(name))
-                or (name.startswith(legacy) and name.endswith(".tmp"))):
-            removed += _remove(os.path.join(folder, name))
+        if name.startswith(legacy) and name.endswith(".tmp"):
+            if legacy_uuid_only and not re.fullmatch(r"[0-9a-f]{32}", name[len(legacy):-4]):
+                continue
+        elif not (name.startswith(prefix) and TEMP_NAME.fullmatch(name)):
+            continue
+        removed += _remove(os.path.join(folder, name))
     return removed
 
 

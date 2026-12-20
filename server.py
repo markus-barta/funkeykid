@@ -5,6 +5,7 @@ import bisect
 import contextlib
 import errno
 import functools
+import ipaddress
 import json
 import calendar
 import datetime
@@ -864,20 +865,57 @@ def _note_refs():
     _refs_seen = refs
 
 
+def _authority(value, scheme):
+    """Normalize one Host or URL authority, rejecting userinfo and ambiguous ports."""
+    match = re.fullmatch(r"(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?", value)
+    if not match or scheme not in ("http", "https"):
+        raise ValueError
+    host, port = match.groups()
+    if host.startswith("["):
+        host = str(ipaddress.IPv6Address(host[1:-1]))
+    else:
+        host = host.lower()
+        for label in host.removesuffix(".").split("."):
+            if not label or len(label) > 63 or label.startswith("-") or label.endswith("-"):
+                raise ValueError
+    port = int(port) if port else (443 if scheme == "https" else 80)
+    if not 0 < port <= 65535:
+        raise ValueError
+    return host, port
+
+
+def _same_origin(request):
+    """DEPLOY.md specifies direct HTTP on 8081. Trust the connection scheme only,
+    never forwarded headers. Absolute request targets must agree with the Host header."""
+    try:
+        host, = request.headers.getall("Host", [])
+        scheme = request.scheme
+        authority = _authority(host, scheme)
+        target = request.raw_path
+        if not target.startswith("/"):
+            url = urlsplit(target)
+            if url.scheme != scheme or _authority(url.netloc, scheme) != authority:
+                return False
+        header = "Origin" if "Origin" in request.headers else "Referer"
+        if header not in request.headers:
+            return True
+        source, = request.headers.getall(header)
+        if re.search(r"[\x00-\x20\x7f\\#]", source):
+            return False
+        if header == "Origin" and not re.fullmatch(r"https?://[^/?#]+", source, re.I):
+            return False
+        url = urlsplit(source)
+        return url.scheme == scheme and _authority(url.netloc, scheme) == authority
+    except ValueError:
+        return False
+
+
 @web.middleware
 async def _check_writes(request, handler):
     """Check browser writes before any handler or side effect. Scripts may omit both headers."""
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-        header = "Origin" if "Origin" in request.headers else "Referer"
-        if header in request.headers:
-            try:
-                source = urlsplit(request.headers[header])
-                matches = (len(request.headers.getall(header)) == 1 and source.scheme in ("http", "https")
-                           and source.netloc and source.netloc.lower() == request.host.lower())
-            except ValueError:
-                matches = False
-            if not matches:
-                return web.json_response({"error": "Anfragen von anderen Seiten sind nicht erlaubt."}, status=403)
+        if not _same_origin(request):
+            return web.json_response({"error": "Anfragen von anderen Seiten sind nicht erlaubt."}, status=403)
         if request.can_read_body:
             upload = request.match_info.handler in (api_upload_sound, api_upload_image, api_import_set_preview)
             expected = "multipart/form-data" if upload else "application/json"

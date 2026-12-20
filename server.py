@@ -489,6 +489,8 @@ def _open_job_names():
 # roll does not empty "KI-Anfragen & Antworten" (FUNK-90). Prompts and short answers only, never keys.
 ai_log = []
 AI_LOG_MAX = 200
+AI_LOG_LINE_MAX = 64 * 1024
+_ai_log_refresh = threading.Event()
 AI_LOG_PATH = os.path.join(DATA_DIR, "ai-log.jsonl")
 _ai_log_lock = threading.Lock()          # guards the in-memory list only: entries come from the loop and workers
 _ai_log_lines = 0                        # lines in the file (writer thread only); rewritten to the newest at 2 × MAX
@@ -5680,6 +5682,48 @@ def _ai_log_clean(e, secrets=None):
         return None
 
 
+def _clean_history(entries, secrets):
+    return [clean for entry in entries if (clean := _ai_log_clean(entry, secrets))]
+
+
+def _ai_secrets_changed(secrets):
+    # The account lock orders this with admission of new log entries. Never
+    # perform disk I/O here. Only the single writer owns the persisted buffer.
+    with _ai_log_lock:
+        ai_log[:] = _clean_history(ai_log, secrets)
+        if not (ai_log or _ai_log_lines):
+            return
+        _ai_log_refresh.set()
+        _ai_log_start_writer()
+        try:
+            _ai_log_queue.put_nowait(_COSTS_SAVE)  # wake the writer even when idle
+        except queue.Full:
+            pass  # the writer also checks the event on every queued item
+
+
+def _log_snapshot():
+    secrets = ai_accounts.snapshot()
+    ai_accounts.on_secrets_changed = _ai_secrets_changed
+    return secrets
+
+
+def _log_lines(f):
+    """Skip a whole oversized record, including any JSON-looking suffix."""
+    while line := f.readline(AI_LOG_LINE_MAX + 1):
+        if len(line) > AI_LOG_LINE_MAX:
+            while line and not line.endswith(b"\n"):
+                line = f.readline(AI_LOG_LINE_MAX + 1)
+            yield None
+        else:
+            yield line
+
+
+def _replace_log(path, entries, mode, secrets):
+    payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode()
+    aiaccounts.check_output(secrets, payload)
+    atomicwrite.replace(path, payload, mode=mode, require_atomic=True)
+
+
 def _ai_log_load(path=None):
     """Scan all lines once. Retain only the newest AI_LOG_MAX safe entries."""
     # FUNK-152 release: both backups use
@@ -5690,12 +5734,15 @@ def _ai_log_load(path=None):
     path = path or AI_LOG_PATH
     entries = deque(maxlen=AI_LOG_MAX)
     lines, dirty = 0, False
-    secrets = ai_accounts.snapshot()
+    secrets = _log_snapshot()
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
+        with open(path, "rb") as f:
             mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
-            for line in f:
+            for line in _log_lines(f):
                 lines += 1
+                if line is None:
+                    dirty = True
+                    continue
                 try:
                     raw = json.loads(line)
                     e = _ai_log_clean(raw, secrets)
@@ -5706,8 +5753,7 @@ def _ai_log_load(path=None):
                 if e:
                     entries.append(e)
         if dirty:
-            payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode()
-            atomicwrite.replace(path, payload, mode=mode, require_atomic=True)
+            _replace_log(path, entries, mode, secrets)
             lines = len(entries)
     except FileNotFoundError:
         pass
@@ -5736,17 +5782,26 @@ def _ai_log_persist(entry):
     """Writer thread: append one entry; past 2 × AI_LOG_MAX lines, rewrite the file to the newest entries."""
     global _ai_log_lines, _ai_log_tail_checked
     try:
-        if _ai_log_lines >= 2 * AI_LOG_MAX:
-            # what the file already holds plus this entry, never the page's list: entries still queued append
-            # themselves, and a long queue can never empty the file
-            newest = (_ai_log_saved + [entry])[-AI_LOG_MAX:]
-            payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in newest).encode("utf-8", "replace")
-            mode = stat.S_IMODE(os.stat(AI_LOG_PATH).st_mode)
-            atomicwrite.replace(AI_LOG_PATH, payload, mode=mode, require_atomic=True)
+        secrets = ai_accounts.snapshot()
+        if entry is None or _ai_log_lines >= 2 * AI_LOG_MAX:
+            # Compact from the writer's buffer only. Entries still queued will
+            # be checked against the current snapshot before their own append.
+            try:
+                mode = stat.S_IMODE(os.stat(AI_LOG_PATH).st_mode)
+            except FileNotFoundError:
+                mode = 0o600
+                _ai_log_lines, _ai_log_tail_checked = 0, False
+                _ai_log_saved.clear()
+            _ai_log_saved[:] = _clean_history(_ai_log_saved, secrets)
+            newest = (_ai_log_saved + ([entry] if entry is not None else []))[-AI_LOG_MAX:]
+            _replace_log(AI_LOG_PATH, newest, mode, secrets)
+            _ai_log_saved[:] = newest
             _ai_log_lines = len(newest)
             _ai_log_tail_checked = True
+            return
         else:
             line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", "replace")
+            aiaccounts.check_output(secrets, line)
             if not _ai_log_tail_checked:                  # never glue an entry onto an unfinished last line
                 if _ai_log_needs_newline():
                     line = b"\n" + line
@@ -5765,6 +5820,9 @@ def _ai_log_write_loop():
     while True:
         entry = _ai_log_queue.get()
         try:
+            if _ai_log_refresh.is_set():
+                _ai_log_refresh.clear()
+                _ai_log_persist(None)
             if entry is not _COSTS_SAVE:
                 _ai_log_persist(entry)
             _costs_persist()                              # FUNK-52: the ledger, whenever it has unsaved changes
@@ -6134,19 +6192,21 @@ def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_u
     """Log an AI request/response for the KI & Dienste page (kept across restarts, FUNK-90).
     Never raises and never touches the disk here: workers call it before their own error handling."""
     try:
-        entry = _ai_log_clean({"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
-                               "response": response_text or "", "status": status, "error_kind": error_kind, "cost_usd": cost_usd, "chars": chars})
-        if entry is None:
-            return
-        _ai_log_start_writer()
-        with _ai_log_lock:                                # one order for the list and the writer's queue
-            ai_log.append(entry)
-            if len(ai_log) > AI_LOG_MAX:
-                del ai_log[:len(ai_log) - AI_LOG_MAX]
-            try:
-                _ai_log_queue.put_nowait(entry)
-            except queue.Full:                            # the disk is stuck: the page still has the entry
-                print("[ai-log] writer behind: entry kept in memory only", flush=True)
+        raw = {"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
+               "response": response_text or "", "status": status, "error_kind": error_kind, "cost_usd": cost_usd, "chars": chars}
+        with _settings_write_lock:
+            entry = _ai_log_clean(raw, _log_snapshot())
+            if entry is None:
+                return
+            _ai_log_start_writer()
+            with _ai_log_lock:                                # one order for the list and the writer's queue
+                ai_log.append(entry)
+                if len(ai_log) > AI_LOG_MAX:
+                    del ai_log[:len(ai_log) - AI_LOG_MAX]
+                try:
+                    _ai_log_queue.put_nowait(entry)
+                except queue.Full:                            # the disk is stuck: the page still has the entry
+                    print("[ai-log] writer behind: entry kept in memory only", flush=True)
     except Exception as e:
         print(f"[ai-log] entry dropped: {e}", flush=True)
         return

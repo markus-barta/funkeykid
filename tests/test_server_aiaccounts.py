@@ -134,7 +134,7 @@ def setup_data(folder, monkeypatch):
     assert server._keep_sets("start")
 
 
-async def all_gets(client, app):
+async def all_gets(client, app, blocked=()):
     parts = dict(set_id="s", letter="A", digit="1", profile_id="acme-bk03", name="de", version=server.VERSION,
                  filename="a.png", kind="images", size=160, path="images-original/a.png")
     for route in app.router.routes():
@@ -151,7 +151,10 @@ async def all_gets(client, app):
             path = "/api/voices/test-audio/test.mp3"
         async with client.get(path) as result:
             body = await result.read()
-            assert result.status == 200, (path, result.status)
+            if path in blocked:
+                assert result.status == 500 and json.loads(body) == {"error": server._PROTECTED}
+            else:
+                assert result.status == 200, (path, result.status)
             yield str(result.headers).encode() + body
             if path == "/api/diagnostics":
                 assert b"Test keyboard connected" in body
@@ -780,3 +783,59 @@ def test_persistence_and_mqtt_reject_known_secrets(accounts, tmp_path, monkeypat
     display._mqtt_publish("display", {"word": OR})
     assert not calls and OR not in caplog.text and EL not in caplog.text
     assert all(OR not in data and EL not in data for data in capsys.readouterr())
+
+
+def test_new_secret_blocks_cached_routes_sse_and_history(accounts, tmp_path, monkeypatch, caplog, capsys):
+    setup_data(tmp_path, monkeypatch)
+    secret = "1bcda876" * 4
+    voice_calls = []
+
+    def fake(req, timeout):
+        if req.full_url.endswith("/key"):
+            return response({"data": {"usage": 3}})
+        if req.full_url.endswith("/subscription"):
+            return response({"character_count": 5, "character_limit": 50})
+        assert "voices?" in req.full_url
+        voice_calls.append(req.full_url)
+        return response({"voices": [{"voice_id": "voice1234", "name": secret}]})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    outputs = []
+
+    async def run():
+        app = server.create_app()
+        monkeypatch.setattr(server, "_loop", asyncio.get_running_loop())
+        async with TestClient(TestServer(app)) as client:
+            # Populate both caches before the value is a credential.
+            assert secret in await (await client.get("/api/voices")).text()
+            server._ai_log_entry("translate", "m", "ok", secret)
+            assert server._ai_log_flush(5)
+            assert secret in Path(server.AI_LOG_PATH).read_text()
+            server.settings["sets"]["s"]["letters"]["A"]["entries"][0]["word"] = "Affe"
+            server.gen_jobs["cached"] = {"id": "cached", "status": "done", "word": secret}
+            async with client.get("/api/events") as stream:
+                # The event enters the queue before the secret is registered.
+                server._sse_put("event: cached\ndata: " + json.dumps({"value": secret}) + "\n\n")
+                accounts.add("elevenlabs", "New", secret)
+                assert server.ai_log[-1]["response"] == ""
+                assert server._ai_log_flush(5)
+                outputs.extend([data async for data in all_gets(client, app, ("/api/jobs", "/api/voices"))])
+                server.sse_broadcast("finished", {})
+                data = await asyncio.wait_for(stream.content.readuntil(b"event: finished\n"), 5)
+                assert b"event: error" in data and b'"status": 500' in data
+                outputs.append(data)
+    asyncio.run(run())
+    assert len(voice_calls) == 1
+    outputs.extend([Path(server.AI_LOG_PATH).read_bytes(), json.dumps(server._ai_log_saved).encode()])
+    outputs.extend(data.encode() for data in (*capsys.readouterr(), caplog.text))
+    assert all(secret.encode() not in data for data in outputs)
+
+
+def test_log_writer_rechecks_stale_queue_item(accounts, monkeypatch):
+    path = Path(server.AI_LOG_PATH)
+    path.write_bytes(b'{"timestamp":1}\n')
+    monkeypatch.setattr(server, "ai_log", [])
+    server._ai_log_load()
+    before = path.read_bytes()
+    server._ai_log_persist({"timestamp": 2, "response": OR})
+    assert path.read_bytes() == before and OR not in str(server._ai_log_saved)

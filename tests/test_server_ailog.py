@@ -210,3 +210,32 @@ def test_byok_spend_counts_when_the_limit_includes_it():
     assert (v["credits_used"], v["credits_remaining"]) == (95.0, 5.0)
     v = server._openrouter_view(dict(base, include_byok_in_limit=False))
     assert (v["credits_used"], v["credits_remaining"]) == (5.0, 95.0)
+
+
+def test_missing_log_during_compaction_restarts_private_writer(log):
+    log.write_text("".join(json.dumps({"timestamp": i, "prompt": "old"}) + "\n" for i in range(400)))
+    server._ai_log_load()
+    assert server._ai_log_lines == 400
+    log.unlink()
+    for i in range(3):
+        server._ai_log_entry("suggest", "m", f"new{i}", "answer")
+    assert server._ai_log_flush(5)
+    assert log.stat().st_mode & 0o777 == 0o600
+    assert server._ai_log_lines == 3 and server._ai_log_tail_checked
+    assert [json.loads(line)["prompt"] for line in log.read_text().splitlines()] == ["new0", "new1", "new2"]
+    assert len(server._ai_log_saved) == 3
+
+
+def test_oversized_history_record_is_drained_in_bounded_chunks(log, monkeypatch):
+    maximum = server.AI_LOG_LINE_MAX
+    log.write_bytes(b'{"timestamp":1}\n' + b"x" * (8 * 1024 * 1024) + b'{"timestamp":2}\n{"timestamp":3}\n')
+    loads = json.loads
+
+    def bounded(line):
+        assert len(line) <= maximum
+        return loads(line)
+
+    monkeypatch.setattr(json, "loads", bounded)
+    server._ai_log_load()
+    assert [entry["timestamp"] for entry in server.ai_log] == [1, 3]
+    assert log.stat().st_size < maximum

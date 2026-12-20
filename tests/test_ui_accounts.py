@@ -24,10 +24,16 @@ def component():
     vm.acc=snapshot(1);
     """
     def run(body):
-        subprocess.run([node, "-"], input="globalThis.crypto ||= require('node:crypto').webcrypto;\n" + script + setup + "(async()=>{" + body +
-                       "})().catch(err=>{console.error(err);process.exitCode=1})",
-                       text=True, check=True, timeout=10)
+        code = ("globalThis.crypto ||= require('node:crypto').webcrypto;\n" + script + setup + "(async()=>{" + body +
+                "})().then(()=>console.log('completed')).catch(err=>{console.error(err);process.exitCode=1})")
+        result = subprocess.run([node, "-"], input=code, stdout=subprocess.PIPE, text=True, check=True, timeout=10)
+        assert result.stdout.strip() == "completed", "Component did not finish"
     return run
+
+
+def test_component_rejects_an_unsettled_promise(component):
+    with pytest.raises(AssertionError, match="Component did not finish"):
+        component("await new Promise(()=>{}); assert.fail()")
 
 
 def test_local_refusal_keeps_unresolved_generation_id(component):
@@ -242,7 +248,7 @@ def test_paid_audition_rechecks_queue_and_never_replays_conflict(component):
 def test_management_rejection_survives_revision_change(component):
     component("""
     const field={value:'CANARY-invalid'};
-    const reason='Guthaben unbekannt. Verwaltungsschlüssel abgelaufen – ersetzen oder entfernen.';
+    const reason='Guthaben unbekannt. Der Schlüssel wurde nicht gespeichert.';
     vm.accSheet={id:'A',rev:1,boot:'server',management:true};
     vm._call=async(url,options)=>{
       if (options.method==='PUT') {
@@ -266,11 +272,13 @@ def test_decline_removes_suggestion_even_after_balance_runs_out(component):
     vm.ed={L:'A',blacklist:[]};
     vm.edSuggest={data:{word:'Auto'}};
     vm.acc.ready={suggest:{ok:false}};
-    vm._edBlacklistOp=(letter,body)=>assert.deepEqual([letter,body],['A',{add:'Auto'}]);
+    const calls=[];
+    vm._edBlacklistOp=(letter,body)=>calls.push([letter,body]);
     vm._call=()=>assert.fail('no replacement request');
     vm.edRejectSuggest();
     assert.equal(vm.edSuggest,null);
     assert.deepEqual(vm.ed.blacklist,['Auto']);
+    assert.deepEqual(calls,[['A',{add:'Auto'}]]);
     vm.edAcceptSuggest();
     """)
 
@@ -399,3 +407,65 @@ def test_measured_prices_are_positive_and_list_fallback_explains_zero_average(co
     assert.ok(zero.includes('Listenpreis, geschätzt') && zero.includes('Durchschnitt aus 4 Messungen'));
     assert.ok(!zero.includes('von 3'));
     """)
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_receipt_shown_on_card_never_returns_as_a_notice(component, detached):
+    component('''
+    const receipt={receipt_id:'mine',ok:true,at:1,steps:[],cost:{}};
+    const normal=snapshot(2);
+    normal.providers.elevenlabs.accounts[0].test=receipt;
+    const newer=snapshot(3);
+    newer.providers.elevenlabs.accounts[0].test={receipt_id:'other',ok:false};
+    const responses=[normal,newer,snapshot(4,'A',2),snapshot(5,'B')];
+    vm._call=async()=>({ok:true,d:responses.shift()});
+    const detached=%s;
+    if (!detached) await vm.accRequest();
+    vm.accReceipt('A','Privat',receipt);
+    assert.equal(!!vm.accLast,detached);
+    assert.ok(vm.accOpen.A);
+    while (responses.length) {
+      await vm.accRequest();
+      assert.equal(vm.accLast,null);
+    }
+    ''' % str(detached).lower())
+
+
+def test_utc_month_change_reloads_reach_without_provider_checks(component):
+    component('''
+    const Clock=Date, reads=[];
+    let now=Clock.parse('2026-12-30T23:59:59Z'), tick, costs=0;
+    global.Date=class extends Clock { constructor(){super(now)} };
+    global.setTimeout=(fn,ms)=>{tick=()=>{now+=ms;fn()}};
+    vm._call=async (url,opts)=>{
+      reads.push([url,opts.method]);
+      return {ok:true,d:snapshot(2)};
+    };
+    vm.loadCosts=()=>costs++;
+    vm._costsMidnight();
+    tick(); await vm.accQ;
+    assert.equal(costs,1);
+    assert.deepEqual(reads,[]);
+    tick(); await vm.accQ;
+    assert.equal(new Date().toISOString(),'2027-01-01T00:00:02.000Z');
+    assert.equal(costs,2);
+    assert.deepEqual(reads,[['/api/ai-accounts',undefined]]);
+    ''')
+
+
+def test_bulk_voice_confirmation_separates_characters_and_current_credits(component):
+    component('''
+    const account=vm.accActive('elevenlabs');
+    vm.fillMissingList=()=>['a'.repeat(28)];
+    vm.fillAskApproved=()=>true;
+    account.quota={remaining:17};
+    const current=vm.fillAskLine();
+    assert.ok(current.includes('28 Zeichen') && current.includes('17 Credits'));
+    assert.ok(!current.includes('von 17'));
+    account.stale=true;
+    const stale=vm.fillAskLine();
+    assert.ok(stale.includes('28 Zeichen') && !stale.includes('17'));
+    account.stale=false;
+    account.check_error='offline';
+    assert.ok(!vm.fillAskLine().includes('17'));
+    ''')

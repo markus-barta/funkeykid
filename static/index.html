@@ -2746,7 +2746,7 @@
           <template x-for="id in Object.keys(accPending).filter(id=>!accAll().some(a=>a.id===id))" :key="id">
             <button class="ui-link" @click="accLookup(id)" :disabled="!!accBusy" x-text="accPending[id]?.name+' · Ergebnis erneut abfragen'"></button>
           </template>
-          <template x-if="accLast && !accAll().some(a=>a.id===accLast.id && a.test?.receipt_id===accLast.receipt_id)">
+          <template x-if="accLast">
             <div class="ui-acc-alert info" role="status"><div><b x-text="accLast.name+' · '+accCost(accLast.cost)"></b>
               <template x-for="step in accLast.steps" :key="step.label"><p x-text="step.label+' · '+(step.note||'OK')"></p></template>
               <button class="ui-link" @click="accLast=null">Schließen</button></div></div>
@@ -4016,6 +4016,7 @@ function funkeykid() {
         if (!this.acc || snap.boot_id!==this.acc.boot_id || snap.rev>this.acc.rev) {
           const binding=this.vpBinding();
           this.acc = snap;
+          if (this.accLast && this.accOnCard(this.accLast.id,this.accLast)) this.accLast=null;
           for (const [id,missing] of Object.entries(this.accMissing)) {
             if (!this.accSameTest(id,missing)) delete this.accMissing[id];
           }
@@ -4268,8 +4269,13 @@ function funkeykid() {
       this.accMenuFocus(root,e.key==='Home'?0:e.key==='End'?-1:e.key==='ArrowDown'?i+1:i<0?-1:i-1);
     },
     accRefresh(a) { return this.accWrite('/'+a.id+'/refresh'); },
+    accOnCard(id,receipt) {
+      return this.accAll().some(a=>a.id===id && a.test?.receipt_id===receipt.receipt_id);
+    },
     accReceipt(id,name,receipt) {
-      this.accLast={id,name,receipt_id:receipt.receipt_id,cost:receipt.cost,steps:receipt.steps,at:receipt.at,ok:receipt.ok};
+      // Only a receipt missing from the installed snapshot needs a separate notice.
+      this.accLast=this.accOnCard(id,receipt)?null:
+        {id,name,receipt_id:receipt.receipt_id,cost:receipt.cost,steps:receipt.steps,at:receipt.at,ok:receipt.ok};
       this.accOpen[id]=true;
     },
     accSameTest(id,request) {
@@ -4347,8 +4353,13 @@ function funkeykid() {
           ? [...document.querySelectorAll('.ui-acc-edgate button:enabled, [data-picture-action]:enabled')].find(el=>el.offsetWidth)
             || document.querySelector(this.edNum()?'#edBgIdea':'#edWord')
           : document.querySelector('[data-account="'+active.id+'"] h3');
-        target?.focus({preventScroll:true});
-        if (this.ed) target?.scrollIntoView({block:'center'});
+        if (!target) return;
+        target.focus({preventScroll:true});
+        const {left,width,top,bottom}=target.getBoundingClientRect();
+        // Sticky navigation and the undo notice can cover an otherwise visible heading.
+        if (this.ed || [top+1,bottom-1].some(y=>!target.contains(document.elementFromPoint(left+width/2,y)))) {
+          target.scrollIntoView({block:'center'});
+        }
       });
       setTimeout(()=>{if(this.accFlash===a.id)this.accFlash='';},950);
       setTimeout(()=>{if(this.accNotice?.rev===notice.rev)this.accNotice=null;},6000);
@@ -6083,11 +6094,12 @@ function funkeykid() {
       const list = redo ? [] : this.fillMissingList();
       const chars = redo ? (o.chars || 0) : list.reduce((n, t) => n + t.length, 0);
       const count = redo ? (o.count || 0) : list.length;
-      const left = this.accActive('elevenlabs')?.quota.remaining;
+      const account = this.accActive('elevenlabs');
+      const left = account?.stale || account?.check_error ? null : account?.quota?.remaining;
       const min = Math.max(1, Math.round(count * 3 / 60));
       const was = redo && (o.by_voice || []).length ? 'Bisher: ' + o.by_voice.map(b => `${b.name || 'unbekannt'} (${b.count})`).join(', ') + ' · ' : '';
       const first = this.fillAskApproved() ? '' : ' Zuerst entsteht nur ein Wort: du hörst es an und entscheidest, ob die Stimme passt.';
-      return was + `Mit ElevenLabs, etwa ${chars.toLocaleString('de-AT')} Zeichen` + (typeof left === 'number' ? ` von ${left.toLocaleString('de-AT')} übrigen` : '')
+      return was + `Mit ElevenLabs, etwa ${chars.toLocaleString('de-AT')} Zeichen` + (typeof left === 'number' ? ` · noch ${this.accCredits(left)} verfügbar` : '')
         + ` · dauert etwa ${min} Min.` + first + (redo ? ' Die alten Dateien bleiben in der Bibliothek.' : ' Du kannst währenddessen weiterarbeiten.');
     },
     fillTitle() {
@@ -8443,7 +8455,11 @@ function funkeykid() {
     _costsSoon() { clearTimeout(this._costsT); this._costsT = setTimeout(() => this.loadCosts(), 1000); },
     _costsMidnight() {                       // "Heute" and the months are UTC: a page left open reloads at the boundary
       const now = new Date(), next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 2);
-      setTimeout(() => { this.loadCosts(); this._costsMidnight(); }, Math.max(1000, next - now.getTime()));
+      setTimeout(() => {
+        this.loadCosts();
+        if (new Date().toISOString().slice(0,7) !== now.toISOString().slice(0,7)) this.loadAccounts();
+        this._costsMidnight();
+      }, Math.max(1000, next - now.getTime()));
     },
     async loadCosts() {
       const seq = ++this._costsSeq;

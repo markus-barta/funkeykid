@@ -73,7 +73,8 @@ def _empty():
 
 # Drop the entire field, including any suffix following a masked prefix. The same
 # prefixes cover full keys, short previews and either spelling of the ellipsis.
-_CREDENTIAL = re.compile(r"sk-or-v1-|sk_|xi-|xi_api_key_preview|\bBearer\s+\S+", re.I)
+_CREDENTIAL = re.compile(
+    r"sk-or-v1-|(?:sk_|xi-)(?:[a-z0-9_-]{3,}|[^\s]*(?:…|\.\.\.))|xi_api_key_preview|\bBearer\s+\S+", re.I)
 
 
 def sensitive(text, secrets=()):
@@ -178,10 +179,8 @@ class Auth:
 
     def checked(self, content):
         """Reject a credential echoed in a successful provider response before storing it."""
-        if isinstance(content, bytes):
-            if self.key.encode() in content:
-                raise ValueError
-        elif self.key in content or re.search(r"\b(?:sk-or-v1-|sk_)[\w-]{6,}", content):
+        text = content.decode("utf-8", "replace") if isinstance(content, bytes) else content
+        if sensitive(text, (self.key,)):
             raise ValueError
         return content
 
@@ -290,6 +289,12 @@ class Accounts:
                     if "mgmt_ciphertext" in a:
                         values.append(_unseal(keys[0], a, "mgmt_"))
         return [v for v in values if v]
+
+    def contains_secret(self, text):
+        with self._lock:
+            credentials = self._credentials(self._doc, self._keys)
+            credentials.append(self._env.get("FUNKEYKID_VAULT_KEY"))
+        return sensitive(text, credentials)
 
     def _validate_name(self, name, credentials):
         if (not isinstance(name, str) or not name.strip() or sensitive(name, credentials)

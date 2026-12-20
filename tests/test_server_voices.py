@@ -123,7 +123,7 @@ def test_a_key_without_voices_read_says_so(env, monkeypatch):
 
     def denied(path, auth, timeout=20):
         raise urllib.error.HTTPError("u", 401, "x", {}, io.BytesIO(
-            b'{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."}}'))
+            b'{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."},"quota":{"remaining":300}}'))
     monkeypatch.setattr(server, "_eleven_get", denied)
     r = asyncio.run(server.api_voice_list(Req(query={"source": "mine"})))
     assert r.status == 502 and "Voices: Read" in body(r)["error"]

@@ -5516,6 +5516,8 @@ _AI_LOG_KEYS = ("timestamp", "action", "model", "prompt", "response", "status")
 def _ai_log_text(v):
     """A string that is valid UTF-8 (a lone surrogate becomes "?"), at most 500 characters."""
     v = v if isinstance(v, str) else "" if v is None else str(v)
+    if ai_accounts.contains_secret(v):
+        return "[entfernt]"
     return v[:500].encode("utf-8", "replace").decode("utf-8")
 
 
@@ -5544,17 +5546,26 @@ def _ai_log_load(path=None):
     """The newest AI_LOG_MAX entries from the file (at start). Never raises: the log is only diagnostics."""
     global _ai_log_lines
     path = path or AI_LOG_PATH
-    entries, lines = [], 0
+    entries, lines, dirty = [], 0, False
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 lines += 1
                 try:
-                    e = _ai_log_clean(json.loads(line))
+                    raw = json.loads(line)
+                    e = _ai_log_clean(raw)
+                    dirty |= ai_accounts.contains_secret(str(raw))
                 except Exception:
+                    dirty |= ai_accounts.contains_secret(line)
                     e = None
                 if e:
                     entries.append(e)
+        if dirty:
+            # Upgrade old provider errors before the API, compaction or the writer can reuse them.
+            entries = entries[-AI_LOG_MAX:]
+            payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode()
+            atomicwrite.replace(path, payload, require_atomic=True)
+            lines = len(entries)
     except FileNotFoundError:
         pass
     except Exception as e:
@@ -5981,19 +5992,41 @@ def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_u
 _PROVIDER_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
 
 
+def _provider_detail(exc):
+    """Only semantic error fields, never arbitrary metadata, HTML, headers or exception text."""
+    try:
+        body = json.loads(exc.read(4096))
+    except Exception:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    error = body.get("detail", body.get("error"))
+    if isinstance(error, str):
+        error = {"message": error}
+    if not isinstance(error, dict):
+        return ""
+    status = str(error.get("status", error.get("code", ""))).lower()
+    message = error.get("message")
+    message = " ".join(message.split()) if isinstance(message, str) else ""
+    if "voices_read" in message.lower() or status == "voices_read":
+        return "voices_read"
+    if status in ("quota_exceeded", "insufficient_quota", "quota_exhausted") or re.search(
+            r"\bquota (?:has been |is )?(?:exceeded|exhausted)\b", message, re.I):
+        return "quota"
+    if exc.code in (400, 422) and "<" not in message and not ai_accounts.contains_secret(message):
+        return message[:300]
+    return ""
+
+
 def _provider_error(provider, exc):
     """Return a parent-facing message, status and safe detail. Providers can echo secrets
-    in the reason, body or exception. Retain only the signals needed by voice listing and fill."""
+    in the reason, body or exception. Only validated details reach the page."""
     import urllib.error
     name = _PROVIDER_NAMES.get(provider, provider)
     if isinstance(exc, urllib.error.HTTPError):
         code = exc.code
-        try:
-            low = exc.read(4096).decode("utf-8", "replace").lower()
-        except Exception:
-            low = ""
-        detail = "quota" if "quota" in low else "voices_read" if "voices_read" in low else ""
-        if provider == "elevenlabs" and "quota" in low:
+        detail = _provider_detail(exc)
+        if provider == "elevenlabs" and detail == "quota":
             msg = (f"Das {name}-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand; "
                    "es füllt sich zum nächsten Abrechnungszeitraum wieder auf.")
         elif code == 401:
@@ -6873,7 +6906,7 @@ async def api_voice_list(request):
         auth.checked(json.dumps(d, ensure_ascii=False))
     except Exception as e:
         msg, code, detail = _provider_error("elevenlabs", e)
-        if code in (401, 403) and "voices_read" in (detail or ""):
+        if code in (401, 403) and detail == "voices_read":
             msg = "Der ElevenLabs-Schlüssel darf keine Stimmen auflisten (Berechtigung „Voices: Read“ fehlt)."
         return web.json_response({"error": msg, "error_code": code}, status=502)
     rows = [_voice_row(v, source != "mine") for v in (d.get("voices") or []) if v.get("voice_id")]
@@ -7198,7 +7231,7 @@ def _fill_attach(set_id, letter, entry_id, kind, job):
 
 def _fill_fatal(job):
     code = job.get("error_code")
-    return code in FILL_STOP_CODES or "quota" in (job.get("error_detail") or "").lower()
+    return code in FILL_STOP_CODES or job.get("error_detail") == "quota"
 
 
 async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, hold=False):
@@ -8518,6 +8551,7 @@ def main():
     atomicwrite.purge_temp_files(SETTINGS_PATH)   # FUNK-67: a temp file a crash left before its rename
     atomicwrite.purge_temp_files(AI_LOG_PATH)
     set_backups.purge_temp_files()
+    ai_accounts.load()
     _ai_log_load()                           # FUNK-90: the KI page keeps its requests across restarts
     atomicwrite.purge_temp_files(AI_COSTS_PATH)
     _costs_load()                            # FUNK-52: what the AI calls cost, per day
@@ -8525,7 +8559,6 @@ def main():
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
     atomicwrite.purge_temp_files(PLACE_PATH)
 
-    ai_accounts.load()
     settings = load_settings()
     settings.setdefault("keyboard_seen", {})  # FUNK-123: the key exists from now on (only replaced, never added)
     threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop

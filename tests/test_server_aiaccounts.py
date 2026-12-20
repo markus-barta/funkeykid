@@ -17,7 +17,7 @@ import aiaccounts
 import server
 
 MASTER = base64.b64encode(b"v" * 32).decode()
-MASK = "sk-or-v1-MASKED...abcd"
+MASK = "sk-or-v1-abc...xyz"
 OR = "sk-or-v1-CANARY-private"
 EL = "sk_CANARY-private"
 ENV = {"FUNKEYKID_VAULT_KEY": MASTER, "OPENROUTER_API_KEY": OR + "-host", "ELEVENLABS_API_KEY": EL + "-host"}
@@ -98,6 +98,14 @@ def test_real_denial_follows_the_request_even_after_a_switch(accounts, monkeypat
     assert accounts.elevenlabs_auth().state.health == "unknown"
 
 
+class Keyboard:
+    def get_status(self):
+        return {"connected": True, "exclusive": True, "battery_level": 70, "device_name": "Test keyboard"}
+
+    def get_diagnostics(self):
+        return {"keyboard": self.get_status(), "logs": ["Test keyboard connected"], "devices": ["event0"]}
+
+
 def setup_data(folder, monkeypatch):
     for sub in ("sounds", "images", "archive/images", "ai-generated/images-original", "ai-generated/voice-tests"):
         (folder / sub).mkdir(parents=True)
@@ -105,7 +113,7 @@ def setup_data(folder, monkeypatch):
                       "IMAGES_DIR": "images", "AI_DIR": "ai-generated", "AI_SOUNDS_DIR": "ai-generated/sounds",
                       "AI_IMAGES_ORIG_DIR": "ai-generated/images-original"}.items():
         monkeypatch.setattr(server, name, str(folder / sub))
-    for name, value in {"ai_log": [], "gen_jobs": {}, "_en_cache": {}, "_voice_list_cache": {}, "keyboard": None,
+    for name, value in {"ai_log": [], "gen_jobs": {}, "_en_cache": {}, "_voice_list_cache": {}, "keyboard": Keyboard(),
                         "display": None, "_voice_meta_cache": None, "sse_clients": weakref.WeakSet()}.items():
         monkeypatch.setattr(server, name, value)
     for file in ("sounds/a.mp3", "images/a.png", "archive/images/a.png", "ai-generated/images-original/a.png",
@@ -138,7 +146,10 @@ async def all_gets(client, app):
             body = await result.read()
             assert result.status == 200, (path, result.status)
             yield str(result.headers).encode() + body
+            if path == "/api/diagnostics":
+                assert b"Test keyboard connected" in body
             if result.content_type == "application/zip":
+                assert b"Affe" in zipfile.ZipFile(io.BytesIO(body)).read("funkeykid-set.json")
                 with zipfile.ZipFile(io.BytesIO(body)) as archive:
                     for member in archive.namelist():
                         yield member.encode() + archive.read(member)
@@ -163,9 +174,9 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
             raise rejected(401)
         limit = json.loads(req.data)["max_tokens"]
         limits.append(limit)
-        if len(limits) == 3:
+        if len(limits) == 4:
             raise rejected(402)
-        content = '{"word":"Affe"}' if limit == 400 else "barking"
+        content = '{"word":"Affe", "sound_description":"Rufen"}' if limit == 400 else MASK if len(limits) == 3 else "barking"
         return response({"usage": {"cost": 0.001}, "choices": [{"message": {"content": content}}]})
 
     monkeypatch.setattr(urllib.request, "urlopen", fake)
@@ -180,6 +191,13 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
                 result = await client.post("/api/suggest-word", json={"letter": "A"})
                 outputs.append(await result.read())
                 assert result.status == status
+                if status == 200:
+                    suggestion = json.loads(outputs[-1])
+                    assert suggestion["sound_description"] == "Rufen"  # unsafe translation discarded
+                    accepted = await client.post("/api/sets/s/letters/A/entries", json={
+                        "word": suggestion["word"], "tracks": {"FX": {"prompt": suggestion["sound_description"]}}})
+                    outputs.append(await accepted.read())
+                    assert accepted.status == 200 and server._keep_sets("day")
             server.gen_jobs["j"] = {"id": "j", "status": "queued"}
             server._gen_tts_worker("j", "Apfel", "voice", "a.mp3")
             assert server.gen_jobs["j"]["error_code"] == 401
@@ -190,11 +208,12 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
             outputs.append(stream_data)
 
     asyncio.run(exercise())
-    assert limits == [200, 400, 400]
+    assert limits == [200, 400, 200, 400]
     server._ai_log_flush(5)
     files = [Path(server.AI_LOG_PATH), Path(server.AI_COSTS_PATH), Path(server.SETTINGS_PATH)]
     backups = list(Path(server.set_backups.folder).glob("*.json"))
-    assert backups
+    assert any(b"Affe" in path.read_bytes() for path in backups)
+    assert b"Affe" in Path(server.SETTINGS_PATH).read_bytes()
     outputs.extend(path.read_bytes() for path in files + backups)
     outputs.extend([s.encode() for s in (*capsys.readouterr(), caplog.text)])
     private = accounts.path.read_bytes()
@@ -203,3 +222,49 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
     for row in json.loads(private)["accounts"]:
         forbidden.extend(v.encode() for k, v in row.items() if k.endswith(("ciphertext", "nonce", "fingerprint")))
     assert all(secret not in data for data in outputs for secret in forbidden)
+
+
+@pytest.mark.parametrize("preview", [MASK, "sk-or-v1-?*…q", "sk_abc...def", "xi-a…b", 'xi_api_key_preview="12...34"'])
+def test_preview_rejected_in_text_and_media(accounts, preview):
+    for content in (preview, b"\xff" + preview.encode()):
+        with pytest.raises(ValueError):
+            accounts.openrouter_auth().checked(content)
+
+
+def test_historical_errors_scrubbed_before_read_and_compaction(accounts, monkeypatch):
+    monkeypatch.setattr(server, "ai_log", [])
+    path = Path(server.AI_LOG_PATH)
+    old = [{"timestamp": 1, "action": "tts", "status": "error", "response": "401 " + EL},
+           {"timestamp": 2, "action": "image", "prompt": "keep", "response": MASK},
+           {"timestamp": 3, "action": "suggest", "response": "sk-or-v1-CANARY-old"}]
+    path.write_text("".join(json.dumps(e) + "\n" for e in old))
+    path.chmod(0o640)
+    original = path.stat()
+    server._ai_log_load()
+    assert original.st_ino != path.stat().st_ino and path.stat().st_mode == original.st_mode
+    assert server.ai_log[1]["prompt"] == "keep"
+    assert all(e["response"] == "[entfernt]" for e in server._ai_log_saved)
+    assert "CANARY" not in path.read_text() and MASK not in path.read_text()
+    clean = path.stat()
+    server._ai_log_load()
+    assert path.stat().st_ino == clean.st_ino
+
+    async def check():
+        async with TestClient(TestServer(server.create_app())) as client:
+            result = await client.get("/api/ai-log")
+            assert await result.json() == server._ai_log_saved
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("code", [400, 422])
+def test_safe_validation_details_and_structured_error_classification(accounts, code):
+    def detail(error):
+        exc = urllib.error.HTTPError("u", code, "", {}, response({"error": error, "quota": {"remaining": 300}}))
+        return server._provider_error("elevenlabs", exc)[2]
+
+    assert detail({"message": "Bad voice " * 50}) == ("Bad voice " * 50)[:300]
+    assert detail({"code": "quota_exceeded"}) == "quota"
+    assert detail({"message": MASK}) == ""
+    assert detail({"message": "<html>error"}) == ""
+    assert detail({"message": OR}) == ""
+    assert not server._fill_fatal({"error_code": code, "error_detail": "invalid quota parameter"})

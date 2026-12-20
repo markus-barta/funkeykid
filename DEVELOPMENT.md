@@ -618,7 +618,7 @@ Clicking a letter opens the editor: the letter's words on the left (picture, wor
   A finished job whose file did not go on (`applied: false`) waits for review. Every page (and a reloaded one) shows it as "current vs new". Taking, discarding or "Nochmal" detaches it (= reviewed), and the other pages drop it too.
 
   After a reconnect the page reads `/api/jobs` and catches up on ended jobs. The response carries `X-FK-Boot` (one id per server process): when it changed, jobs the page knew as running and the server no longer lists were lost, and they show "Unterbrochen …" with a retry.
-- **Errors in plain words.** `_provider_error()` turns a failed ElevenLabs/OpenRouter call into a German sentence: 401 key, 402 paid plan or credit, 403, 429, 5xx, no connection. The provider's own words go into `error_detail` (≤ 300 chars) and the AI log; an HTML error page is never echoed.
+- **Errors in plain words.** `_provider_error()` turns a failed ElevenLabs/OpenRouter call into a German sentence: 401 key, 402 paid plan or credit, 403, 429, 5xx, no connection. For 400/422, a safe provider message of up to 300 characters can appear in `error_detail` and the AI log. Other failures use local explanations or recognized error codes.
 - **Activity.** A button bottom right lists every AI job of the server (running, to check, failed) with "Prüfen" / "Öffnen". `/api/jobs` keeps the newest 300 finished jobs (`GEN_JOBS_KEEP`).
 - **Also:** suggest a word (accept → picture and every track the set plays are generated at once; reject → never suggested again), the suggestion prompt, rejected words, library picker with search and preview, upload, archive (files to the archive), remove.
 
@@ -678,7 +678,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
   - Kept in `DATA_DIR/ai-log.jsonl`: one JSON object per line, the newest `AI_LOG_MAX` (200), read at start (`_ai_log_load`).
   - Appended under a lock, because worker threads log too. The file is rewritten to the newest entries at 2 × 200 lines.
   - Broken lines are skipped; a write error is printed and never fails the request.
-  - Entries hold prompts and short answers, never keys.
+  - Entries hold prompts and short answers. Credential-bearing fields are removed before publication, including when older logs are loaded and rewritten.
   - Writes run on one writer thread behind a bounded queue, never on the request path. Compaction starts from the writer's own copy of what is on disk, and a missing final newline is repaired before the next append.
 - **Stopping (SIGTERM):** the container runs `python3 server.py` as PID 1 without an init, so before FUNK-90 it ignored docker stop's SIGTERM and was SIGKILLed 10 s later (measured: 10.1 s, exit 137).
   - `_watch_sigterm` handles SIGTERM as an event-loop callback: it writes the queued log entries (at most 2 s) and ends with `os._exit(143)`.

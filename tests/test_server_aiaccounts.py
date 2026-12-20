@@ -489,3 +489,46 @@ def test_voice_deletion_at_dispatch_boundary(accounts, monkeypatch, after_reserv
             with pytest.raises(aiaccounts.AccountUnavailable):
                 future.result()
         assert not accounts._inflight
+
+
+@pytest.mark.parametrize("newer", ["paid", "test", "success"])
+def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
+    import threading
+    started, release = threading.Event(), threading.Event()
+
+    def fake(req, timeout):
+        if req.full_url.endswith("/key"):
+            return response({"data": {}})
+        if req.full_url.endswith("/subscription"):
+            if not started.is_set():
+                started.set()
+                assert release.wait(5)
+                return response({"character_count": 1, "character_limit": 10})
+            if newer == "success":
+                return response({"character_count": 3, "character_limit": 40})
+            raise rejected(401)
+        raise rejected(402)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            path = "/api/integrations/status"
+            slow = asyncio.ensure_future(client.get(path))
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                if newer == "paid":
+                    with pytest.raises(urllib.error.HTTPError):
+                        server._tts_bytes("Test", {"voice_id": "v", "model": "m"})
+                else:
+                    fast = await (await client.get(path)).json()
+            finally:
+                release.set()
+            result = (await (await slow).json())["elevenlabs"]
+            if newer != "paid":
+                assert result == fast["elevenlabs"]
+            if newer == "success":
+                assert result["characters_remaining"] == 37
+            else:
+                assert result["status"] == "error" and "characters_remaining" not in result
+    asyncio.run(run())

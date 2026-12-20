@@ -170,6 +170,7 @@ class State:
     last_test: int | None = None
     error_code: int | None = None
     sequence: int = 0
+    _view: dict | None = field(default=None, repr=False)
     _lock: object = field(default_factory=threading.Lock, repr=False)
 
     def start_test(self):
@@ -182,13 +183,19 @@ class State:
         with self._lock:
             self.sequence += 1
             self.health, self.error_code = "error", code
+            self._view = None
 
-    def tested(self, sequence, health, balance=None, code=None):
+    def current(self):
+        with self._lock:
+            return self._view, self.error_code
+
+    def tested(self, sequence, health, balance=None, code=None, view=None):
         with self._lock:
             if sequence != self.sequence:
                 return
             self.last_test = int(time.time())
             self.health, self.error_code = health, code
+            self._view = view
             if health != "error":
                 self.balance = balance
 
@@ -223,8 +230,8 @@ class Auth:
             raise ValueError
         return content
 
-    def tested(self, health, balance=None, code=None):
-        self.state.tested(self.test_sequence, health, balance, code)
+    def tested(self, health, balance=None, code=None, view=None):
+        self.state.tested(self.test_sequence, health, balance, code, view)
 
 
 class AccountUnavailable(Exception):

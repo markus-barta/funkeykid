@@ -6056,6 +6056,31 @@ def _provider_detail(exc):
     return ""
 
 
+def _http_message(provider, code, detail=None):
+    name = _PROVIDER_NAMES[provider]
+    if provider == "elevenlabs" and detail == "quota":
+        msg = (f"Das {name}-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand; "
+               "es füllt sich zum nächsten Abrechnungszeitraum wieder auf.")
+    elif code == 401:
+        msg = f"{name} hat den Schlüssel abgelehnt (ungültig oder abgelaufen). Prüfe ihn unter KI & Dienste."
+    elif code == 402 and provider == "openrouter":
+        msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
+    elif code == 402:
+        msg = (f"{name} verlangt dafür ein bezahltes Abo (zum Beispiel für diese Stimme). "
+               "Prüfe unter KI & Dienste, zu welchem Konto der Schlüssel von funkeykid gehört.")
+    elif code == 403:
+        msg = f"{name} erlaubt diesem Schlüssel das nicht. Prüfe seine Berechtigungen bei {name}."
+    elif code == 429:
+        msg = f"{name} bekommt gerade zu viele Anfragen. Versuch es in einer Minute nochmal."
+    elif 500 <= code < 600:
+        msg = f"{name} hat gerade ein Problem (Fehler {code}). Versuch es gleich nochmal."
+    elif code in (400, 422):
+        msg = f"{name} hat die Anfrage abgelehnt."
+    else:
+        msg = f"{name} hat mit Fehler {code} geantwortet."
+    return msg
+
+
 def _provider_error(provider, exc):
     """Return a parent-facing message, status and safe detail. Providers can echo secrets
     in the reason, body or exception. Only validated details reach the page."""
@@ -6066,26 +6091,7 @@ def _provider_error(provider, exc):
     if isinstance(exc, urllib.error.HTTPError):
         code = exc.code
         detail = _provider_detail(exc)
-        if provider == "elevenlabs" and detail == "quota":
-            msg = (f"Das {name}-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand; "
-                   "es füllt sich zum nächsten Abrechnungszeitraum wieder auf.")
-        elif code == 401:
-            msg = f"{name} hat den Schlüssel abgelehnt (ungültig oder abgelaufen). Prüfe ihn unter KI & Dienste."
-        elif code == 402 and provider == "openrouter":
-            msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
-        elif code == 402:
-            msg = (f"{name} verlangt dafür ein bezahltes Abo (zum Beispiel für diese Stimme). "
-                   "Prüfe unter KI & Dienste, zu welchem Konto der Schlüssel von funkeykid gehört.")
-        elif code == 403:
-            msg = f"{name} erlaubt diesem Schlüssel das nicht. Prüfe seine Berechtigungen bei {name}."
-        elif code == 429:
-            msg = f"{name} bekommt gerade zu viele Anfragen. Versuch es in einer Minute nochmal."
-        elif 500 <= code < 600:
-            msg = f"{name} hat gerade ein Problem (Fehler {code}). Versuch es gleich nochmal."
-        elif code in (400, 422):
-            msg = f"{name} hat die Anfrage abgelehnt."
-        else:
-            msg = f"{name} hat mit Fehler {code} geantwortet."
+        msg = _http_message(provider, code, detail)
         return msg, code, detail
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
         return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, type(exc).__name__
@@ -7749,32 +7755,34 @@ async def api_integrations_status(request):
     def _check_elevenlabs():
         auth = ai_accounts.elevenlabs_auth(test=True)
         if not auth:
-            return {"status": "not_configured", "error": _no_key("ElevenLabs")}
+            return None
         try:
             d = _eleven_get("/v1/user/subscription", auth, timeout=8)
-            tier = auth.checked(str(d.get("tier", "unknown")))
+            tier = d.get("tier")
             used = d.get("character_count", 0)
             limit = d.get("character_limit", 0)
+            if type(used) is not int or type(limit) is not int:
+                raise ValueError
             remaining = limit - used
-            status = "warning" if (limit > 0 and remaining / limit < 0.05) else "ok"
-            auth.tested(status, remaining)
-            return {
+            status = "warning" if limit > 0 and remaining / limit < 0.05 else "ok"
+            view = {
                 "status": status,
-                "tier": tier,
+                "tier": auth.checked(tier) if isinstance(tier, str) else "unknown",
                 "characters_used": used,
                 "characters_limit": limit,
                 "characters_remaining": remaining,
                 "next_reset": _num(d.get("next_character_count_reset_unix")),
             }
+            auth.tested(status, remaining, view=view)
         except Exception as e:
             message, code, _ = _provider_error("elevenlabs", e)
-            auth.tested("error", code=code)
-            return {"status": "error", "error": message}
+            auth.tested("error", code=code, view={"status": "error", "error": message})
+        return auth.state
 
     def _check_openrouter():
         auth = ai_accounts.openrouter_auth(test=True)
         if not auth:
-            return {"status": "not_configured", "error": _no_key("OpenRouter")}
+            return None
         try:
             try:
                 response = auth.open(urllib.request.Request("https://openrouter.ai/api/v1/key"), timeout=8)
@@ -7785,22 +7793,33 @@ async def api_integrations_status(request):
                 response = auth.open(urllib.request.Request("https://openrouter.ai/api/v1/auth/key"), timeout=8)
             with response:
                 view = _openrouter_view(json.load(response)["data"])
-            auth.tested(view["status"], view["credits_remaining"])
-            return view
+            auth.tested(view["status"], view["credits_remaining"], view=view)
         except Exception as e:
             message, code, _ = _provider_error("openrouter", e)
-            auth.tested("error", code=code)
-            return {"status": "error", "error": message}
+            auth.tested("error", code=code, view={"status": "error", "error": message})
+        return auth.state
+
+    def current(provider, state):
+        # The other check may have taken long enough for a later test or a
+        # paid denial to supersede this request. Publish only the stored view.
+        if state is None:
+            return {"status": "not_configured", "error": _no_key(_PROVIDER_NAMES[provider])}
+        view, code = state.current()
+        if view is not None:
+            return view
+        if code in (401, 402):
+            return {"status": "error", "error": _http_message(provider, code)}
+        return {"status": "unknown"}
 
     el, orr = await asyncio.gather(
         loop.run_in_executor(None, _check_elevenlabs),
         loop.run_in_executor(None, _check_openrouter),
     )
-    return web.json_response({"elevenlabs": el, "openrouter": orr})
+    return web.json_response({"elevenlabs": current("elevenlabs", el), "openrouter": current("openrouter", orr)})
 
 
 def _num(v):
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return float(v) if type(v) in (int, float) and math.isfinite(v) else None
 
 
 def _openrouter_view(data):

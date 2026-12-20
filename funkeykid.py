@@ -7,6 +7,7 @@ Turns a dedicated Bluetooth keyboard into a learning tool:
 - Optionally speaks words via TTS (ElevenLabs)
 """
 import aiaccounts
+import urllib.request
 import evdev
 import subprocess
 import os
@@ -23,14 +24,6 @@ try:
 except ImportError:
     MQTT_AVAILABLE = False
     print("Warning: paho-mqtt not available, MQTT disabled")
-
-try:
-    import requests
-    REQUESTS_AVAILABLE = True
-except ImportError:
-    REQUESTS_AVAILABLE = False
-    print("Warning: requests not available, TTS disabled")
-
 
 # Global state
 # The standalone player uses host credentials only. It never opens the web server's vault.
@@ -188,9 +181,6 @@ def random_color():
 
 def tts_speak(text, config):
     """Speak text via ElevenLabs TTS with caching."""
-    if not REQUESTS_AVAILABLE:
-        return
-
     tts_config = config.get("tts", {})
     cache_dir = tts_config.get("cache_dir", "/var/lib/funkeykid-sounds/tts-cache")
     os.makedirs(cache_dir, exist_ok=True)
@@ -211,31 +201,22 @@ def tts_speak(text, config):
 
     voice_id = tts_config.get("voice_id", "21m00Tcm4TlvDq8ikWAM")  # default: Rachel
     try:
-        with host_accounts.reserve(auth):
-            resp = requests.post(
-                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-                headers=auth.headers,
-                allow_redirects=False,
-                json={
-                    "text": text,
-                    "model_id": "eleven_multilingual_v2",
-                    "voice_settings": {
-                        "stability": 0.75,
-                        "similarity_boost": 0.75
-                    }
-                },
-                timeout=10
-            )
-            if resp.status_code in (401, 402):
-                auth.state.denied(resp.status_code)
-        if resp.status_code == 200:
-            audio = auth.checked(resp.content)
-            with open(cache_file, 'wb') as f:
-                f.write(audio)
-            play_sound(cache_file)
-            mqtt_log(f"TTS cached: {text}")
-        else:
-            mqtt_log(f"ElevenLabs hat die Sprachausgabe abgelehnt (Fehler {resp.status_code}).", "error")
+        req = urllib.request.Request(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+            data=json.dumps({
+                "text": text,
+                "model_id": "eleven_multilingual_v2",
+                "voice_settings": {"stability": 0.75, "similarity_boost": 0.75},
+            }).encode(),
+        )
+        with auth.open(req, timeout=10, limit=aiaccounts.AUDIO_LIMIT) as resp:
+            audio = auth.checked(resp.read())
+        with open(cache_file, 'wb') as f:
+            f.write(audio)
+        play_sound(cache_file)
+        mqtt_log(f"TTS cached: {text}")
+    except aiaccounts.ProviderError as error:
+        mqtt_log(f"ElevenLabs hat die Sprachausgabe abgelehnt (Fehler {error.code}).", "error")
     except Exception:
         mqtt_log("Die Sprachausgabe ist fehlgeschlagen.", "error")
 

@@ -26,13 +26,13 @@ import unicodedata
 import uuid
 import weakref
 from collections import deque
-from enum import StrEnum
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import web
 
 import aiaccounts
+from aiaccounts import Failure
 import atomicwrite
 import keymap
 import profiles
@@ -5597,26 +5597,6 @@ def _get_suggest_prompt():
     return _ai_prompt("suggest", FALLBACK_SUGGEST_PROMPT)
 
 
-class Failure(StrEnum):
-    QUOTA = "quota"
-    PAYMENT = "payment"
-    ACCOUNT_GONE = "account_gone"
-    KEY_INVALID = "key_invalid"
-    PERMISSION = "permission"
-    RATE_LIMIT = "rate_limit"
-    VALIDATION = "validation"
-    NETWORK = "network"
-    INVALID_RESPONSE = "invalid_response"
-    OTHER = "other"
-
-
-_HTTP_KIND = {400: Failure.VALIDATION, 401: Failure.KEY_INVALID, 402: Failure.PAYMENT,
-              403: Failure.PERMISSION, 422: Failure.VALIDATION, 429: Failure.RATE_LIMIT}
-_PROVIDER_KIND = {
-    "quota_exceeded": Failure.QUOTA, "insufficient_quota": Failure.QUOTA, "quota_exhausted": Failure.QUOTA,
-    "missing_permissions": Failure.PERMISSION, "voices_read": Failure.PERMISSION,
-    "invalid_api_key": Failure.KEY_INVALID, "rate_limit_exceeded": Failure.RATE_LIMIT,
-}
 _LOG_ERROR = {
     Failure.QUOTA: "Das Kontingent ist aufgebraucht.",
     Failure.PAYMENT: "Das Guthaben oder das Abo reicht nicht aus.",
@@ -5644,7 +5624,7 @@ def _log_kind(e):
     if type(code) is not int:
         prefix = response[:4].strip() if isinstance(response, str) else ""
         code = int(prefix) if len(prefix) == 3 and prefix.isdecimal() else None
-    return _HTTP_KIND.get(code, Failure.OTHER)
+    return aiaccounts.HTTP_KIND.get(code, Failure.OTHER)
 
 
 def _ai_log_text(v, secrets):
@@ -6228,29 +6208,9 @@ def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_u
 _PROVIDER_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
 
 
-def _classification(exc):
-    # Translation failures can be reported by both the translator and its
-    # caller. Consume the body once, caching only the classification.
-    if hasattr(exc, "_ai_kind"):
-        return exc._ai_kind
-    kind = _HTTP_KIND.get(exc.code, Failure.OTHER)
-    try:
-        body = json.loads(exc.read(4096))
-        for obj, field in (("detail", "status"), ("error", "code")):
-            item = body.get(obj)
-            value = item.get(field) if isinstance(item, dict) else None
-            if isinstance(value, str) and value.lower() in _PROVIDER_KIND:
-                kind = _PROVIDER_KIND[value.lower()]
-                break
-    except Exception:
-        pass
-    exc._ai_kind = kind
-    return kind
-
-
 def _http_message(provider, code, kind=None):
     name = _PROVIDER_NAMES[provider]
-    kind = kind or _HTTP_KIND.get(code)
+    kind = kind or aiaccounts.HTTP_KIND.get(code)
     if kind == Failure.QUOTA and provider == "elevenlabs":
         msg = "Das ElevenLabs-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand."
     elif kind == Failure.QUOTA:
@@ -6282,7 +6242,7 @@ def _provider_error(provider, exc):
     if isinstance(exc, aiaccounts.AccountUnavailable):
         return _LOG_ERROR[Failure.ACCOUNT_GONE], None, Failure.ACCOUNT_GONE
     if isinstance(exc, urllib.error.HTTPError):
-        kind = _classification(exc)
+        kind = getattr(exc, "kind", aiaccounts.HTTP_KIND.get(exc.code, Failure.OTHER))
         return _http_message(provider, exc.code, kind), exc.code, kind
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
         return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, Failure.NETWORK
@@ -6654,7 +6614,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
         auth = ai_accounts.elevenlabs_auth(bound)
         if not auth:
             raise _Refused(_no_key("ElevenLabs"))
-        with auth.open(req, timeout=30, prerequisites=bound) as resp:
+        with auth.open(req, timeout=30, prerequisites=bound, limit=aiaccounts.AUDIO_LIMIT) as resp:
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
             audio_data = auth.checked(resp.read())
@@ -6717,7 +6677,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
         auth = ai_accounts.openrouter_auth(bound)
         if not auth:
             raise _Refused(_no_key("OpenRouter"))
-        with auth.open(req, timeout=90) as resp:
+        with auth.open(req, timeout=90, limit=aiaccounts.IMAGE_LIMIT) as resp:
             cost, url = _generation(resp, image=True)
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
         if not url or "," not in url:
@@ -6842,7 +6802,7 @@ def _tts_bytes(text, profile, timeout=30, *, bound=None):
     auth = ai_accounts.elevenlabs_auth(bound)
     if not auth:
         raise _Refused(_no_key("ElevenLabs"))
-    with auth.open(req, timeout=timeout) as resp:
+    with auth.open(req, timeout=timeout, limit=aiaccounts.AUDIO_LIMIT) as resp:
         # FUNK-52: billed by characters once the answer starts (counted before the body, which may break off);
         # ElevenLabs' own figure if it sends one, else Flash models at half price (documented)
         est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)

@@ -121,10 +121,10 @@ def test_the_picker_lists_library_voices_and_caches_them(env, monkeypatch):
 def test_a_key_without_voices_read_says_so(env, monkeypatch):
     import urllib.error
 
-    def denied(path, auth, timeout=20):
+    def denied(req, timeout):
         raise urllib.error.HTTPError("u", 401, "x", {}, io.BytesIO(
             b'{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."},"quota":{"remaining":300}}'))
-    monkeypatch.setattr(server, "_eleven_get", denied)
+    monkeypatch.setattr("urllib.request.urlopen", denied)
     r = asyncio.run(server.api_voice_list(Req(query={"source": "mine"})))
     assert r.status == 502 and "Voices: Read" in body(r)["error"]
 

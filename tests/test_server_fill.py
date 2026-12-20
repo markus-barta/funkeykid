@@ -189,7 +189,7 @@ def test_a_key_or_plan_error_stops_the_run_with_the_reason(st, code):
 def test_an_exhausted_quota_stops_the_run(st, monkeypatch):
     def quota(job_id, text, voice_id, filename, bound):
         st.calls.append(text)
-        server._job_failed(job_id, "elevenlabs", http_error(400, b'{"detail":{"status":"quota_exceeded","message":"quota exceeded"}}'), "tts", "m", text)
+        server._job_failed(job_id, "elevenlabs", server.aiaccounts.classify_http_error(http_error(400, b'{"detail":{"status":"quota_exceeded","message":"quota exceeded"}}')), "tts", "m", text)
         server._job_finished(job_id)
     monkeypatch.setattr(server, "_gen_tts_worker", quota)
     _, _, run = start()

@@ -21,7 +21,6 @@
           ps.cryptography
           ps.evdev
           ps.paho-mqtt
-          ps.requests
         ];
 
         funkeykid = pkgs.stdenv.mkDerivation {

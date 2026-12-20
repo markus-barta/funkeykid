@@ -6,12 +6,15 @@ import json
 import logging
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import Future
 from contextlib import contextmanager
+from enum import StrEnum
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -216,6 +219,135 @@ class State:
                 self.balance = balance
 
 
+class Failure(StrEnum):
+    QUOTA = "quota"
+    PAYMENT = "payment"
+    ACCOUNT_GONE = "account_gone"
+    KEY_INVALID = "key_invalid"
+    PERMISSION = "permission"
+    RATE_LIMIT = "rate_limit"
+    VALIDATION = "validation"
+    NETWORK = "network"
+    INVALID_RESPONSE = "invalid_response"
+    OTHER = "other"
+
+
+HTTP_KIND = {400: Failure.VALIDATION, 401: Failure.KEY_INVALID, 402: Failure.PAYMENT,
+              403: Failure.PERMISSION, 422: Failure.VALIDATION, 429: Failure.RATE_LIMIT}
+_PROVIDER_KIND = {
+    "quota_exceeded": Failure.QUOTA, "insufficient_quota": Failure.QUOTA, "quota_exhausted": Failure.QUOTA,
+    "missing_permissions": Failure.PERMISSION, "voices_read": Failure.PERMISSION,
+    "invalid_api_key": Failure.KEY_INVALID, "rate_limit_exceeded": Failure.RATE_LIMIT,
+}
+
+
+ERROR_LIMIT = 4096
+JSON_LIMIT = 2 * 1024 * 1024
+AUDIO_LIMIT = 16 * 1024 * 1024
+IMAGE_LIMIT = 32 * 1024 * 1024  # includes the base64 envelope
+_transfers = threading.BoundedSemaphore(32)
+
+
+class ProviderError(urllib.error.HTTPError):
+    """Only these local values cross from the transport to the application."""
+
+    def __init__(self, code, kind):
+        super().__init__("", code, "", {}, None)
+        self.kind = kind
+
+
+def classify_http_error(error):
+    """Consume and close the original stream before releasing the reservation."""
+    kind = HTTP_KIND.get(error.code, Failure.OTHER)
+    try:
+        body = json.loads(error.read(ERROR_LIMIT))
+        for obj, field in (("detail", "status"), ("error", "code")):
+            item = body.get(obj)
+            value = item.get(field) if isinstance(item, dict) else None
+            if isinstance(value, str) and value.lower() in _PROVIDER_KIND:
+                kind = _PROVIDER_KIND[value.lower()]
+                break
+    except Exception:
+        pass
+    finally:
+        error.close()
+    return ProviderError(error.code, kind)
+
+
+class _Transfer:
+    """One absolute deadline for connection, headers, body and close.
+
+    urllib's timeout alone resets on each successful socket read. Use a
+    bounded number of daemon workers so even a stuck resolver cannot hold
+    an account reservation forever. Never wait for a worker on the web loop.
+    """
+    def __init__(self, auth, request, timeout, limit):
+        self.deadline = time.monotonic() + timeout
+        self._headers = Future()
+        self._body = Future()
+        self._stream = None
+        if not _transfers.acquire(blocking=False):
+            raise TimeoutError
+        try:
+            threading.Thread(target=self._run, args=(auth, request, limit),
+                             name="ai-provider", daemon=True).start()
+        except BaseException:
+            _transfers.release()
+            raise
+        self.headers = self._wait(self._headers)
+
+    def _remaining(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        return left
+
+    def _wait(self, future):
+        try:
+            return future.result(timeout=self._remaining())
+        except TimeoutError:
+            # Wake a real HTTPResponse blocked in read. A resolver or custom
+            # transport without a socket still counts toward the worker cap.
+            raw = getattr(getattr(self._stream, "fp", None), "raw", None)
+            sock = getattr(raw, "_sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            raise
+
+    def _run(self, auth, request, limit):
+        try:
+            try:
+                response = urllib.request.urlopen(request, timeout=self._remaining())
+            except urllib.error.HTTPError as error:
+                if error.code in (401, 402) and auth.test_sequence is None:
+                    auth.state.denied(error.code)
+                self._stream = error.fp
+                self._headers.set_exception(classify_http_error(error))
+                return
+            with response as stream:
+                self._stream = stream
+                self._remaining()
+                # Signal billing as soon as the answer starts, even if the
+                # subsequent body read fails or exceeds the deadline.
+                self._headers.set_result(getattr(stream, "headers", None))
+                data = stream.read(limit + 1)
+                if len(data) > limit:
+                    raise ValueError
+            self._body.set_result(data)
+        except BaseException as exc:
+            target = self._body if self._headers.done() else self._headers
+            target.set_exception(exc)
+        finally:
+            self._stream = None
+            _transfers.release()
+
+    def read(self):
+        return self._wait(self._body)
+
+
 @dataclass(frozen=True)
 class Auth:
     account_id: str
@@ -227,21 +359,20 @@ class Auth:
     test_sequence: int | None = None
 
     @contextmanager
-    def open(self, request, timeout, *, prerequisites=None):
+    def open(self, request, timeout, *, prerequisites=None, limit=JSON_LIMIT):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
         for name, value in self.headers.items():
             request.add_unredirected_header(name, value)
         if request.data is not None:
             request.add_header("Content-Type", "application/json")
         with self.store.reserve(self, prerequisites):
+            transfer = _Transfer(self, request, timeout, limit)
             try:
-                response = urllib.request.urlopen(request, timeout=timeout)
-            except urllib.error.HTTPError as error:
-                if error.code in (401, 402) and self.test_sequence is None:
-                    self.state.denied(error.code)
-                raise
-            with response as stream:
-                yield stream
+                yield transfer
+            finally:
+                # A caller may stop after inspecting only the headers.
+                if not transfer._body.done():
+                    transfer.read()
 
     def check_fields(self, values):
         """One snapshot covers every selected field, including the original request key."""

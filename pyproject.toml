@@ -10,7 +10,6 @@ dependencies = [
     "cryptography",
     "evdev>=1.7.0",
     "paho-mqtt>=1.6.0",
-    "requests>=2.31.0",
 ]
 
 [project.optional-dependencies]

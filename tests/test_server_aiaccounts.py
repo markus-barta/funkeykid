@@ -349,12 +349,12 @@ def test_only_structured_error_fields_are_used(accounts, code):
     for message in ("quota", "account_unavailable", "quota exceeded", MASK, "Bad voice " * 50, OR):
         body = {"error": {"code": "invalid_input", "message": message}, "quota": {"remaining": 300}}
         exc = urllib.error.HTTPError("u", code, "", {}, response(body))
-        msg, status, kind = server._provider_error("elevenlabs", exc)
+        msg, status, kind = server._provider_error("elevenlabs", aiaccounts.classify_http_error(exc))
         assert msg == "ElevenLabs hat die Anfrage abgelehnt." and status == code
         assert kind == server.Failure.VALIDATION
         assert not server._fill_fatal({"error_kind": kind, "error_detail": message})
     exc = urllib.error.HTTPError("u", code, "", {}, response({"error": {"code": "quota_exceeded"}}))
-    assert server._provider_error("elevenlabs", exc)[2] == server.Failure.QUOTA
+    assert server._provider_error("elevenlabs", aiaccounts.classify_http_error(exc))[2] == server.Failure.QUOTA
 
 
 def test_standalone_player_keeps_secrets_out_of_mqtt(tmp_path, monkeypatch):
@@ -364,17 +364,17 @@ def test_standalone_player_keeps_secrets_out_of_mqtt(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "evdev", SimpleNamespace())
     calls = []
 
-    def post(url, **kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(status_code=401, text=MASK + EL)
+    def post(req, timeout):
+        calls.append(req)
+        raise rejected(401)
 
-    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(post=post))
+    monkeypatch.setattr(urllib.request, "urlopen", post)
     monkeypatch.setenv("ELEVENLABS_API_KEY", EL)
     player = runpy.run_path(str(Path(server.__file__).with_name("funkeykid.py")))
     logs = []
     monkeypatch.setitem(player["tts_speak"].__globals__, "mqtt_log", lambda msg, *args: logs.append(msg))
     player["tts_speak"]("Apfel", {"tts": {"cache_dir": str(tmp_path)}})
-    assert calls[0]["headers"] == {"xi-api-key": EL} and not calls[0]["allow_redirects"]
+    assert calls[0].get_header("Xi-api-key") == EL and "Xi-api-key" not in calls[0].headers
     assert logs == ["ElevenLabs hat die Sprachausgabe abgelehnt (Fehler 401)."]
 
 
@@ -878,3 +878,95 @@ def test_invalid_health_envelopes_cannot_revive_denied_accounts(accounts, monkey
     result = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     assert all(v["status"] == "error" and "unlesbare" in v["error"] for v in result.values())
     assert all(auth.state.health == "error" for auth in auths)
+
+
+@pytest.mark.parametrize("route,body", [
+    ("/api/voices", None), ("/api/voices/test", {"lang": "de"}), ("/api/suggest-word", {"letter": "A"}),
+])
+def test_error_body_is_read_and_closed_off_loop_during_reservation(accounts, tmp_path, monkeypatch, route, body):
+    import threading
+    setup_data(tmp_path, monkeypatch)
+    events = []
+    loop_thread = threading.get_ident()
+
+    class ErrorStream(io.BytesIO):
+        def read(self, n=-1):
+            events.append(("read", threading.get_ident() != loop_thread, bool(accounts._inflight), n))
+            return super().read(n)
+
+        def close(self):
+            if not self.closed:
+                events.append(("close", threading.get_ident() != loop_thread, bool(accounts._inflight)))
+            super().close()
+
+    def fake(req, timeout):
+        data = {"detail": {"status": "missing_permissions", "message": EL}}
+        raise urllib.error.HTTPError("u", 401, OR, {}, ErrorStream(json.dumps(data).encode()))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            result = await (client.get(route) if body is None else client.post(route, json=body))
+            assert result.status == 502 and (await result.json())["error_code"] == 401
+            assert EL not in await result.text() and OR not in await result.text()
+            if body is None:
+                assert "Voices: Read" in await result.text()
+    asyncio.run(run())
+    assert events == [("read", True, True, 4096), ("close", True, True)] and not accounts._inflight
+
+
+@pytest.mark.parametrize("phase", ["connect", "body", "error"])
+def test_total_deadline_releases_reservation_even_for_stalled_transport(accounts, monkeypatch, phase):
+    import threading
+    import time
+    started, release, closed = threading.Event(), threading.Event(), threading.Event()
+
+    def stall():
+        started.set()
+        release.wait(5)
+
+    class Stream(io.BytesIO):
+        def read(self, n=-1):
+            if phase != "connect":
+                stall()
+            return super().read(n)
+
+        def close(self):
+            super().close()
+            closed.set()
+
+    def fake(req, timeout):
+        if phase == "connect":
+            stall()
+        if phase == "error":
+            raise urllib.error.HTTPError("u", 400, "", {}, Stream(b"{}"))
+        return Stream(b"reply")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    auth = accounts.elevenlabs_auth()
+    start = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            with auth.open(urllib.request.Request("https://example.invalid"), timeout=.15) as stream:
+                stream.read()
+        assert started.is_set() and not accounts._inflight and time.monotonic() - start < 2
+    finally:
+        release.set()
+    assert closed.wait(2)
+
+
+def test_provider_read_limit_is_enforced_before_output(accounts, monkeypatch):
+    sizes = []
+
+    class TooLarge(io.BytesIO):
+        def read(self, size=-1):
+            sizes.append(size)
+            return super().read(size)
+
+    reply = TooLarge(b"a" * 10000)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: reply)
+    with pytest.raises(ValueError):
+        with accounts.openrouter_auth().open(urllib.request.Request("https://example.invalid"), timeout=2, limit=100) as stream:
+            stream.read()
+    assert sizes == [101] and reply.closed and not accounts._inflight

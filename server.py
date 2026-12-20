@@ -868,8 +868,12 @@ async def _protect_response(request, handler):
             response = error
         if _save_blocked.get():
             raise aiaccounts.ProtectedData
-        if isinstance(response, web.Response) and response.body is not None:
+        # ZIPs have their own final check, including the uncompressed manifest.
+        if (isinstance(response, web.Response) and response.body is not None
+                and response.content_type != "application/zip"):
             ai_accounts.check_output(response.body)
+        if isinstance(response, web.HTTPException):
+            raise response
         return response
     except aiaccounts.ProtectedData:
         return web.json_response({"error": _PROTECTED}, status=500)
@@ -3045,8 +3049,15 @@ async def api_export_set(request):
     if stored is None:
         return web.json_response(_NO_SET, status=404)
     data = _export_copy(stored)               # snapshot now; the ZIP is built off the event loop
-    body = await asyncio.get_running_loop().run_in_executor(
-        None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION, ai_accounts.check_output)
+    # A key may become known while the worker is building the archive or
+    # waiting for the web loop. Only publish a ZIP checked for this revision.
+    while True:
+        secrets = ai_accounts.snapshot()
+        body = await asyncio.get_running_loop().run_in_executor(
+            None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION,
+            functools.partial(aiaccounts.check_output, secrets))
+        if ai_accounts.snapshot() is secrets:
+            break
     fname = re.sub(r"[^A-Za-z0-9._-]+", "-", set_id)[:60] or "set"
     print(f"[sets] exported {set_id} ({len(body)} bytes)", flush=True)
     return web.Response(body=body, content_type="application/zip",
@@ -6617,7 +6628,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
         with auth.open(req, timeout=30, prerequisites=bound, limit=aiaccounts.AUDIO_LIMIT) as resp:
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
-            audio_data = auth.checked(resp.read())
+            audio_data = auth.audio(resp)
         if len(audio_data) < 1000:
             raise _Refused("Generierung fehlgeschlagen (zu klein)")
         normed = _store_generated_sound(audio_data, filename)      # FUNK-73: staged, published exclusively
@@ -6807,7 +6818,7 @@ def _tts_bytes(text, profile, timeout=30, *, bound=None):
         # ElevenLabs' own figure if it sends one, else Flash models at half price (documented)
         est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)
         _cost_record("elevenlabs", "tts", chars=len(text), units=_el_units(resp, est))
-        audio = auth.checked(resp.read())
+        audio = auth.audio(resp)
     if len(audio) < 1000:
         raise _Refused("TTS-Ausgabe zu klein")
     return audio
@@ -7102,11 +7113,11 @@ def _voice_row(v, shared):
             "rate": _num(v.get("rate")), "shared": shared}
 
 
-def _voice_response(payload):
+def _voice_response(payload, auth):
     # Keep complete fields in the cache. A key learned after fetching might
     # straddle a display limit, making the shortened fragment unrecognizable.
     rows = payload["voices"]
-    ai_accounts.check_output(*(v for row in rows for v in row.values() if isinstance(v, str)))
+    auth.check_output(*(v for row in rows for v in row.values() if isinstance(v, str)))
     limited = [dict(row, name=row["name"][:80], description=row["description"][:140]) for row in rows]
     return web.json_response(dict(payload, voices=limited))
 
@@ -7134,14 +7145,13 @@ async def api_voice_list(request):
     cache_key = (auth.account_id, path)
     hit = _voice_list_cache.get(cache_key)
     if hit and time.time() - hit[0] < VOICE_LIST_TTL:
-        return _voice_response(hit[1])
+        return _voice_response(hit[1], auth)
     try:
         d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path, auth)
         voices = d.get("voices")
         if not isinstance(voices, list):
             raise ValueError
         rows = [row for v in voices if (row := _voice_row(v, source != "mine"))]
-        auth.check_fields(value for row in rows for value in row.values() if isinstance(value, str))
     except Exception as e:
         msg, code, kind = _provider_error("elevenlabs", e)
         if code in (401, 403) and kind == Failure.PERMISSION:
@@ -7150,8 +7160,9 @@ async def api_voice_list(request):
     if source == "mine":            # own voices first; premade ones are mostly American/British English
         rows.sort(key=lambda r: (r["category"] == "premade", r["name"]))
     payload = {"voices": rows, "source": source, "lang": lang}
+    response = _voice_response(payload, auth)
     _voice_list_cache[cache_key] = (time.time(), payload)
-    return _voice_response(payload)
+    return response
 
 
 def _voice_test_dir():

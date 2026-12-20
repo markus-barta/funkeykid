@@ -748,7 +748,7 @@ def test_voice_limit_cannot_publish_or_store_partial_key(accounts, tmp_path, mon
     async def run():
         async with TestClient(TestServer(server.create_app())) as client:
             voices = await client.get("/api/voices")
-            assert voices.status == 502 and secret[:-1] not in await voices.text()
+            assert voices.status == 500 and (await voices.json()) == {"error": server._PROTECTED}
             selected = await client.patch("/api/voice-languages/de", json={"voice_id": "voice1234", "voice_name": text})
             assert selected.status == 500 and (await selected.json()) == {"error": server._PROTECTED}
     asyncio.run(run())
@@ -970,3 +970,36 @@ def test_provider_read_limit_is_enforced_before_output(accounts, monkeypatch):
         with accounts.openrouter_auth().open(urllib.request.Request("https://example.invalid"), timeout=2, limit=100) as stream:
             stream.read()
     assert sizes == [101] and reply.closed and not accounts._inflight
+
+
+def test_secret_learned_during_export_blocks_compressed_manifest(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    secret = "fe435cda" * 4
+    server.settings["sets"]["s"]["name"] = secret
+    build = server.setbundle.build_zip
+    completed = []
+
+    def learn_after_check(*args):
+        body = build(*args)
+        if not completed:
+            assert secret.encode() not in body
+            accounts.add("elevenlabs", "Other", secret)
+            completed.append(True)
+        return body
+
+    monkeypatch.setattr(server.setbundle, "build_zip", learn_after_check)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            result = await client.get("/api/sets/s/export")
+            assert result.status == 500 and await result.json() == {"error": server._PROTECTED}
+    asyncio.run(run())
+    assert completed
+
+
+def test_http_200_audio_error_is_never_saved(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: response({"error": {"message": "x" * 2000}}))
+    with pytest.raises(ValueError) as failed:
+        server._tts_bytes("Test", {"voice_id": "voice1234", "model": "m"})
+    assert server._provider_error("elevenlabs", failed.value)[2] == server.Failure.INVALID_RESPONSE

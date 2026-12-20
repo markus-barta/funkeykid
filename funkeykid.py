@@ -210,7 +210,7 @@ def tts_speak(text, config):
             }).encode(),
         )
         with auth.open(req, timeout=10, limit=aiaccounts.AUDIO_LIMIT) as resp:
-            audio = auth.checked(resp.read())
+            audio = auth.audio(resp)
         with open(cache_file, 'wb') as f:
             f.write(audio)
         play_sound(cache_file)

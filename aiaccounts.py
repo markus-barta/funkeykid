@@ -374,11 +374,21 @@ class Auth:
                 if not transfer._body.done():
                     transfer.read()
 
+    def check_output(self, *parts):
+        check_output(self.store.snapshot() + (self.key.encode(),), *parts)
+
     def check_fields(self, values):
         """One snapshot covers every selected field, including the original request key."""
         secrets = self.store.snapshot() + (self.key.encode(),)
         if any(sensitive(value, secrets) for value in values):
             raise ValueError
+
+    def audio(self, response):
+        # A JSON error returned with HTTP 200 must not become a playable file.
+        data = response.read()
+        if data.lstrip().startswith((b"{", b"[")):
+            raise ValueError
+        return self.checked(data)
 
     def checked(self, content):
         self.check_fields((content,))

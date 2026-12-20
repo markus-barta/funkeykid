@@ -237,3 +237,87 @@ def test_paid_audition_rechecks_queue_and_never_replays_conflict(component):
     assert.equal(reconciled,1);
     assert.equal(vm.vtestBusy('de:old'),false);
     """)
+
+
+def test_management_rejection_survives_revision_change(component):
+    component("""
+    const field={value:'CANARY-invalid'};
+    const reason='Guthaben unbekannt. Verwaltungsschlüssel abgelaufen – ersetzen oder entfernen.';
+    vm.accSheet={id:'A',rev:1,boot:'server',management:true};
+    vm._call=async(url,options)=>{
+      if (options.method==='PUT') {
+        assert.equal(field.value,'');
+        return {ok:false,status:422,answered:true,error:reason,d:{error_code:'management'}};
+      }
+      return {ok:true,d:snapshot(2)};
+    };
+    vm.$nextTick=()=>{};
+    global.document={querySelector:()=>field};
+    await vm.accSubmit({querySelector:()=>field});
+    assert.equal(vm.acc.rev,2);
+    assert.equal(vm.accSheet,null);
+    assert.equal(vm.accValidation,reason);
+    assert.ok(!JSON.stringify(vm).includes('CANARY'));
+    """)
+
+
+def test_decline_removes_suggestion_even_after_balance_runs_out(component):
+    component("""
+    vm.ed={L:'A',blacklist:[]};
+    vm.edSuggest={data:{word:'Auto'}};
+    vm.acc.ready={suggest:{ok:false}};
+    vm._edBlacklistOp=(letter,body)=>assert.deepEqual([letter,body],['A',{add:'Auto'}]);
+    vm._call=()=>assert.fail('no replacement request');
+    vm.edRejectSuggest();
+    assert.equal(vm.edSuggest,null);
+    assert.deepEqual(vm.ed.blacklist,['Auto']);
+    vm.edAcceptSuggest();
+    """)
+
+
+def test_progress_only_follows_initiating_test(component):
+    component("""
+    const a=vm.accActive('elevenlabs');
+    vm.accWrite=async(path,body,method,quiet,rev,op)=>{
+      assert.ok(body.progress_id && body.progress_id!==op);
+      vm.accBusy='A/test';
+      vm.accTestStep({id:'A',progress_id:body.progress_id,step:'sfx'});
+      assert.match(vm.accStep,/Schritt 3/);
+      const last=vm.accStep;
+      vm.accTestStep({id:'A',progress_id:'other',step:'check'});
+      vm.accTestStep({id:'B',progress_id:body.progress_id,step:'check'});
+      vm.accTestStep({id:'A',step:'check'});
+      assert.equal(vm.accStep,last);
+      return {ok:false,answered:false,d:{}};
+    };
+    await vm.accTest(a);
+    assert.equal(vm.accProgress,'');
+    assert.equal(vm.accStep,'');
+    """)
+
+
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_management_confirmation_only_uses_own_measurement(component, concurrent):
+    component('''
+    const field={value:'CANARY'};
+    vm.accSheet={id:'A',rev:1,boot:'server',management:true};
+    vm.$nextTick=()=>{};
+    vm.accClose=()=>vm.accSheet=null;
+    vm.showToast=()=>{};
+    let sends=0, asks=0;
+    vm.ask=async()=>{asks++;return true};
+    vm.accWrite=async(path,body,method,quiet,rev)=>{
+      if (++sends===1) {
+        vm.acc=snapshot(%d);
+        return {ok:false,status:409,d:{error_code:'needs_confirm',confirm_rev:2}};
+      }
+      assert.equal(rev,2);
+      assert.equal(body.accept_unready,true);
+      vm.acc=snapshot(3);
+      return {ok:true,d:vm.acc};
+    };
+    await vm.accSubmit({querySelector:()=>field});
+    assert.equal(field.value,'');
+    assert.equal(asks,%d);
+    assert.equal(sends,%d);
+    ''' % ((3,0,1) if concurrent else (2,1,2)))

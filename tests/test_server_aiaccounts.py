@@ -419,10 +419,10 @@ def test_slow_subscription_cannot_erase_newer_paid_denial(accounts, monkeypatch,
     asyncio.run(run())
     assert state.invalid is (code == 401)
     assert state.details["quota"]["remaining"] == 9
-    older, _ = accounts.begin_check(accounts.bind()["elevenlabs"], False, force=True)
-    newer, _ = accounts.begin_check(older.account_id, False, force=True)
-    accounts.finish_measurement(newer, dict(at=2, quota=dict(remaining=50)))
-    accounts.finish_measurement(older, dict(at=1, invalid=True, error="abgelehnt"))
+    # A later successful check supersedes the earlier paid 401.
+    ident = accounts.bind()["elevenlabs"]
+    monkeypatch.setattr(server, "_subscription", lambda auth: dict(quota=dict(remaining=50, limit=50)))
+    server._check_account(ident, False, None, force=True)
     assert not state.invalid and state.details["quota"]["remaining"] == 50
 
 
@@ -602,7 +602,16 @@ def test_voice_deletion_at_dispatch_boundary(accounts, monkeypatch, after_reserv
 @pytest.mark.parametrize("newer", ["paid", "test", "success"])
 def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
     import threading
-    started, release = threading.Event(), threading.Event()
+    started, release, joined = threading.Event(), threading.Event(), threading.Event()
+    begin = accounts.begin_check
+
+    def observe(*args, **kwargs):
+        result = begin(*args, **kwargs)
+        if result and result[0].provider == "elevenlabs" and not result[2]:
+            joined.set()
+        return result
+
+    monkeypatch.setattr(accounts, "begin_check", observe)
 
     def fake(_transfer, req, timeout):
         if req.full_url.endswith("/key"):
@@ -629,16 +638,19 @@ def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
                     with pytest.raises(urllib.error.HTTPError):
                         server._tts_bytes("Test", {"voice_id": "v", "model": "m"})
                 else:
-                    fast = await (await client.get(path)).json()
+                    other = asyncio.ensure_future(client.get(path))
+                    assert await asyncio.to_thread(joined.wait, 3)
             finally:
                 release.set()
             result = (await (await slow).json())["elevenlabs"]
+            assert result["characters_remaining"] == 9
             if newer != "paid":
-                assert result == fast["elevenlabs"]
-            if newer in ("success", "paid"):
-                assert result["characters_remaining"] == (37 if newer == "success" else 9)
-            else:
-                assert result["status"] == "error" and "characters_remaining" not in result
+                assert result == (await (await other).json())["elevenlabs"]
+                later = (await (await client.get(path)).json())["elevenlabs"]
+                if newer == "success":
+                    assert later["characters_remaining"] == 37
+                else:
+                    assert later["status"] == "error" and "characters_remaining" not in later
     asyncio.run(run())
 
 
@@ -856,6 +868,8 @@ def test_log_writer_rechecks_stale_queue_item(accounts, monkeypatch):
 @pytest.mark.parametrize("data", [
     {"choices": [{"message": {"content": '{"word":'}}]},
     {"choices": [{"message": {"content": '{"word":"   "}'}}]},
+    {"choices": [{"message": {"content": ""}}]},
+    {"choices": [{"message": {"content": "   \t\n"}}]},
     {"error": {"message": EL}}, {"choices": []}, {"choices": [None]},
     {"choices": [{"message": None}]}, {"choices": [{"message": {"content": None}}]},
     {"choices": [{"error": {"message": OR}, "message": {"content": "text"}}]},

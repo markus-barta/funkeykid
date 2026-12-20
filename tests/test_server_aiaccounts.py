@@ -296,3 +296,39 @@ def test_standalone_player_keeps_secrets_out_of_mqtt(tmp_path, monkeypatch):
     player["tts_speak"]("Apfel", {"tts": {"cache_dir": str(tmp_path)}})
     assert calls[0]["headers"] == {"xi-api-key": EL} and not calls[0]["allow_redirects"]
     assert logs == ["TTS API error 401"]
+
+
+@pytest.mark.parametrize("code", [401, 402])
+def test_slow_subscription_cannot_erase_newer_paid_denial(accounts, monkeypatch, code):
+    import threading
+    started, release = threading.Event(), threading.Event()
+
+    def fake(req, timeout):
+        if req.full_url.endswith("/subscription"):
+            started.set()
+            assert release.wait(5)
+            return response({"character_count": 1, "character_limit": 10})
+        if req.full_url.endswith("/key"):
+            return response({"data": {}})
+        raise rejected(code)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    state = accounts.elevenlabs_auth().state
+
+    async def run():
+        task = asyncio.create_task(server.api_integrations_status(None))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            with pytest.raises(urllib.error.HTTPError):
+                server._tts_bytes("Test", {"voice_id": "v", "model": "m"})
+            assert state.error_code == code
+        finally:
+            release.set()
+            await task
+    asyncio.run(run())
+    assert state.health == "error" and state.error_code == code and state.balance is None
+    older = accounts.elevenlabs_auth(test=True)
+    newer = accounts.elevenlabs_auth(test=True)
+    newer.tested("ok", 50)
+    older.tested("error", code=401)
+    assert state.health == "ok" and state.balance == 50 and state.error_code is None

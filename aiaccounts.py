@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -154,6 +155,28 @@ class State:
     balance: float | None = None
     last_test: int | None = None
     error_code: int | None = None
+    sequence: int = 0
+    _lock: object = field(default_factory=threading.Lock, repr=False)
+
+    def start_test(self):
+        with self._lock:
+            self.sequence += 1
+            return self.sequence
+
+    def denied(self, code):
+        # A paid denial has priority at receipt, even over checks started while it was in flight.
+        with self._lock:
+            self.sequence += 1
+            self.health, self.error_code = "error", code
+
+    def tested(self, sequence, health, balance=None, code=None):
+        with self._lock:
+            if sequence != self.sequence:
+                return
+            self.last_test = int(time.time())
+            self.health, self.error_code = health, code
+            if health != "error":
+                self.balance = balance
 
 
 @dataclass(frozen=True)
@@ -162,6 +185,7 @@ class Auth:
     key: str = field(repr=False)
     headers: dict = field(repr=False)
     state: State = field(repr=False)
+    test_sequence: int | None = None
 
     def open(self, request, timeout):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
@@ -172,9 +196,8 @@ class Auth:
         try:
             return urllib.request.urlopen(request, timeout=timeout)
         except urllib.error.HTTPError as error:
-            if error.code in (401, 402):
-                self.state.health = "error"
-                self.state.error_code = error.code
+            if error.code in (401, 402) and self.test_sequence is None:
+                self.state.denied(error.code)
             raise
 
     def checked(self, content):
@@ -185,11 +208,7 @@ class Auth:
         return content
 
     def tested(self, health, balance=None, code=None):
-        self.state.last_test = int(time.time())
-        self.state.health = health
-        self.state.error_code = code
-        if health != "error":
-            self.state.balance = balance
+        self.state.tested(self.test_sequence, health, balance, code)
 
 
 class Accounts:
@@ -382,7 +401,7 @@ class Accounts:
             if len(keep) != len(self._doc["accounts"]):
                 self._save(keep, self._doc["active"], "purge")
 
-    def _auth(self, provider):
+    def _auth(self, provider, *, test):
         with self._lock:
             ident = self._doc["active"][provider]
             if self.locked or ident is None:
@@ -392,10 +411,11 @@ class Accounts:
             if not key:
                 return None
             headers = {"Authorization": f"Bearer {key}"} if provider == "openrouter" else {"xi-api-key": key}
-            return Auth(ident, key, headers, self.states.setdefault(ident, State()))
+            state = self.states.setdefault(ident, State())
+            return Auth(ident, key, headers, state, state.start_test() if test else None)
 
-    def openrouter_auth(self):
-        return self._auth("openrouter")
+    def openrouter_auth(self, *, test=False):
+        return self._auth("openrouter", test=test)
 
-    def elevenlabs_auth(self):
-        return self._auth("elevenlabs")
+    def elevenlabs_auth(self, *, test=False):
+        return self._auth("elevenlabs", test=test)

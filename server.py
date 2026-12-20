@@ -7728,7 +7728,7 @@ async def api_integrations_status(request):
     loop = asyncio.get_event_loop()
 
     def _check_elevenlabs():
-        auth = ai_accounts.elevenlabs_auth()
+        auth = ai_accounts.elevenlabs_auth(test=True)
         if not auth:
             return {"status": "not_configured", "error": _no_key("ElevenLabs")}
         try:
@@ -7753,7 +7753,7 @@ async def api_integrations_status(request):
             return {"status": "error", "error": message}
 
     def _check_openrouter():
-        auth = ai_accounts.openrouter_auth()
+        auth = ai_accounts.openrouter_auth(test=True)
         if not auth:
             return {"status": "not_configured", "error": _no_key("OpenRouter")}
         try:

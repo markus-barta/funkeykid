@@ -16,6 +16,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
+    "setuptools",
+    "wheel",
 ]
 
 [project.scripts]
@@ -23,3 +25,7 @@ funkeykid = "funkeykid:main"
 
 [tool.setuptools]
 py-modules = ["funkeykid", "aiaccounts", "atomicwrite"]
+packages = ["lang"]
+
+[tool.setuptools.package-data]
+lang = ["*.json"]

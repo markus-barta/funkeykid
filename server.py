@@ -5759,7 +5759,7 @@ def _replace_log(path, entries, mode, secrets):
 def _ai_log_load(path=None):
     """Scan all lines once. Retain only the newest AI_LOG_MAX safe entries."""
     # FUNK-152 release: both backups use
-    # FILES="settings.json .vault/ai-accounts.json ai-log.jsonl"
+    # FILES="settings.json .vault/ai-accounts.json ai-log.jsonl ai-costs.json"
     # Protect historical logs as secrets. Keep the sanitized log on rollback.
     # Preserve .corrupt-* files, verify 0700/0600 and recover the master separately.
     global _ai_log_lines

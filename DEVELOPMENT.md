@@ -26,9 +26,9 @@
 │      ├── settings.json ── Config + sets + letters     │
 │      ├── sounds/ ── Active .mp3 files                 │
 │      ├── images/ ── Active .png files (64×64)         │
-│      ├── ai-generated/ ── ALL AI output (preserved)   │
+│      ├── ai-generated/ ── Preserved AI output         │
 │      │   ├── sounds/ ── Generated sounds              │
-│      │   ├── images-original/ ── Full-res (512×512)   │
+│      │   ├── images-original/ ── Full-res PNGs        │
 │      │   └── images-resized/ ── Resized (64×64)       │
 │      └── archive/ ── Archived/unused assets           │
 │          ├── sounds/                                  │
@@ -94,7 +94,7 @@ The options are `enable` (off: hsb1 uses Docker), `keyboardName`, `hardwareIsola
 | `~/docker/mounts/funkeykid/sounds/` | Active sound files (.mp3) | ✅ |
 | `~/docker/mounts/funkeykid/images/` | Active image files (.png, 64×64) | ✅ |
 | `~/docker/mounts/funkeykid/ai-generated/sounds/` | AI-generated sounds (preserved) | ✅ |
-| `~/docker/mounts/funkeykid/ai-generated/images-original/` | Full-res AI images (512×512) | ✅ |
+| `~/docker/mounts/funkeykid/ai-generated/images-original/` | Full-res AI images (PNG) | ✅ |
 | `~/docker/mounts/funkeykid/ai-generated/images-resized/` | Resized AI images (64×64) | ✅ |
 | `~/docker/mounts/funkeykid/archive/sounds/` | Archived/unused sounds | ✅ since FUNK-67; `/data` is one directory mount. Before that, archived files stayed in the container and were lost on recreate |
 | `~/docker/mounts/funkeykid/archive/images/` | Archived/unused images | ✅ since FUNK-67 |
@@ -365,7 +365,7 @@ Studio quality children's animation style.
 
 ### Storage & Resize
 
-1. Generated (512×512) → `/data/ai-generated/images-original/{filename}` (preserved forever)
+1. Generated (PNG at the supplied dimensions) → `/data/ai-generated/images-original/{filename}` (preserved forever)
 2. Resized (64×64) → `/data/ai-generated/images-resized/{filename}`
 3. Copied (64×64) → `/data/images/{filename}` (active, used by display)
 4. Resize: Pillow `Image.resize((64, 64), Image.LANCZOS)` in container
@@ -623,7 +623,7 @@ Clicking a letter opens the editor: the letter's words on the left (picture, wor
   After a reconnect the page reads `/api/jobs` and catches up on ended jobs. The response carries `X-FK-Boot` (one id per server process): when it changed, jobs the page knew as running and the server no longer lists were lost, and they show "Unterbrochen …" with a retry.
 - **Errors in plain words.** `_provider_error()` turns a failed ElevenLabs/OpenRouter call into a German sentence: 401 key, 402 paid plan or credit, 403, 429, 5xx, no connection. Provider error text is no longer shown or logged, including for 400/422. The app uses its own German messages and classifies failures by HTTP status and structured provider codes.
 - **Activity.** A button bottom right lists every AI job of the server (running, to check, failed) with "Prüfen" / "Öffnen". `/api/jobs` keeps the newest 300 finished jobs (`GEN_JOBS_KEEP`).
-- **Also:** suggest a word (accept → picture and every track the set plays are generated at once; reject → never suggested again), the suggestion prompt, rejected words, library picker with search and preview, upload, archive (files to the archive), remove.
+- **Also:** suggest a word (accept → start the picture and enabled tracks in parallel, skipping any action blocked by its readiness check · reject → never suggested again), the suggestion prompt, rejected words, library picker with search and preview, upload, archive (files to the archive), remove.
 
 ### Zahlen in the entry editor (FUNK-76)
 
@@ -650,9 +650,9 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 
 - **Vault.** `/data/.vault/ai-accounts.json` (v2, directory 0700, file 0600) stores host keys by environment variable name. Added API keys and optional OpenRouter management keys are encrypted individually with AES-256-GCM using a key derived by HKDF-SHA256 from `FUNKEYKID_VAULT_KEY` (32 bytes encoded as Base64). A missing or wrong master locks the vault. Available host keys keep working. See the threat model in the `aiaccounts.py` docstring.
 - **Accounts.** `GET /api/ai-accounts` returns the cached state. Use its `rev` for changes (see [API Reference](#api-reference)). Switching affects new jobs. Queued jobs keep their account IDs.
-- **Readiness.** Only an invalid API key or a fresh balance below the action's minimum blocks generation. A fresh zero balance or exhausted quota blocks all actions for that provider. OpenRouter requires at least 1 USD for pictures. Stale or unknown balances and reach estimates never block.
+- **Readiness.** The entry editor blocks all actions for a provider if the API key is invalid or a fresh measurement shows zero balance or exhausted quota. OpenRouter requires at least 1 USD for pictures. An earlier refusal for falling below that minimum stands until the next successful balance measurement, even if a refresh shows an unknown balance. Stale balances and reach estimates never block. Keyboard FX and bulk voice generation skip readiness checks. Each item fails if the provider refuses it. Bulk generation stops on the error kinds listed in `FILL_STOP_KINDS`.
 - **One-click test.** `POST /api/ai-accounts/{id}/refresh` is free. “Echt testen” (`POST /api/ai-accounts/{id}/test`) also requests a short OpenRouter reply (about 0.00002 USD, no image) or ElevenLabs “Hallo.” and a 0.5 s sound (about 9–16 credits).
-- **Reach.** `aireach.py` uses the balance, applicable key limits and the average of at least three measured calls per action in the current and previous UTC months combined. Otherwise it uses list-price estimates. A whole word counts one suggestion, one picture, two translations, one sound and the active set's enabled voices. The tighter provider budget determines the count.
+- **Reach.** `aireach.py` uses the balance, applicable key limits and the nonzero average of at least three measured calls per action in the current and previous UTC months combined. Otherwise it uses list-price estimates. A whole word counts one suggestion, one picture, two translations, one sound and the active set's enabled voices. The tighter provider budget determines the count.
 
 ### AI costs per call and per month (FUNK-52)
 
@@ -673,7 +673,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
   - `PUT /api/ai-costs/config`: `daily_cap_usd` (a warning, not a block) and `elevenlabs_usd_per_1k_chars` (an optional estimate, the standard per-character price). Values must be over 0 and at most 10,000; `null` removes one. Stored in `settings["ai_costs"]`; not writable through `PUT /api/settings`. If the save fails, memory follows what `settings.json` holds (a save can fail after the file was replaced), and the 500 carries the current summary.
 - **Page:**
   - The "Kosten" card on KI & Dienste, with both settings.
-  - Each log row shows the known cost in USD, characters or credits. Account tests appear in the log only and do not enter the ledger or the averages.
+  - Each log row shows the known cost in USD, characters or credits. Account test results appear in the log and on account cards. They do not enter the ledger or the averages.
   - Over the daily limit, a red line on the card and a "!" on KI & Dienste (sidebar and phone bar).
   - On phones (≤ 560 px) the table fits without sideways scrolling; the call counts go under the amounts.
   - Every recorded call broadcasts `ai_costs` (some paid calls write no log line); the page reloads 1 s after the last one, on SSE reconnect, when it becomes visible again, and at the next UTC midnight.
@@ -774,7 +774,7 @@ The Buchstaben tab shows "Fehlende Stimmen erzeugen" with a count when words of 
 - **One run at a time, word by word.** A second start gets 409 and the running state. The run goes through the letters in order, on the event loop (`_fill_worker`). Each word is an ordinary DE job (`/api/generate/track`'s TTS path, with the spoken text if one is set, else the word). It carries a target, so `_finalize_job` fills the slot only if it is still empty. Its job is marked `batch: <run id>`.
 - **Checked again before each word, and when its voice is done.** If the entry is gone, its slot is filled, its track is switched off for that word, or another job is filling it (`_slot_job`), the word counts as skipped. A batch job also stores its `text`. `_finalize_job` puts the file on the entry only if the word still wants that same text. If the word was renamed or got a new spoken text, switched off or filled meanwhile, the file only goes to the library (target cleared, no review offer), and the word counts as skipped.
 - **One paid job per slot.** `/api/generate/track` with a target returns a job already running for that slot with the same text (any of them; `existing: true`) instead of starting a second one. When the parent clicked "Erzeugen" for a word the run is just making, the page treats that job as its own click: it plays once when it lands, like any other. Another text gets its own job. The page starts a run through the editor's write queue, so a word renamed a moment ago is saved before the run reads it.
-- **Errors.** A 401, 402 or 403, or an exhausted quota, stops the run with the parent-facing reason: every further word would fail too. So does a voice that could not be saved on its word (`save_settings()` failed; the job has `save_failed`, and its file waits for review in the editor). The next run ("Weiter") attaches that file to its word if the word still wants the same text (`_fill_saved_result`, `_fill_attach`), so the same voice is never paid for twice. An exception that escapes a worker still ends its job as failed, so no slot stays "busy" for ever. A 429 is retried after 10 s and again after 30 s. Three failures in a row stop the run. Any other failure is counted, the word is listed, and the run goes on.
+- **Errors.** An error classified as `key_invalid`, `payment`, `permission`, `quota` or `account_gone` stops the run with the parent-facing reason. So does a voice that could not be saved on its word (`save_settings()` failed; the job has `save_failed`, and its file waits for review in the editor). The next run ("Weiter") attaches that file to its word if the word still wants the same text (`_fill_saved_result`, `_fill_attach`), so the same voice is never paid for twice. An exception that escapes a worker still ends its job as failed, so no slot stays "busy" for ever. An error classified as `rate_limit` is retried after 10 s and again after 30 s. Three failures in a row stop the run. Any other failure is counted, the word is listed, and the run goes on.
 - **Progress.** Every step goes out as `fill_update`. `GET /api/fill` serves the current or last run, so a reloaded or second page shows the banner too. Every state, and every response, carries one `seq` across runs and restarts (wall-clock ms, then +1). A page never installs an older one, such as a late GET from before a run ended. Its states: running (with "Anhalten"), done, stopped or error (with "Weiter"). `POST /api/fill/stop` ends the run after the word it is on.
 - **Restarts.** The run lives in memory like the jobs. After a restart it is gone: a newer `seq` with no run, where the page knew one running, shows "Unterbrochen …". "Weiter" starts a new run, which only makes what is still missing.
 - **Quiet.** Batch jobs never autoplay in the editor and get no toast each. The library refreshes once, when the run ends, with one summary toast.

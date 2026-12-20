@@ -776,7 +776,7 @@ All settings changes are auto-saved with 300ms debounce. No manual save button n
 Volume changes from the physical keyboard (+/- keys) are also persisted to settings.json.
 
 **Crash-safe writes (FUNK-67).** `save_settings()` serializes everything first and then calls `atomicwrite.replace()`, tested in `tests/test_atomicwrite.py`:
-1. it writes `.settings.json.<random>.tmp` beside the file, with the old file's owner and mode, and fsyncs it;
+1. it writes `.fk-<target tag>-<random>.tmp` beside the file, with the old file's owner and mode, and fsyncs it;
 2. it renames the temp file over `settings.json` and fsyncs the directory.
 
 A crash or power cut then leaves the old file or the new one, never a truncated one. A single-file bind mount cannot be renamed over (Linux answers `EBUSY`). In that case the file is rewritten in place with one write and fsync, and the process stays in that mode. The log says once which mode is in use: `[settings] settings.json is written atomically (temp file + rename)` or `… in place: …`. Temp files a crash left behind are removed at startup. The atomic mode needs the whole data folder mounted as `/data`, which hsb1 has done since FUNK-67 / OPS-701 (see DEPLOY.md).

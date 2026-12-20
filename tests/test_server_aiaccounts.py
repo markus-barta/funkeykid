@@ -1415,3 +1415,14 @@ def test_over_budget_track_keeps_requested_name_free(accounts, tmp_path, monkeyp
             assert result.status == 200 and (await result.json())["filename"] == "anna.mp3"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("size", [213, 214, 250, 251])
+def test_long_standalone_names_are_cached_once(size, tmp_path, monkeypatch):
+    speak, played = standalone_player(monkeypatch)
+    sockets = offline_connection(monkeypatch, audio_reply(b"ID3" + b"x" * 2000))
+    text = "a" * size
+    for _ in range(2):
+        speak(text, {"tts": {"cache_dir": str(tmp_path)}})
+    assert len(sockets) == 1 and len(played) == 2 and played[0] == played[1]
+    assert list(tmp_path.iterdir()) == [Path(played[0])]

@@ -15,16 +15,20 @@ place with one write and fsync, and reports that, so the caller can stay in
 that mode and say so once.
 """
 import errno
+import hashlib
 import os
+import re
 import stat
 import uuid
 
-TMP_SUFFIX = ".tmp"
+TEMP_NAME = re.compile(r"\.fk-[0-9a-f]{12}-[0-9a-f]{16}\.tmp")
 RENAME, IN_PLACE = "rename", "in place"
 
 
 def tmp_prefix(path):
-    return "." + os.path.basename(path) + "."
+    # Fixed width, with a target tag so startup cleanup stays per file.
+    tag = hashlib.sha256(os.fsencode(os.path.basename(path))).hexdigest()[:12]
+    return f".fk-{tag}-"
 
 
 def replace(path, payload, in_place=False, *, mode=None, require_atomic=False):
@@ -38,9 +42,9 @@ def replace(path, payload, in_place=False, *, mode=None, require_atomic=False):
     os.makedirs(folder, exist_ok=True)
     why = None
     if not in_place:
-        tmp = os.path.join(folder, f"{tmp_prefix(path)}{uuid.uuid4().hex}{TMP_SUFFIX}")
+        tmp = os.path.join(folder, f"{tmp_prefix(path)}{uuid.uuid4().hex[:16]}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644 if mode is None else mode)
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644 if mode is None else mode)
             with os.fdopen(fd, "wb") as f:
                 if mode is None:
                     _match_owner(path, f.fileno())
@@ -71,13 +75,15 @@ def replace(path, payload, in_place=False, *, mode=None, require_atomic=False):
 def purge_temp_files(path):
     """Remove temp files a crash left between write and rename (call when nothing writes)."""
     folder, prefix = os.path.dirname(path) or ".", tmp_prefix(path)
+    legacy = "." + os.path.basename(path) + "."
     try:
         names = os.listdir(folder)
     except OSError:
         return 0
     removed = 0
     for name in names:
-        if name.startswith(prefix) and name.endswith(TMP_SUFFIX):
+        if ((name.startswith(prefix) and TEMP_NAME.fullmatch(name))
+                or (name.startswith(legacy) and name.endswith(".tmp"))):
             removed += _remove(os.path.join(folder, name))
     return removed
 

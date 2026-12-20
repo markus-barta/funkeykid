@@ -189,7 +189,7 @@ class SetBackups:
         except OSError:
             return
         for name in names:
-            if name.startswith(".sets-") and name.endswith(atomicwrite.TMP_SUFFIX):
+            if atomicwrite.TEMP_NAME.fullmatch(name) or (name.startswith(".sets-") and name.endswith(".tmp")):
                 try:
                     os.remove(os.path.join(self.folder, name))
                 except OSError:

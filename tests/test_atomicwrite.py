@@ -74,7 +74,13 @@ def test_purge_removes_only_its_own_temp_files(target):
     folder = os.path.dirname(target)
     for name in (".settings.json.abc.tmp", ".settings.json.def.tmp", ".other.tmp", "settings.json.tmp", ".import-x.tmp"):
         open(os.path.join(folder, name), "wb").close()
-    assert aw.purge_temp_files(target) == 2
+    own = aw.tmp_prefix(target) + "0" * 16 + ".tmp"
+    other = aw.tmp_prefix("another.json") + "1" * 16 + ".tmp"
+    for name in (own, other):
+        open(os.path.join(folder, name), "wb").close()
+    assert aw.purge_temp_files(target) == 3
+    assert os.path.isfile(os.path.join(folder, other))
+    os.remove(os.path.join(folder, other))
     assert sorted(os.listdir(folder)) == [".import-x.tmp", ".other.tmp", "settings.json", "settings.json.tmp"]
 
 
@@ -152,3 +158,18 @@ def test_required_rename_does_not_attempt_failing_fallback(target, monkeypatch):
         aw.replace(target, b"settings")
     assert exc.value.errno == errno.ENOSPC and len(attempts) == 1
     assert open(target, "rb").read() == before and not _leftovers(target)
+
+
+@pytest.mark.parametrize("size", [213, 214, 250, 251])
+def test_temporary_name_fits_even_for_long_media_names(tmp_path, monkeypatch, size):
+    target = tmp_path / ("a" * size + ".mp3")
+    rename = os.replace
+
+    def observe(src, dst):
+        assert os.path.dirname(src) == str(tmp_path)
+        assert len(os.fsencode(os.path.basename(src))) < 64
+        rename(src, dst)
+
+    monkeypatch.setattr(aw.os, "replace", observe)
+    aw.replace(target, b"sound", require_atomic=True)
+    assert target.read_bytes() == b"sound" and list(tmp_path.iterdir()) == [target]

@@ -996,8 +996,9 @@ class Accounts:
         return rows
 
     def switches(self):
-        return [dict(at=r["at"], provider=r["provider"], old=r["from_name"], new=r["to_name"])
-                for r in reversed(self._doc["audit"]) if "to_name" in r][:20]
+        return [dict(rev=self._doc["rev"] - i, at=r["at"], provider=r["provider"],
+                     old=r["from_name"], new=r["to_name"])
+                for i, r in enumerate(reversed(self._doc["audit"])) if "to_name" in r][:20]
 
     def _name(self, provider, name, ident=None):
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or not name.strip().isprintable():

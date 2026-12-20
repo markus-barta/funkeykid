@@ -614,7 +614,8 @@
     .ui-costs-t tr.sum td { font-weight: 700; }
     .ui-costs-n { margin-left: 2px; font-size: 11.5px; color: var(--ui-tx3); }      /* after a real space: read as "$0.0003 1×" */
     @media (max-width: 560px) {               /* FUNK-97: the three periods fit a phone without sideways scrolling */
-      .ui-costs-t { min-width: 0; font-size: 12.5px; }
+      .ui-costs-t { min-width: 0; font-size: 12.5px; table-layout:fixed; overflow-wrap:anywhere; }
+      .ui-costs-t th:first-child { width:32%; }
       .ui-costs-t th, .ui-costs-t td { padding: 6px 4px; }
       .ui-costs-t tr.sub th { padding-left: 10px; }
       .ui-costs-n { display: block; margin-left: 0; }
@@ -947,6 +948,256 @@
       .ui-saved:not(.long) { position: relative; }
       .ui-saved:not(.long) .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     }
+    /* ══ KI-Konten (FUNK-152): the new parts, prefix ui-acc ══ */
+    .ui-acc-top { display: flex; align-items: flex-end; gap: 10px 16px; flex-wrap: wrap; margin: 0 0 14px; }
+    .ui-acc-top h2 { margin: 0; font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
+    .ui-acc-top p { margin: 2px 0 0; font-size: 13px; color: var(--ui-tx2); }
+    .ui-acc-vault { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 10px; border-radius: 99px; font-size: 12.5px; font-weight: 650;
+      background: rgba(62,207,142,.10); color: #8ce8bf; border: 1px solid rgba(62,207,142,.24); cursor: pointer; }
+    .ui-acc-vault:hover { background: rgba(62,207,142,.16); }
+    .ui-acc-vault svg.ui-i { width: 15px; height: 15px; }
+    .ui-acc-vault.locked { background: rgba(245,185,65,.10); color: #f3d79b; border-color: rgba(245,185,65,.3); }
+
+    .ui-acc-alert { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; margin-bottom: 16px; background: var(--ui-err-soft); border: 1px solid rgba(255,97,112,.32); }
+    .ui-acc-alert > span > svg.ui-i { color: var(--ui-err); width: 22px; height: 22px; margin-top: 1px; }
+    .ui-acc-alert b.t { display: block; font-size: 15.5px; color: #ffc2c8; font-weight: 750; letter-spacing: -.005em; }
+    .ui-acc-alert p { margin: 3px 0 0; font-size: 13.5px; color: var(--ui-tx2); line-height: 1.5; max-width: 76ch; }
+    .ui-acc-alert .acts { display: flex; gap: 8px 10px; flex-wrap: wrap; margin-top: 11px; align-items: center; }
+    .ui-acc-alert.warn { background: rgba(245,185,65,.07); border-color: rgba(245,185,65,.3); }
+    .ui-acc-alert.warn > span > svg.ui-i { color: var(--ui-warn); } .ui-acc-alert.warn b.t { color: #f3d79b; }
+    .ui-acc-alert.info { background: var(--ui-pri-soft); border-color: rgba(139,125,255,.3); }
+    .ui-acc-alert.info > span > svg.ui-i { color: var(--ui-pri-hi); } .ui-acc-alert.info b.t { color: #e3dfff; }
+    /* a switch button carries an account name of up to 60 characters: it wraps instead of leaving its box */
+    .ui-acc-alert .acts .ui-btn { white-space: normal; height: auto; min-height: 34px; padding-block: 6px; text-align: left; max-width: 100%; }
+    .ui-acc-edgate .acts .ui-btn.xs { min-height: 28px; padding-block: 4px; }
+    .ui-acc-ext { display: inline-flex; align-items: center; gap: 5px; color: var(--ui-tx2); font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; min-height: 28px; }
+    .ui-acc-ext:hover { color: var(--ui-tx); } .ui-acc-ext svg.ui-i { width: 14px; height: 14px; }
+
+    .ui-acc-import { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin-top: 12px; max-width: 860px; }
+    .ui-acc-import label { display: block; font-size: 12px; font-weight: 650; color: var(--ui-tx2); margin-bottom: 5px; }
+    .ui-acc-import small { display: block; margin-top: 5px; font-size: 12px; color: var(--ui-tx3); }
+
+    .ui-acc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .ui-acc-prov { display: flex; flex-direction: column; min-width: 0; }
+    .ui-acc-ph { display: flex; align-items: center; gap: 12px; padding: 16px 18px 0; }
+    .ui-acc-mark { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; font-family: var(--ui-round); font-weight: 900; font-size: 15px; letter-spacing: -.02em;
+      background: var(--ui-s3); box-shadow: inset 0 -2px 0 rgba(0,0,0,.3); }
+    .ui-acc-mark.or { color: var(--ui-img); } .ui-acc-mark.el { color: var(--ui-fx); }
+    .ui-acc-ph h2 { margin: 0; font-size: 16px; font-weight: 750; }
+    .ui-acc-ph p { margin: 1px 0 0; font-size: 12.5px; color: var(--ui-tx3); }
+    .ui-acc-stand { margin-left: auto; font-size: 12px; color: var(--ui-tx3); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+
+    .ui-acc-active { position: relative; margin: 14px 14px 4px; padding: 16px; border-radius: 16px; background: var(--ui-s1); border: 1px solid var(--ui-pri-line);
+      box-shadow: 0 12px 30px rgba(106,89,243,.12); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .ui-acc-active.blocked { border-color: rgba(255,97,112,.55); box-shadow: 0 12px 30px rgba(255,97,112,.07); }
+    .ui-acc-active.low { border-color: rgba(245,185,65,.5); box-shadow: 0 12px 30px rgba(245,185,65,.06); }
+    .ui-acc-active.flash { animation: ui-acc-flash .9s var(--ui-ease); }
+    @keyframes ui-acc-flash { 0% { box-shadow: 0 0 0 0 rgba(139,125,255,.75), 0 12px 30px rgba(106,89,243,.12); } 100% { box-shadow: 0 0 0 14px rgba(139,125,255,0), 0 12px 30px rgba(106,89,243,.12); } }
+    .ui-acc-nrow { display: flex; align-items: center; gap: 8px; min-width: 0; position: relative; }
+    .ui-acc-title { display: flex; align-items: center; gap: 4px; min-width: 0; margin-top: -6px; }
+    .ui-acc-title h3 { margin: 0; font-size: 18px; font-weight: 750; letter-spacing: -.01em; overflow-wrap: anywhere; min-width: 0; }
+    .ui-acc-idl { margin: -10px 0 0; font-size: 12.5px; color: var(--ui-tx3); }
+    .ui-acc-ren { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin-top: -6px; }
+    .ui-acc-ren .ui-inp { flex: 1 1 220px; min-width: 0; font-weight: 650; }
+    .ui-acc-ren small { flex-basis: 100%; font-size: 12px; color: #ff9aa4; }
+    .ui-acc-row .ui-acc-ren { margin-top: 0; }
+
+    .ui-acc-state { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; background: var(--ui-err-soft); color: var(--ui-tx2); }
+    .ui-acc-state svg.ui-i { color: var(--ui-err); width: 17px; height: 17px; margin-top: 1px; }
+    .ui-acc-state b { color: #ffc2c8; }
+    .ui-acc-state.warn { background: rgba(245,185,65,.08); } .ui-acc-state.warn svg.ui-i { color: var(--ui-warn); } .ui-acc-state.warn b { color: #f3d79b; }
+    .ui-acc-state.idle { background: var(--ui-s2); } .ui-acc-state.idle svg.ui-i { color: var(--ui-tx3); } .ui-acc-state.idle b { color: var(--ui-tx); }
+    .ui-acc-state .ui-link { margin-left: 2px; }
+
+    .ui-acc-avail { display: flex; align-items: flex-end; gap: 6px 16px; flex-wrap: wrap; }
+    .ui-acc-k { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--ui-tx3); }
+    .ui-acc-avail .v { display: flex; align-items: baseline; gap: 7px; font-family: var(--ui-round); line-height: 1; margin-top: 4px; }
+    .ui-acc-avail .v b { font-size: 40px; font-weight: 900; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+    .ui-acc-avail .v span { font-size: 14px; font-weight: 800; color: var(--ui-tx3); }
+    .ui-acc-avail.err .v b { color: var(--ui-err); } .ui-acc-avail.warn .v b { color: var(--ui-warn); } .ui-acc-avail.idle .v b { color: var(--ui-tx3); }
+    .ui-acc-avail > p { margin: 0 0 4px; font-size: 12.5px; color: var(--ui-tx2); flex: 1 1 190px; line-height: 1.45; }
+    .ui-acc-gates { display: flex; flex-direction: column; gap: 9px; }
+    .ui-acc-gate { display: grid; grid-template-columns: 178px minmax(40px, 1fr) max-content; gap: 4px 12px; align-items: center; font-size: 13px; }
+    .ui-acc-gate .l { color: var(--ui-tx2); font-weight: 600; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .ui-acc-gate .n { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; white-space: nowrap; }
+    .ui-acc-gate .n small { font-weight: 500; color: var(--ui-tx3); font-size: 12.5px; }
+    .ui-acc-gate .s { grid-column: 2 / -1; font-size: 12px; color: var(--ui-tx3); margin-top: -1px; }
+    .ui-acc-counts { font-style: normal; font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 2px 6px; border-radius: 6px; background: var(--ui-s4); color: var(--ui-tx); }
+    .ui-acc-bar { height: 8px; border-radius: 99px; background: var(--ui-s3); overflow: hidden; }
+    .ui-acc-bar i { display: block; height: 100%; border-radius: 99px; background: var(--ui-ok); transform-origin: left center; }
+    .ui-acc-bar.warn i { background: var(--ui-warn); } .ui-acc-bar.err i { background: var(--ui-err); } .ui-acc-bar.idle i { background: var(--ui-tx3); }
+    .ui-acc-bar.empty { box-shadow: inset 0 0 0 1px rgba(255,97,112,.6); }
+    .ui-acc-bar i { animation: ui-acc-grow .7s var(--ui-ease); }
+    @keyframes ui-acc-grow { from { transform: scaleX(.02); } to { transform: none; } }
+
+    .ui-acc-does { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+    .ui-acc-does li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--ui-line); }
+    .ui-acc-does .ui-kind { width: 32px; height: 32px; border-radius: 10px; }
+    .ui-acc-does .ui-kind svg.ui-i { width: 17px; height: 17px; }
+    .ui-acc-does .m { flex: 1; min-width: 0; }
+    .ui-acc-does .m b { display: block; font-size: 13.5px; font-weight: 650; }
+    .ui-acc-does .m span { display: block; font-size: 12.5px; color: var(--ui-tx3); margin-top: 1px; line-height: 1.4; }
+    .ui-acc-does .r { text-align: right; flex: none; line-height: 1.05; }
+    .ui-acc-does .r b { display: block; font-family: var(--ui-round); font-size: 20px; font-weight: 850; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .ui-acc-does .r span { font-size: 11.5px; color: var(--ui-tx3); }
+    .ui-acc-does li.no .m span { color: #ff9aa4; } .ui-acc-does li.no .r b { color: var(--ui-err); }
+    .ui-acc-does li.no .ui-kind { background: var(--ui-err-soft); color: var(--ui-err); }
+    .ui-acc-does li.maybe .r b { color: var(--ui-tx2); } .ui-acc-does li.few .r b { color: var(--ui-warn); }
+
+    .ui-acc-test { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--ui-line); }
+    .ui-acc-test .go { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+    .ui-acc-test .go p { margin: 0; font-size: 12.5px; color: var(--ui-tx3); flex: 1 1 200px; line-height: 1.4; }
+    .ui-acc-steps { list-style: none; margin: 0; padding: 11px 12px; border-radius: 12px; background: var(--ui-s2); border: 1px solid var(--ui-line); display: flex; flex-direction: column; gap: 9px; }
+    .ui-acc-steps li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; font-size: 13px; }
+    .ui-acc-steps .st { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; }
+    .ui-acc-steps .st svg.ui-i { width: 13px; height: 13px; stroke-width: 2.6; }
+    .ui-acc-steps li.ok .st { background: rgba(62,207,142,.16); color: var(--ui-ok); }
+    .ui-acc-steps li.fail .st { background: var(--ui-err-soft); color: var(--ui-err); }
+    .ui-acc-steps li.warn .st { background: rgba(245,185,65,.14); color: var(--ui-warn); }
+    .ui-acc-steps li.wait { color: var(--ui-tx3); } .ui-acc-steps li.wait .st { box-shadow: inset 0 0 0 1.5px var(--ui-s4); }
+    .ui-acc-steps li.skip { color: var(--ui-tx3); } .ui-acc-steps li.skip .st { box-shadow: inset 0 0 0 1.5px var(--ui-s4); }
+    .ui-acc-steps .c { font-variant-numeric: tabular-nums; color: var(--ui-tx2); white-space: nowrap; font-size: 12.5px; text-align: right; }
+    .ui-acc-steps small { display: block; color: var(--ui-tx3); font-size: 12px; margin-top: 1px; line-height: 1.4; overflow-wrap: anywhere; }
+    .ui-acc-steps li.fail small.e { color: #ff9aa4; }
+    .ui-acc-sum { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; padding: 10px 12px; border-radius: 12px; background: rgba(62,207,142,.09); color: #c9f2df; animation: ui-dlg-in .2s var(--ui-ease); }
+    .ui-acc-sum svg.ui-i { color: var(--ui-ok); margin-top: 1px; }
+    .ui-acc-steps + .ui-acc-sum { margin-top: 10px; }
+    .ui-acc-sum b { color: #fff; font-variant-numeric: tabular-nums; }
+    .ui-acc-sum.fail { background: var(--ui-err-soft); color: var(--ui-tx2); } .ui-acc-sum.fail svg.ui-i { color: var(--ui-err); } .ui-acc-sum.fail b { color: #ffc2c8; }
+    .ui-acc-sum.part { background: rgba(245,185,65,.08); color: var(--ui-tx2); } .ui-acc-sum.part svg.ui-i { color: var(--ui-warn); } .ui-acc-sum.part b { color: #f3d79b; }
+    .ui-acc-sum small { display: block; font-size: 12px; color: var(--ui-tx3); margin-top: 2px; }
+
+    .ui-acc-others { padding: 6px 18px 16px; }
+    .ui-acc-others > h3 { margin: 10px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ui-tx3); font-weight: 700; }
+    .ui-acc-list { list-style: none; margin: 0; padding: 0; }
+    .ui-acc-row { border-top: 1px solid var(--ui-line); } .ui-acc-row:first-child { border-top: 0; }
+    .ui-acc-row .h { display: flex; align-items: center; gap: 10px; padding: 10px 0; min-width: 0; }
+    .ui-acc-row .x { margin-left: -6px; }
+    .ui-acc-row .x svg.ui-i { transition: transform .18s var(--ui-ease); width: 15px; height: 15px; }
+    .ui-acc-row.open .x svg.ui-i { transform: rotate(90deg); }
+    .ui-acc-row .m { flex: 1; min-width: 0; }
+    .ui-acc-row .m b { display: block; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+    .ui-acc-row .m span { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ui-tx2); margin-top: 2px; flex-wrap: wrap; }
+    .ui-acc-row .m .ui-dot { width: 7px; height: 7px; box-shadow: none; }
+    .ui-acc-row .acts { display: flex; align-items: center; gap: 4px; flex: none; position: relative; }
+    .ui-acc-row .b { padding: 2px 0 16px 30px; display: flex; flex-direction: column; gap: 14px; animation: ui-dlg-in .18s var(--ui-ease); }
+    .ui-acc-add { width: 100%; margin-top: 10px; height: 42px; border-radius: 12px; border: 1.5px dashed var(--ui-pri-line); background: var(--ui-pri-soft); color: #d4ceff; font-weight: 650; font-size: 13.5px;
+      display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; transition: background .15s; }
+    .ui-acc-add:hover { background: rgba(139,125,255,.24); }
+    .ui-acc-add[disabled] { opacity: .5; cursor: not-allowed; }
+    .ui-acc-addnote { margin: 8px 0 0; font-size: 12px; color: var(--ui-tx3); }
+    .ui-acc-none { margin: 14px; padding: 26px 18px; border-radius: 16px; border: 1.5px dashed var(--ui-line2); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .ui-acc-none .ic { width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center; background: var(--ui-pri-soft); color: var(--ui-pri-hi); margin-bottom: 4px; }
+    .ui-acc-none .ic svg.ui-i { width: 26px; height: 26px; }
+    .ui-acc-none h3 { margin: 0; font-size: 17px; font-weight: 750; }
+    .ui-acc-none p { margin: 0; font-size: 13.5px; color: var(--ui-tx2); max-width: 44ch; line-height: 1.5; }
+    .ui-acc-none .ui-btn { margin-top: 8px; }
+
+    .ui-acc-reach { padding: 20px; margin-top: 16px; display: grid; grid-template-columns: minmax(250px, 330px) minmax(0, 1fr); gap: 18px 28px; align-items: start; }
+    .ui-acc-reach .big { font-family: var(--ui-round); font-weight: 900; font-size: 58px; line-height: 1; letter-spacing: -.03em; margin: 6px 0 8px; font-variant-numeric: tabular-nums; }
+    .ui-acc-reach .big small { font-size: 16px; font-weight: 800; color: var(--ui-tx2); letter-spacing: 0; margin-left: 4px; }
+    .ui-acc-reach .big.err { color: var(--ui-err); } .ui-acc-reach .big.warn { color: var(--ui-warn); }
+    .ui-acc-reach .ui-acc-hero p { margin: 0; font-size: 13px; color: var(--ui-tx2); line-height: 1.5; }
+    .ui-acc-reach .ui-acc-hero p + p { margin-top: 8px; color: var(--ui-tx3); font-size: 12.5px; }
+    .ui-acc-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+    .ui-acc-tile { padding: 12px; border-radius: 14px; background: var(--ui-s1); border: 1px solid var(--ui-line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .ui-acc-tile .ui-kind { width: 30px; height: 30px; border-radius: 9px; } .ui-acc-tile .ui-kind svg.ui-i { width: 16px; height: 16px; }
+    .ui-acc-tile .n { font-family: var(--ui-round); font-size: 25px; font-weight: 850; font-variant-numeric: tabular-nums; line-height: 1; margin-top: 4px; white-space: nowrap; }
+    .ui-acc-tile.no .n { color: var(--ui-err); } .ui-acc-tile.few .n { color: var(--ui-warn); }
+    .ui-acc-tile .t { font-size: 12.5px; font-weight: 650; color: var(--ui-tx2); }
+    .ui-acc-tile .b { font-size: 11.5px; color: var(--ui-tx3); line-height: 1.4; }
+    .ui-acc-tile .b em { font-style: normal; color: #f3d79b; }
+    .ui-acc-foot { grid-column: 1 / -1; margin: 0; padding-top: 12px; border-top: 1px solid var(--ui-line); font-size: 12px; color: var(--ui-tx3); line-height: 1.5; }
+
+    .ui-acc-audit { margin-top: 16px; }
+    .ui-acc-audit ol { list-style: none; margin: 0; padding: 0; }
+    .ui-acc-audit li { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--ui-line); font-size: 13px; }
+    .ui-acc-audit li:first-child { border-top: 0; }
+    .ui-acc-audit time { color: var(--ui-tx3); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+    .ui-acc-audit b { font-weight: 650; }
+    .ui-acc-audit .arr { color: var(--ui-tx3); margin: 0 4px; }
+
+    .ui-acc-sec { margin: 28px 0 12px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .ui-acc-sec h2 { margin: 0; font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
+    .ui-acc-sec span { font-size: 12.5px; color: var(--ui-tx3); }
+
+    /* add / replace sheet */
+    .ui-acc-keyrow { position: relative; }
+    .ui-acc-keyrow .ui-inp { padding-left: 38px; letter-spacing: .12em; font-family: ui-monospace, Menlo, monospace; }
+    .ui-acc-keyrow > span > svg.ui-i { position: absolute; left: 12px; top: 11px; color: var(--ui-tx3); }
+    .ui-acc-done { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 22px 8px 6px; }
+    .ui-acc-done .ic { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: rgba(62,207,142,.14); color: var(--ui-ok); margin-bottom: 6px; animation: ui-acc-pop .35s var(--ui-ease); }
+    .ui-acc-done .ic svg.ui-i { width: 26px; height: 26px; stroke-width: 2.2; }
+    @keyframes ui-acc-pop { from { transform: scale(.6); } to { transform: none; } }
+    .ui-acc-done h3 { margin: 0; font-size: 18px; font-weight: 750; }
+    .ui-acc-done p { margin: 0; font-size: 13.5px; color: var(--ui-tx2); line-height: 1.5; max-width: 46ch; }
+    .ui-acc-facts { width: 100%; margin: 12px 0 0; padding: 4px 14px; border-radius: 14px; background: var(--ui-s2); border: 1px solid var(--ui-line); text-align: left; }
+    .ui-acc-facts div { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--ui-line); font-size: 13px; }
+    .ui-acc-facts div:first-child { border-top: 0; }
+    .ui-acc-facts dt { color: var(--ui-tx3); } .ui-acc-facts dd { margin: 0; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+    /* editor: the gate next to "Bild malen" */
+    .ui-acc-edgate { margin-top: 12px; }
+    .ui-acc-ednote { margin: 10px 0 0; font-size: 12.5px; color: var(--ui-tx3); display: flex; align-items: center; gap: 7px; line-height: 1.4; }
+    .ui-acc-ednote svg.ui-i { width: 15px; height: 15px; }
+    .ui-acc-ednote.warn { color: #f3d79b; }
+    @media (max-width: 1180px) {
+      .ui-acc-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .ui-acc-reach { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 1023px) {
+      .ui-acc-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 639px) {
+      .ui-acc-scrim { align-items:flex-end; }
+      .ui-acc-scrim .ui-sheet { height:auto; max-height:94%; border-radius:22px 22px 0 0; }
+      .ui-acc-top { align-items: flex-start; }
+      .ui-acc-vault { margin-left: 0; }
+      .ui-acc-ph { padding: 14px 14px 0; flex-wrap: wrap; }
+      .ui-acc-stand { flex-basis: 100%; order: 5; margin: -4px 0 0 52px; text-align: left; }
+      .ui-acc-ph .ui-ibtn { margin-left: auto; }
+      .ui-acc-active { margin: 12px 10px 4px; padding: 14px; }
+      .ui-acc-others { padding: 6px 14px 14px; }
+      .ui-acc-avail .v b { font-size: 36px; }
+      .ui-acc-gate { grid-template-columns: minmax(0, 1fr) max-content; }
+      .ui-acc-gate .ui-acc-bar { grid-column: 1 / -1; grid-row: 2; }
+      .ui-acc-gate .s { grid-column: 1 / -1; }
+      .ui-acc-row .h { flex-wrap: wrap; }
+      .ui-acc-row .m { flex-basis: calc(100% - 40px); }
+      .ui-acc-row .acts { margin-left: 30px; flex: 1; }
+      .ui-acc-row .acts .ui-btn { flex: 1; height: 40px; }
+      .ui-acc-row .b { padding-left: 0; }
+      .ui-acc-test .go .ui-btn { width: 100%; height: 42px; }
+      .ui-acc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ui-acc-reach { padding: 16px; }
+      .ui-acc-reach .big { font-size: 46px; }
+      .ui-acc-import { grid-template-columns: minmax(0, 1fr); }
+      .ui-acc-audit li { grid-template-columns: minmax(0, 1fr); }
+      .ui-acc-alert { padding: 12px; gap: 10px; }
+      .ui-acc-alert .acts .ui-btn { min-height: 40px; }
+
+    }
+    .ui-accounts, .ui-acc-scrim, .ui-acc-edgate { overflow-wrap:anywhere; }
+    .ui-acc-tags { display:flex; align-items:center; gap:8px; flex:1; }
+    .ui-acc-row { margin: 0 18px; }
+    .ui-acc-row .ui-acc-idl { margin-top:0; }
+    .ui-acc-body { display:contents; }
+    .ui-acc-nrow .acts { position:relative; }
+    .ui-accounts .ui-menu { width:min(270px,75vw); }
+    .ui-accounts .ui-menu button { height:auto; min-height:38px; padding:7px 10px; white-space:normal; }
+    .ui-accounts .ui-menu button:disabled { color:var(--ui-tx3); cursor:not-allowed; }
+    .ui-accounts .ui-menu small { display:block; font-size:11.5px; }
+    .ui-acc-scrim { z-index:80; }
+    .ui-acc-scrim .ui-sheet { width:min(560px,100%); }
+    .ui-acc-scrim .ui-field { margin:10px 0 16px; }
+    .ui-acc-scrim .ui-sheet-f { flex-wrap:wrap; }
+    .ui-acc-scrim .ui-hint { font-size:13px; }
+    .ui-kind.sug { background:var(--ui-pri-soft); color:var(--ui-pri-hi); }
+    .ui-acc-edgate > span:first-child { color:var(--ui-err); }
+    .ui-acc-edgate .acts .ui-btn { white-space:normal; height:auto; min-height:30px; padding-block:5px; }
+    .ui-acc-test > div:empty { display:none; }
+    .ui-acc-tiles .n { font-size:clamp(18px,1.55vw,25px); }
     @media (prefers-reduced-motion: reduce) { .ui-app *, .ui-app *::before, .ui-app *::after { animation: none !important; transition: none !important; } }
   </style>
 </head>
@@ -957,7 +1208,7 @@
                const ac = $root.querySelector('.ui-ac'), to = $root.querySelector('.ui-toast'), open = !!dlg;
                /* the topmost modal layer is the only live one (FUNK-80 dialog > FUNK-85 voice picker > FUNK-94 import);
                   under the voice picker and the import the toast stays readable (it may carry their error) */
-               const top = open ? 'ui-dlg-scrim' : vp ? 'ui-vp-scrim' : setImport ? 'ui-imp-scrim' : '';
+               const top = open ? 'ui-dlg-scrim' : accSheet ? 'ui-acc-scrim' : vp ? 'ui-vp-scrim' : setImport ? 'ui-imp-scrim' : '';
                for (const c of $root.children) c.inert = !!top && !c.classList.contains(top) && !(top !== 'ui-dlg-scrim' && c.classList.contains('ui-toast'));
                if (!top) { if (sh) sh.inert = !!ed || !!lib; if (bn) bn.inert = !!ed || !!lib; if (ed2) ed2.inert = !!lib;
                            if (ac) ac.inert = !!lib; if (to) to.inert = !!lib; }">
@@ -982,7 +1233,7 @@
           <template x-for="n in g.items" :key="n.id">
             <button type="button" class="ui-navi" :class="tab === n.id && 'on'" @click="go(n.id)" :aria-current="tab === n.id ? 'page' : null">
               <span x-html="ui.ic[n.icon]" aria-hidden="true"></span><span x-text="n.label"></span>
-              <span class="ui-cnt" x-show="n.id === 'ailog' && costs && costs.over_cap" title="Tageslimit für KI-Kosten erreicht" aria-label="Tageslimit erreicht">!</span>
+              <span class="ui-cnt" x-show="n.id === 'ailog' && (costs?.over_cap || accAlerts().length)" title="KI-Konten und Kosten prüfen" aria-label="KI-Konten und Kosten prüfen">!</span>
               <span class="ui-cnt" x-show="n.id === 'letters' && letterTotals().deMiss > 0" x-text="letterTotals().deMiss"
                     :title="letterTotals().deMiss + ' Wörter ohne Stimme'"></span>
             </button>
@@ -2446,118 +2697,177 @@
     <!-- ═══ AI & INTEGRATIONS TAB ═══ -->
     <div x-show="tab === 'ailog'" x-cloak>
 
-      <!-- Integration Status -->
-      <div class="grid md:grid-cols-2 gap-3 mb-4">
-
-        <!-- ElevenLabs -->
-        <div class="ui-card">
-          <div class="card-body p-4">
-            <div class="flex items-center justify-between mb-2">
-              <div class="flex items-center gap-2">
-                <div class="w-2.5 h-2.5 rounded-full" :class="{
-                  'bg-success': integrations.elevenlabs?.status === 'ok',
-                  'bg-warning animate-pulse': integrations.elevenlabs?.status === 'warning',
-                  'bg-error': integrations.elevenlabs?.status === 'error',
-                  'bg-base-300': !integrations.elevenlabs || integrations.elevenlabs?.status === 'not_configured'
-                }"></div>
-                <h2 class="font-bold text-sm">ElevenLabs</h2>
-                <span class="ui-badge">Sound</span>
-              </div>
-              <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
-                <span x-text="integrationsLoading ? 'Prüft …' : 'Testen'"></span>
-              </button>
-            </div>
-
-            <template x-if="!integrations.elevenlabs">
-              <div class="text-xs ui-faint">Klicke "Testen" um den Status zu prüfen</div>
-            </template>
-            <template x-if="integrations.elevenlabs?.status === 'not_configured'">
-              <div class="text-xs ui-faint">ELEVENLABS_API_KEY nicht gesetzt</div>
-            </template>
-            <template x-if="integrations.elevenlabs?.status === 'error'">
-              <div class="text-xs text-error" x-text="integrations.elevenlabs.error"></div>
-            </template>
-            <template x-if="integrations.elevenlabs?.status === 'ok' || integrations.elevenlabs?.status === 'warning'">
-              <div class="text-xs space-y-1.5">
-                <div class="flex justify-between">
-                  <span>Tier: <span class="font-semibold capitalize" x-text="integrations.elevenlabs.tier"></span></span>
-                  <span class="ui-faint" x-show="integrations.elevenlabs.next_reset"
-                        x-text="'Reset: ' + new Date(integrations.elevenlabs.next_reset * 1000).toLocaleDateString('de')"></span>
-                </div>
-                <div class="flex justify-between">
-                  <span>Zeichen</span>
-                  <span><span class="font-semibold" x-text="integrations.elevenlabs.characters_remaining?.toLocaleString('de')"></span> verbleibend</span>
-                </div>
-                <progress class="ui-meter"
-                  :class="integrations.elevenlabs.status === 'warning' && 'warn'"
-                  :value="integrations.elevenlabs.characters_used"
-                  :max="integrations.elevenlabs.characters_limit"></progress>
-                <div class="flex justify-between ui-faint">
-                  <span x-text="integrations.elevenlabs.characters_used?.toLocaleString('de') + ' verwendet'"></span>
-                  <span x-text="'von ' + integrations.elevenlabs.characters_limit?.toLocaleString('de')"></span>
-                </div>
-              </div>
-            </template>
+      <!-- FUNK-152. Account names and provider data are text, only fixed icons use x-html. -->
+      <div class="ui-errbox" role="alert" x-show="accErr"><span x-text="accErr"></span>
+        <button class="ui-link" @click="loadAccounts(true)">Nochmal versuchen</button></div>
+      <p class="ui-hint" x-show="!acc && !accErr">Konten werden geladen …</p>
+      <template x-if="acc">
+        <div class="ui-accounts">
+          <div class="ui-acc-alert warn" role="status" x-show="!acc.vault.can_store">
+            <span x-html="ui.ic.lock"></span><div><b class="t">Der Tresor ist gesperrt</b>
+              <p>Nur die Schlüssel vom Host sind verfügbar. Bitte prüfe die Einrichtung am Host, um gespeicherte Konten zu verwenden oder zu ändern.</p></div>
           </div>
-        </div>
-
-        <!-- OpenRouter -->
-        <div class="ui-card">
-          <div class="card-body p-4">
-            <div class="flex items-center justify-between mb-2">
-              <div class="flex items-center gap-2">
-                <div class="w-2.5 h-2.5 rounded-full" :class="{
-                  'bg-success': integrations.openrouter?.status === 'ok',
-                  'bg-warning animate-pulse': integrations.openrouter?.status === 'warning',
-                  'bg-error': integrations.openrouter?.status === 'error',
-                  'bg-base-300': !integrations.openrouter || integrations.openrouter?.status === 'not_configured'
-                }"></div>
-                <h2 class="font-bold text-sm">OpenRouter</h2>
-                <span class="ui-badge">Bild & Wort</span>
+          <form class="ui-acc-alert info" x-show="acc.vault.can_store && acc.import_pending && !accLater" @submit.prevent="accNames($el)">
+            <span x-html="ui.ic.key"></span><div style="flex:1;min-width:0"><b class="t">Schlüssel vom Host übernommen</b>
+              <p>Gib den Konten Namen, an denen du sie wiedererkennst. Du kannst sie jederzeit ändern.</p>
+              <div class="ui-acc-import">
+                <template x-for="a in accAll().filter(a => a.pending)" :key="a.id">
+                  <div><label :for="'name-'+a.id" x-text="accProviders[a.provider].name"></label>
+                    <input class="ui-inp" :id="'name-'+a.id" :name="a.id" maxlength="60" required autocomplete="off" :value="a.name">
+                    <small x-text="accIdentity(a)"></small></div>
+                </template>
               </div>
-              <button type="button" class="ui-btn xs ui-btn-ghost" @click="loadIntegrations()" :disabled="integrationsLoading">
-                <span x-text="integrationsLoading ? 'Prüft …' : 'Testen'"></span>
-              </button>
+              <div class="acts"><button class="ui-btn sm ui-btn-pri" :disabled="!!accBusy">Namen übernehmen</button>
+                <button type="button" class="ui-btn sm ui-btn-ghost" @click="accLater=true">Später</button></div>
             </div>
-
-            <template x-if="!integrations.openrouter">
-              <div class="text-xs ui-faint">Klicke "Testen" um den Status zu prüfen</div>
-            </template>
-            <template x-if="integrations.openrouter?.status === 'not_configured'">
-              <div class="text-xs ui-faint">OPENROUTER_API_KEY nicht gesetzt</div>
-            </template>
-            <template x-if="integrations.openrouter?.status === 'error'">
-              <div class="text-xs text-error" x-text="integrations.openrouter.error"></div>
-            </template>
-            <template x-if="integrations.openrouter?.status === 'ok' || integrations.openrouter?.status === 'warning'">
-              <div class="text-xs space-y-1.5">
-                <!-- FUNK-90: the limit's period, its spend and what is left belong together; all-time spend apart -->
-                <template x-if="integrations.openrouter.credits_limit">
-                  <div class="space-y-1.5">
-                    <div class="flex justify-between">
-                      <span x-text="orPeriodLabel()"></span>
-                      <span><span class="font-semibold" x-text="usd(integrations.openrouter.credits_remaining)"></span> übrig</span>
+          </form>
+          <template x-for="a in accAlerts()" :key="a.id">
+            <div class="ui-acc-alert" role="alert"><span x-html="ui.ic.alert"></span>
+              <div><b class="t" x-text="accTitle(a)"></b><p x-text="'Aktives Konto „'+a.name+'“ · '+a.health.text"></p>
+                <div class="acts">
+                  <template x-if="accBest(a.provider)">
+                    <button class="ui-btn sm ui-btn-pri" :disabled="!!accBusy" @click="accSwitch(accBest(a.provider))"><span x-html="ui.ic.swap"></span><span x-text="'Zu „'+accBest(a.provider)?.name+'“ wechseln'"></span></button>
+                  </template>
+                  <button class="ui-btn sm ui-btn-pri" x-show="acc.vault.can_store && !accBest(a.provider)" @click="accForm(a.provider)"><span x-html="ui.ic.plus"></span>Anderes Konto hinzufügen</button>
+                  <a class="ui-acc-ext" :href="accProviders[a.provider].top" target="_blank" rel="noopener noreferrer">Guthaben prüfen<span x-html="ui.ic.ext"></span></a>
+                </div>
+              </div>
+            </div>
+          </template>
+          <div class="ui-acc-top">
+            <div><h2>Konten</h2><p>Je Dienst ist ein Konto aktiv. Ein Wechsel gilt sofort für neue Aufträge.</p></div>
+            <button class="ui-acc-vault" :class="{locked:!acc.vault.can_store}" @click="accInfo()">
+              <span x-html="acc.vault.can_store ? ui.ic.shield : ui.ic.lock"></span><span x-text="acc.vault.can_store ? 'Schlüssel verschlüsselt auf dem Host' : 'Tresor gesperrt'"></span>
+            </button>
+          </div>
+          <div class="ui-acc-grid">
+            <template x-for="(provider,p) in accProviders" :key="provider.name">
+              <section class="ui-card ui-acc-prov" :aria-label="provider.name">
+                <header class="ui-acc-ph">
+                  <span class="ui-acc-mark" :class="provider.cls" aria-hidden="true" x-text="provider.mark"></span>
+                  <div style="min-width:0"><h2 x-text="provider.name"></h2><p x-text="provider.does"></p></div>
+                  <span class="ui-acc-stand" aria-live="polite" x-show="accActive(p)" x-text="accStand(accActive(p))"></span>
+                  <button class="ui-ibtn sm line" x-show="accActive(p)" :disabled="!!accBusy" @click="accRefresh(accActive(p))"
+                          :aria-label="provider.name+' kostenlos aktualisieren'" title="Stand neu abrufen (kostenlos)" x-html="ui.ic.retry"></button>
+                </header>
+                <div class="ui-acc-none" x-show="!acc.providers[p].accounts.length">
+                  <div class="ic" x-html="ui.ic.key"></div><h3 x-text="'Noch kein '+provider.name+'-Konto'"></h3><p x-text="provider.none"></p>
+                  <button class="ui-btn ui-btn-pri" @click="accForm(p)" :disabled="!acc.vault.can_store"><span x-html="ui.ic.plus"></span>Konto hinzufügen</button>
+                  <a class="ui-acc-ext" :href="provider.keys" target="_blank" rel="noopener noreferrer">Schlüssel anlegen<span x-html="ui.ic.ext"></span></a>
+                </div>
+                <template x-for="a in accRows(p)" :key="a.id">
+                  <div :class="{'ui-acc-active':a.active,'ui-acc-row':!a.active,blocked:a.health.tone==='err',low:a.health.tone==='warn',open:accOpen[a.id],flash:accFlash===a.id}"
+                       :data-account="a.id">
+                    <div :class="a.active ? 'ui-acc-nrow' : 'h'">
+                      <template x-if="a.active"><div class="ui-acc-tags">
+                        <span class="ui-active"><span x-html="ui.ic.check"></span>Aktiv</span>
+                        <span class="ui-badge line" x-show="a.source==='env'">vom Host</span>
+                      </div></template>
+                      <template x-if="!a.active"><button class="ui-ibtn sm x" @click="accOpen[a.id]=!accOpen[a.id]" :aria-expanded="!!accOpen[a.id]" :aria-label="'Details zu '+a.name" x-html="ui.ic.chevR"></button></template>
+                      <div class="m" x-show="!a.active"><b x-text="a.name"></b><span><i class="ui-dot" :class="a.health.tone"></i><span x-text="accSummary(a)"></span></span></div>
+                      <div class="acts" @click.outside="if(accMenu===a.id) accMenu=''" @keydown.escape.stop="accMenu=''; $el.querySelector('[aria-expanded]').focus()">
+                        <button class="ui-btn sm ui-btn-soft" x-show="!a.active" :disabled="!a.available || !!accBusy || !acc.vault.can_store" @click="accSwitch(a)">Aktiv schalten</button>
+                        <button class="ui-ibtn sm" @click="accMenu=accMenu===a.id?'':a.id" :aria-expanded="accMenu===a.id" :aria-label="'Mehr zu '+a.name" x-html="ui.ic.dots"></button>
+                        <div class="ui-menu" x-show="accMenu===a.id" @click="accMenu=''">
+                          <button @click="accRename(a)" :disabled="!acc.vault.can_store"><span x-html="ui.ic.pencil"></span>Umbenennen</button>
+                          <button @click="accRefresh(a)" :disabled="!a.available || !!accBusy"><span x-html="ui.ic.retry"></span>Stand neu abrufen</button>
+                          <template x-if="a.source==='vault'"><div>
+                            <button @click="accForm(p,a)" :disabled="!acc.vault.can_store"><span x-html="ui.ic.key"></span>Schlüssel ersetzen</button>
+                            <button x-show="p==='openrouter'" @click="accForm(p,a,true)" :disabled="!acc.vault.can_store"><span x-html="ui.ic.shield"></span>Verwaltungsschlüssel</button>
+                          </div></template>
+                          <hr><button class="danger" @click="accDelete(a)" :disabled="!a.removable || !acc.vault.can_store"><span x-html="ui.ic.trash"></span><span>Löschen
+                            <small x-show="!a.removable" x-text="a.source==='env'?'Kommt vom Host':'Erst ein anderes Konto aktivieren'"></small></span></button>
+                        </div>
+                      </div>
                     </div>
-                    <progress class="ui-meter"
-                      :class="integrations.openrouter.status === 'warning' && 'warn'"
-                      :value="integrations.openrouter.credits_used"
-                      :max="integrations.openrouter.credits_limit"></progress>
-                    <div class="flex justify-between ui-faint">
-                      <span x-text="usd(integrations.openrouter.credits_used) + ' verbraucht'"></span>
-                      <span x-text="'Limit ' + usd(integrations.openrouter.credits_limit)"></span>
+                    <div class="ui-acc-title" x-show="a.active"><h3 x-text="a.name"></h3>
+                      <button class="ui-ibtn sm" :disabled="!acc.vault.can_store" @click="accRename(a)" :aria-label="a.name+' umbenennen'" title="Umbenennen" x-html="ui.ic.pencil"></button>
                     </div>
+                    <template x-if="a.active || accOpen[a.id]">
+                      <div :class="a.active ? 'ui-acc-body' : 'b'">
+                        <p class="ui-acc-idl" x-text="accIdentity(a)"></p>
+                        <div class="ui-acc-state" x-show="a.health.tone!=='ok'" :class="a.health.tone"><span x-html="ui.ic.alert"></span>
+                          <span x-text="a.health.text"></span></div>
+                        <div class="ui-acc-avail" :class="a.health.tone">
+                          <div><div class="ui-acc-k" x-text="a.upper?'Höchstens verfügbar':'Verfügbar'"></div>
+                            <div class="v"><b x-text="p==='openrouter'?usd(a.spendable_usd):accNum(a.quota.remaining)"></b><span x-text="p==='openrouter'?'USD':'Credits'"></span></div></div>
+                          <p x-text="accExplanation(a)"></p>
+                        </div>
+                        <div class="ui-acc-gates">
+                          <template x-for="g in accMeters(a)" :key="g.title">
+                            <div class="ui-acc-gate">
+                              <span class="l"><span x-text="g.title"></span><em class="ui-acc-counts" x-show="g.counts">zählt</em></span>
+                              <div class="ui-acc-bar" :class="g.tone" aria-hidden="true"><i :style="{width:g.width+'%'}"></i></div>
+                              <span class="n"><span x-text="g.value"></span> <small x-text="g.unit"></small></span><span class="s" x-text="g.note"></span>
+                            </div>
+                          </template>
+                        </div>
+                        <ul class="ui-acc-does">
+                          <template x-for="(d,k) in a.ready" :key="accKinds[k].cls">
+                            <li :class="{no:d.ok===false, few:d.few, maybe:d.ok===null}">
+                              <span class="ui-kind" :class="accKinds[k].cls" x-html="ui.ic[accKinds[k].icon]"></span>
+                              <div class="m"><b x-text="accKinds[k].label"></b><span x-text="d.ok?accBasis(acc.reach.items.find(i=>i.kind===k),false):d.text"></span></div>
+                              <div class="r"><b x-text="accCount(d.reach,d.upper)"></b><span x-text="accKinds[k].plural"></span></div>
+                            </li>
+                          </template>
+                        </ul>
+                        <div class="ui-acc-test">
+                          <div class="go"><button class="ui-btn sm ui-btn-line" @click="accTest(a)" :disabled="!a.available || !!accBusy">
+                            <span x-html="ui.ic.bolt"></span><span x-text="accBusy===a.id+'/test'?'Test läuft …':a.test?'Nochmal testen':'Echt testen'"></span></button>
+                            <p x-text="p==='openrouter'?'Eine kurze Textantwort für etwa 0,00002 USD. Es wird kein Bild gemalt.':'„Hallo.“ und ein kurzes Geräusch kosten etwa 9 bis 16 Credits.'"></p>
+                          </div>
+                          <div aria-live="polite">
+                            <template x-if="a.test"><div>
+                              <ol class="ui-acc-steps"><template x-for="step in a.test.steps" :key="step.label"><li :class="step.state">
+                                <span class="st" x-html="ui.ic[step.state==='ok'?'check':step.state==='warn'?'alert':'x']"></span>
+                                <span><span x-text="step.label"></span><small :class="{e:step.state==='fail'}" x-text="step.note"></small></span>
+                                <span class="c" x-text="step.amount==null?'':p==='openrouter'?costUsd(step.amount):accNum(step.amount)+' Credits'"></span>
+                              </li></template></ol>
+                              <div class="ui-acc-sum" :class="!a.test.ok?'fail':a.upper?'part':''">
+                                <span x-html="ui.ic[a.test.ok?'check':'alert']"></span><span><b x-text="(a.test.ok?'Test bestanden':'Test fehlgeschlagen')+' · '+accCost(a.test.cost)"></b>
+                                  <small x-text="accTime(a.test.at)"></small></span>
+                              </div>
+                            </div></template>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
                   </div>
                 </template>
-                <template x-if="!integrations.openrouter.credits_limit">
-                  <div class="ui-faint">Kein Limit am Key: es wird vom Guthaben bezahlt.</div>
-                </template>
-                <div class="flex flex-wrap gap-x-3 gap-y-0.5 opacity-60" x-show="orSpendLine()" x-text="orSpendLine()"></div>
-              </div>
+                <div class="ui-acc-others" x-show="acc.providers[p].accounts.length">
+                  <button class="ui-acc-add" @click="accForm(p)" :disabled="!acc.vault.can_store"><span x-html="ui.ic.plus"></span>Konto hinzufügen</button>
+                </div>
+              </section>
             </template>
           </div>
+          <section class="ui-card ui-acc-reach" x-show="accAll().length" aria-labelledby="reach-h">
+            <div class="ui-acc-hero"><h2 class="ui-acc-k" id="reach-h">Wie weit reicht es?</h2>
+              <div class="big" :class="acc.reach.bundle.n===0?'err':acc.reach.bundle.n<=10?'warn':''"><span x-text="accCount(acc.reach.bundle.n,acc.reach.bundle.upper)"></span><small>neue Wörter</small></div>
+              <p x-text="accWord(acc.reach.bundle)"></p><p x-text="accConstraint(acc.reach.bundle)"></p>
+            </div>
+            <div class="ui-acc-tiles"><template x-for="i in acc.reach.items" :key="i.kind">
+              <div class="ui-acc-tile" :class="{no:i.n===0,few:i.few}">
+                <span class="ui-kind" :class="accKinds[i.kind].cls" x-html="ui.ic[accKinds[i.kind].icon]"></span>
+                <div class="n" x-text="accCount(i.n,i.upper)"></div><div class="t" x-text="accKinds[i.kind].plural"></div>
+                <div class="b" x-text="accBasis(i,true)"></div>
+              </div>
+            </template></div>
+            <p class="ui-acc-foot">Jede Zahl gilt für sich. Die Schätzung nutzt die eigenen Kosten aus diesem und dem letzten Monat oder die letzten KI-Anfragen. Bei unbekanntem Guthaben ist nur eine Obergrenze möglich.</p>
+          </section>
+          <section class="ui-card ui-scard ui-acc-audit" x-show="acc.audit.length">
+            <h2><span x-html="ui.ic.swap"></span>Wechsel-Verlauf</h2>
+            <ol><template x-for="entry in acc.audit" :key="entry.rev"><li><time x-text="accTime(entry.at)"></time><span>
+              <b x-text="entry.old||'Kein aktives Konto'"></b><span class="arr"> → </span><b x-text="entry.new"></b> · <span x-text="accProviders[entry.provider].name"></span></span></li></template></ol>
+          </section>
+          <section class="ui-card ui-scard ui-acc-audit" x-show="acc.trash.length">
+            <h2><span x-html="ui.ic.trash"></span>Papierkorb</h2>
+            <ol><template x-for="a in acc.trash" :key="a.id"><li><time x-text="'Bis '+accTime(a.expires)"></time>
+              <span><b x-text="a.name"></b> · <button class="ui-link" :disabled="!acc.vault.can_store || !!accBusy" @click="accWrite('/'+a.id+'/restore')">Wiederherstellen</button></span>
+            </li></template></ol>
+          </section>
+          <div class="ui-acc-sec"><h2>Kosten und Aufträge</h2></div>
         </div>
-
-      </div>
+      </template>
 
       <!-- Kosten (FUNK-52): what funkeykid's own AI calls cost, per UTC day -->
       <section class="ui-card ui-scard" style="margin-bottom:16px" aria-labelledby="costs-h">
@@ -2601,12 +2911,12 @@
         <p class="ui-hint" style="margin-top:8px">Tage und Monate nach UTC (bei uns ab 1 bzw. 2 Uhr), wie bei OpenRouter. OpenRouter: der Preis, den jede Antwort selbst nennt. ElevenLabs nennt keinen Preis je Aufruf: gezählt sind die gesendeten Zeichen (Flash-Modelle rechnet ElevenLabs zum halben Preis), maßgeblich bleibt der Zähler oben.</p>
         <div class="ui-costs-cfg">
           <div class="ui-field">
-            <label for="cost-cap">Tageslimit OpenRouter <span>Warnung, in $</span></label>
+            <label for="cost-cap">Tageslimit OpenRouter <span>Warnung, in USD</span></label>
             <input id="cost-cap" type="number" inputmode="decimal" min="0" step="0.5" class="ui-inp" placeholder="kein Limit"
                    x-effect="costShow($el, 'daily_cap_usd')" @input="_costTyped++" @change="costSet('daily_cap_usd', $el)" @blur="costLeave($el, 'daily_cap_usd')">
           </div>
           <div class="ui-field">
-            <label for="cost-rate">ElevenLabs <span>$ je 1.000 Zeichen (Standardpreis, Flash zählt halb), optional</span></label>
+            <label for="cost-rate">ElevenLabs <span>USD je 1.000 Zeichen (Standardpreis, Flash zählt halb), optional</span></label>
             <input id="cost-rate" type="number" inputmode="decimal" min="0" step="0.01" class="ui-inp" placeholder="nur Zeichen zeigen"
                    x-effect="costShow($el, 'elevenlabs_usd_per_1k_chars')" @input="_costTyped++" @change="costSet('elevenlabs_usd_per_1k_chars', $el)" @blur="costLeave($el, 'elevenlabs_usd_per_1k_chars')">
           </div>
@@ -2632,7 +2942,7 @@
                         x-text="aiStatusLabel(log.status)" :title="log.status"></span>
                   <span class="font-semibold" x-text="aiActionLabel(log.action)" :title="log.action"></span>
                   <span class="ui-ailog-model" x-text="log.model"></span>
-                  <span class="ui-badge" x-show="log.cost_usd != null || log.chars" x-text="log.cost_usd != null ? costUsd(log.cost_usd) : log.chars ? log.chars + ' Zeichen' : ''"></span>
+                  <span class="ui-badge" x-show="log.test_credits!=null || log.cost_usd != null || log.chars" x-text="log.test_credits!=null ? (log.estimated?'≈ ':'')+accNum(log.test_credits)+' Credits' : log.cost_usd != null ? costUsd(log.cost_usd) : log.chars ? log.chars + ' Zeichen' : ''"></span>
                   <span class="ml-auto ui-ailog-time" x-text="aiLogTime(log.timestamp)" :title="new Date(log.timestamp * 1000).toLocaleString('de-AT')"></span>
                 </div>
                 <details>
@@ -2939,8 +3249,25 @@
                               <input type="file" class="ui-sr" accept=".png,.jpg,.jpeg,.gif" @change="edUpload($event, e, 'IMG')" aria-label="Bild hochladen"></label>
                             <button type="button" class="ui-ibtn line" x-show="e.image" @click="edUnset(e, 'IMG')" title="Bild von diesem Wort lösen" aria-label="Bild entfernen"><span x-html="ui.ic.x"></span></button>
                           </div>
+                          <template x-if="acc && acc.ready.image.ok===false">
+                            <div class="ui-errbox ui-acc-edgate" role="alert">
+                              <span x-html="ui.ic.alert"></span><div><b>Malen geht gerade nicht</b>
+                                <p x-text="(accActive('openrouter')?'Aktives Konto „'+accActive('openrouter').name+'“ · ':'')+acc.ready.image.text"></p>
+                                <div class="acts">
+                                  <template x-if="accBest('openrouter')"><button class="ui-btn xs ui-btn-pri" @click="accSwitch(accBest('openrouter'))" :disabled="!!accBusy">
+                                    <span x-html="ui.ic.swap"></span><span x-text="'Zu „'+accBest('openrouter')?.name+'“ wechseln'"></span></button></template>
+                                  <button class="ui-btn xs ui-btn-line" @click="closeEditor(); go('ailog')">KI &amp; Dienste öffnen</button>
+                                  <button class="ui-btn xs ui-btn-ghost" x-show="accActive('openrouter')" @click="accRefresh(accActive('openrouter'))" :disabled="!!accBusy">Nochmal prüfen</button>
+                                </div>
+                              </div>
+                            </div>
+                          </template>
+                          <template x-if="acc && acc.ready.image.ok!==false">
+                            <p class="ui-acc-ednote" :class="{warn:acc.ready.image.few}"><span x-html="ui.ic.info"></span>
+                              <span x-text="acc.ready.image.ok ? accBasis(acc.reach.items[0],false)+' · reicht für etwa '+accNum(acc.ready.image.reach)+' Bilder.' : acc.ready.image.text"></span></p>
+                          </template>
                           <div class="ui-pixoo" x-show="e.image">
-                            <div class="ui-pixoo-screen"><img :src="'/images/' + encodeURIComponent(e.image || '')" alt=""></div>
+                            <div class="ui-pixoo-screen"><img :src="e.image ? '/images/' + encodeURIComponent(e.image) : null" alt=""></div>
                             <div><b>So sieht es auf dem Pixoo aus</b><span>64 × 64 Pixel, wie dein Kind es sieht</span></div>
                           </div>
                           <div class="ui-field">
@@ -3067,6 +3394,10 @@
                                   </div>
                                 </template>
                                 <!-- nothing yet -->
+                                <template x-if="cfg.enabled && acc?.ready[k==='FX'?'sfx':'tts'].ok===false">
+                                  <p class="ui-acc-ednote warn"><span x-html="ui.ic.alert"></span><span x-text="acc.ready[k==='FX'?'sfx':'tts'].text"></span>
+                                    <button class="ui-link" @click="closeEditor(); go('ailog')">KI &amp; Dienste</button></p>
+                                </template>
                                 <template x-if="cfg.enabled && !e.tracks[k].file && !['run', 'err'].includes(edSlot(e, k).state)">
                                   <div class="ui-empty-slot">
                                     <span x-html="kindIcon(k)"></span>
@@ -3155,6 +3486,55 @@
         </div>
       </template>
     </div>
+  </div>
+
+  <div class="ui-scrim ui-acc-scrim" x-cloak x-show="accSheet" @mousedown.self="accClose()">
+    <template x-if="accSheet">
+      <form class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="acc-sheet-title" autocomplete="off"
+            @keydown.escape.stop.prevent="accClose()" @keydown.stop @submit.prevent="accSubmit($el)">
+        <div class="ui-sheet-h">
+          <h2 id="acc-sheet-title" x-text="!accSheet.id?'Konto hinzufügen':accSheet.management?'Verwaltungsschlüssel':'Schlüssel ersetzen'"></h2>
+          <button type="button" class="ui-ibtn" aria-label="Schließen" @click="accClose()" :disabled="accSheet.busy" x-html="ui.ic.x"></button>
+        </div>
+        <div class="ui-sheet-b">
+          <div x-show="!accSheet.busy && !accSheet.saved">
+            <template x-if="!accSheet.id"><div>
+              <div class="ui-field"><label id="acc-service">Dienst</label><div class="ui-seg" role="group" aria-labelledby="acc-service">
+                <template x-for="(provider,p) in accProviders" :key="provider.name"><button type="button" :class="{on:accSheet.p===p}" :aria-pressed="accSheet.p===p"
+                  @click="if(accSheet.p!==p){$el.form.reset();accSheet.p=p;accSheet.error=''}" x-text="provider.name"></button></template>
+              </div></div>
+              <div class="ui-field"><label for="acc-name">Name <span>so findest du das Konto wieder</span></label>
+                <input class="ui-inp" id="acc-name" maxlength="60" required autocomplete="off" :placeholder="'z. B. '+accProviders[accSheet.p].name+' Privat'"></div>
+            </div></template>
+            <p class="ui-hint" x-show="accSheet.id" x-text="'Für „'+accSheet.name+'“. '+(accSheet.management?'Nur zum Lesen des Guthabens. Verwende einen zeitlich begrenzten Schlüssel mit Leserechten.':'Der Name und der Verlauf bleiben erhalten.')"></p>
+            <div class="ui-field"><label for="acc-key"><b x-text="accSheet.management?'Verwaltungsschlüssel':'API-Schlüssel'"></b><span>wird nie wieder angezeigt</span></label>
+              <div class="ui-acc-keyrow"><span x-html="ui.ic.key"></span>
+                <input class="ui-inp" id="acc-key" type="password" maxlength="512" autocomplete="off" spellcheck="false" :required="!accSheet.saved" aria-describedby="acc-key-h"></div>
+              <p class="ui-hint" id="acc-key-h">Die Prüfung ist kostenlos. Der Schlüssel wird verschlüsselt auf dem Host gespeichert.
+                <a class="ui-link" :href="accProviders[accSheet.p].keys" target="_blank" rel="noopener noreferrer">Wo bekomme ich einen?</a></p>
+              <p class="ui-hint" x-show="location.protocol==='http:'">Die Übertragung im Heimnetz ist unverschlüsselt.</p>
+            </div>
+            <button type="button" class="ui-link" x-show="accSheet.remove" @click="accSubmit($el.form,true)">Verwaltungsschlüssel entfernen</button>
+            <div class="ui-errbox" role="alert" x-show="accSheet.error"><span x-html="ui.ic.alert"></span><p x-text="accSheet.error"></p></div>
+          </div>
+          <p class="ui-hint" role="status" x-show="accSheet.busy"><span class="ui-ring sm"></span> Schlüssel und Kontostand werden kostenlos geprüft …</p>
+          <template x-if="accSheet.saved"><div class="ui-acc-done" role="status">
+            <div class="ic" x-html="ui.ic.check"></div><h3 x-text="'„'+accSheet.saved.name+'“ ist gespeichert'"></h3>
+            <p x-text="accIdentity(accSheet.saved)"></p>
+            <dl class="ui-acc-facts"><template x-for="g in accMeters(accSheet.saved)" :key="g.title">
+              <div><dt x-text="g.title"></dt><dd x-text="g.value+' '+g.unit"></dd></div>
+            </template></dl>
+            <p x-text="accSheet.saved.health.text"></p>
+          </div></template>
+        </div>
+        <div class="ui-sheet-f">
+          <button type="button" class="ui-btn sm ui-btn-ghost" :disabled="accSheet.busy" @click="accClose()" x-text="accSheet.saved?'Fertig':'Abbrechen'"></button>
+          <button class="ui-btn sm ui-btn-pri" type="submit" :disabled="accSheet.busy" x-show="!accSheet.saved" x-text="accSheet.busy?'Wird geprüft …':'Prüfen und speichern'"></button>
+          <button class="ui-btn sm ui-btn-pri" type="button" x-show="accSheet.saved && !accSheet.id" @click="const a=accSheet.saved;accClose();accSwitch(a)">
+            <span x-html="ui.ic.swap"></span>Jetzt aktiv schalten</button>
+        </div>
+      </form>
+    </template>
   </div>
 
   <!-- ═══ The app's own dialog (FUNK-80): a question, maybe a name, Abbrechen / a named answer ═══ -->
@@ -3364,7 +3744,7 @@
   <nav class="ui-bnav" aria-label="Navigation">
     <template x-for="n in ui.bnav" :key="n.id">
       <button type="button" :class="(n.id === 'more' ? ui.moreOpen || ui.moreIds.includes(tab) : tab === n.id) && 'on'"
-              @click="n.id === 'more' ? (ui.moreOpen = !ui.moreOpen) : (go(n.id), ui.moreOpen = false)"><span x-html="ui.ic[n.icon]"></span><span x-text="n.label"></span><i class="ui-bwarn" x-show="n.id === 'ailog' && costs && costs.over_cap" aria-label="Tageslimit erreicht">!</i></button>
+              @click="n.id === 'more' ? (ui.moreOpen = !ui.moreOpen) : (go(n.id), ui.moreOpen = false)"><span x-html="ui.ic[n.icon]"></span><span x-text="n.label"></span><i class="ui-bwarn" x-show="n.id === 'ailog' && (costs?.over_cap || accAlerts().length)" aria-label="KI-Konten und Kosten prüfen">!</i></button>
     </template>
   </nav>
   <div class="ui-more" x-show="ui.moreOpen" x-cloak x-transition.opacity @click.self="ui.moreOpen = false">
@@ -3396,8 +3776,22 @@ const SET_TYPES = { keyboard_device: 'string', volume: 'number', volume_key_max:
                     debounce_seconds: 'number', battery_low_threshold: 'number', audio_normalize: 'boolean', audio_normalize_lufs: 'number' };
 const SET_PATHS = [...Object.keys(SET_TYPES), ...['suggest_model', 'suggest', 'sound', 'image'].map(p => 'ai_prompts.' + p)];
 const FK_CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('');   // this page, for SSE echoes            // one AudioContext for waveforms; not part of Alpine's state
+const FK_PROVIDERS = {
+  openrouter: { name: 'OpenRouter', mark: 'OR', cls: 'or', does: 'Bilder, Wortvorschläge, Übersetzungen', top: 'https://openrouter.ai/settings/credits', keys: 'https://openrouter.ai/settings/keys',
+                none: 'Damit malt funkeykid Bilder, schlägt Wörter vor und übersetzt Bildideen.' },
+  elevenlabs: { name: 'ElevenLabs', mark: 'XI', cls: 'el', does: 'Stimmen und Geräusche', top: 'https://elevenlabs.io/app/subscription', keys: 'https://elevenlabs.io/app/settings/api-keys',
+                none: 'Damit spricht funkeykid die Wörter und macht die Geräusche dazu.' },
+};
 const FK_UI = {
   ic: {
+    key: FK_I('M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z'),
+    lock: FK_I('M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z'),
+    swap: FK_I('M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5'),
+    lang: FK_I('m10.5 21 5.25-11.25L21 21m-9-3h7.5M3 5.621a48.474 48.474 0 0 1 6-.371m0 0c1.12 0 2.233.038 3.334.114M9 5.25V3m3.334 2.364C11.176 10.658 7.69 15.08 3 17.502m9.334-12.138c.896.061 1.785.147 2.666.257m-4.589 8.495a18.023 18.023 0 0 1-3.827-5.802'),
+    ext: FK_I('M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25'),
+    info: FK_I('m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z'),
+    shield: FK_I('M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z'),
+    chevR: FK_I('m8.25 4.5 7.5 7.5-7.5 7.5'),
     play: FK_I('M6 4.8c0-.8.9-1.3 1.6-.9l11.6 6.4c.7.4.7 1.4 0 1.8L7.6 20.5c-.7.4-1.6-.1-1.6-.9V4.8Z'),
     pause: FK_I('M15.75 5.25v13.5m-7.5-13.5v13.5'),
     star: FK_I('M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z'),
@@ -3501,8 +3895,200 @@ function funkeykid() {
     dlg: null, _dlgReturn: null,   // FUNK-80
     vlangs: { languages: [], models: [] }, vlangsError: '', vp: null, vtest: {}, vpPlaying: null, _vpAudio: null, _vpTok: 0, _voiceQ: null, _vWant: {}, _voicePending: 0, _voiceFails: 0,   // FUNK-85
     fileFilters: [{ id: 'all', label: 'Alle' }, { id: 'used', label: 'Benutzt' }, { id: 'unused', label: 'Unbenutzt' }],
-    integrations: { elevenlabs: null, openrouter: null },
-    integrationsLoading: false,
+    // One queue orders reads, free checks and writes. A dialog never holds it.
+    acc: null, accQ: Promise.resolve(), accBusy: '', accErr: '', accOpen: {}, accMenu: '', accSheet: null, accLater: false, accFlash: '',
+    accProviders: FK_PROVIDERS,
+    accKinds: {
+      image: { cls:'img', icon:'photo', label:'Bilder malen', plural:'Bilder', one:'Bild', sample:'Bildern', digits:3 },
+      suggest: { cls:'sug', icon:'sparkle', label:'Wörter vorschlagen', plural:'Vorschläge', one:'Vorschlag', sample:'Vorschlägen', digits:4 },
+      translate: { cls:'en', icon:'lang', label:'Bildideen übersetzen', plural:'Übersetzungen', one:'Übersetzung', sample:'Übersetzungen', digits:6 },
+      tts: { cls:'de', icon:'voice', label:'Stimmen erzeugen', plural:'Stimmen', one:'Stimme', sample:'Stimmen', digits:2 },
+      sfx: { cls:'fx', icon:'speaker', label:'Geräusche erzeugen', plural:'Geräusche', one:'Geräusch', sample:'Geräuschen', digits:1 }
+    },
+    accQueue(fn) {
+      const run = this.accQ.then(fn);
+      this.accQ = run.catch(() => { this.accErr = 'Konten konnten nicht geladen werden.'; });
+      return run;
+    },
+    async accRequest(path='', options={}) {
+      const r = await this._call('/api/ai-accounts'+path, options, { ms:path.endsWith('/test')?95000:35000,
+        ok:d=>Number.isSafeInteger((d.snapshot||d).rev) && (d.snapshot||d).providers?.openrouter?.accounts });
+      if (r.ok) {
+        const snap = r.d.snapshot || r.d;
+        if (!this.acc || snap.rev > this.acc.rev) this.acc = snap;
+        this.accErr = '';
+      }
+      return r;
+    },
+    loadAccounts(refresh=false) {
+      return this.accQueue(async () => {
+        const r = await this.accRequest();
+        if (!r.ok) { this.accErr=r.error; return; }
+        if (refresh) for (const a of this.accAll().filter(a=>a.available)) {
+          const check = await this.accRequest('/'+a.id+'/refresh', {method:'POST'});
+          if (!check.ok) { this.accErr=check.error; break; }
+        }
+      });
+    },
+    async accWrite(path, body={}, method='POST', quiet=false, rev=this.acc.rev) {
+      const op = this._newId()+this._newId();
+      const r = await this.accQueue(async () => {
+        this.accBusy = path.slice(1) || 'add';
+        try {
+          const response = await this.accRequest(path, {method,json:{...body,op,rev}});
+          if (!response.ok && (!response.answered || response.status>=409)) await this.accRequest();
+          return response;
+        } finally { this.accBusy=''; }
+      });
+      if (!r.ok && !quiet) this.showToast(r.error,'error');
+      return r;
+    },
+    accAll() { return this.acc ? Object.values(this.acc.providers).flatMap(g=>g.accounts) : []; },
+    accRows(p) {
+      const g = this.acc.providers[p];
+      return g.accounts.map(a=>({...a,active:a.id===g.active})).sort((a,b)=>b.active-a.active);
+    },
+    accActive(p) { return this.acc?.providers[p]?.accounts.find(a=>a.id===this.acc.providers[p].active); },
+    accAlerts() { return Object.keys(this.accProviders).map(p=>this.accActive(p)).filter(a=>a?.health.tone==='err'); },
+    accBest(p) {
+      if (!this.acc?.vault.can_store) return null;
+      return this.accRows(p).filter(a=>!a.active && Object.values(a.ready).every(d=>d.ok)).sort((a,b)=>b.words-a.words)[0];
+    },
+    accTitle(a) {
+      if (a.provider==='openrouter') return a.ready.suggest.ok?'Bilder malen geht gerade nicht':'Bilder malen und Wörter vorschlagen geht gerade nicht';
+      return a.ready.tts.ok?'Geräusche erzeugen geht gerade nicht':a.ready.sfx.ok?'Stimmen erzeugen geht gerade nicht':'Stimmen und Geräusche erzeugen geht gerade nicht';
+    },
+    accNum(n, digits=0) { return n==null?'–':n.toLocaleString('de-DE',{maximumFractionDigits:digits}); },
+    usd(v) { return v==null?'–':v.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:v && v<.01?10:2}); },
+    accCount(n,upper) {
+      if (n==null) return '–';
+      const factor = n<100?1:n<1000?10:n<10000?100:1000;
+      return (upper && n?'≤ ':factor>1?'≈ ':'')+this.accNum(Math.floor(n/factor)*factor);
+    },
+    accTime(ts) { return new Date(ts*1000).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); },
+    accStand(a) {
+      if (!a) return '';
+      return this.accBusy===a.id+'/refresh'?'Prüft …':a.health.checked_at?'Stand '+this.accTime(a.health.checked_at):'Noch ungeprüft';
+    },
+    accIdentity(a) {
+      if (a.provider==='elevenlabs') return a.identity.tier?'Tarif '+a.identity.tier[0].toUpperCase()+a.identity.tier.slice(1):'Tarif unbekannt';
+      const kind = {org:'Organisations-Konto',personal:'Persönliches Konto'}[a.identity.kind];
+      const limit = {unknown:'Schlüssel-Limit unbekannt',unlimited:'Schlüssel ohne Limit',limited:'Schlüssel mit Limit'}[a.limit.state];
+      return [kind,limit,a.identity.management_key?'Verwaltungsschlüssel hinterlegt':''].filter(Boolean).join(' · ');
+    },
+    accSummary(a) {
+      if (a.health.tone==='err'||a.upper) return a.health.text;
+      return a.provider==='openrouter'?this.costUsd(a.spendable_usd)+' verfügbar · '+this.accCount(a.ready.image.reach)+' Bilder':
+        this.accNum(a.quota.remaining)+' Credits frei · '+this.accIdentity(a);
+    },
+    accExplanation(a) {
+      if (a.provider==='elevenlabs') return a.quota.limit==null?'': 'von '+this.accNum(a.quota.limit)+' Credits im Abrechnungsmonat.'+
+        (a.quota.resets_at?' Am '+new Date(a.quota.resets_at*1000).toLocaleDateString('de-AT',{day:'numeric',month:'long'})+' füllt sich das Kontingent wieder auf.':'');
+      if (a.upper) return 'Der genaue Betrag lässt sich erst ermitteln, wenn Guthaben und Limit bekannt sind.';
+      if (a.limit.budget!=null) return 'Auch das Budget zählt. Davon sind noch '+this.costUsd(a.limit.budget)+' frei.';
+      return a.limit.state==='unlimited'?'Dieser Schlüssel hat kein eigenes Limit. Es zählt das Kontoguthaben.':'Es zählt der kleinere Wert aus Kontoguthaben und übrigem Schlüssel-Limit.';
+    },
+    accMeters(a) {
+      const width=(v,max)=>max?Math.min(100,100*v/max):0;
+      if (a.provider==='elevenlabs') {
+        const q=a.quota, pct=width(q.remaining,q.limit);
+        return [{title:'Monatskontingent',width:pct,tone:pct<5?'warn':'',value:q.limit==null?'–':this.accNum(pct)+' %',unit:'frei',
+          note:this.accNum(q.used)+' verbraucht · Stimmen und Geräusche teilen sich das Kontingent'}];
+      }
+      const b=a.balance,l=a.limit,scale=Math.max(10,b.usd||0,l.usd||0), known=!a.upper && l.remaining!=null && b.usd!=null;
+      return [
+        {title:'Kontoguthaben',width:width(b.usd,scale),tone:b.usd===0?'empty':b.usd<1?'warn':'',counts:known && b.usd===a.spendable_usd,
+          value:b.usd==null?'unbekannt':this.usd(b.usd),unit:b.usd==null?'':'USD',note:b.usd==null?'': 'aufgeladen '+this.usd(b.purchased)+' · verbraucht '+this.usd(b.used)},
+        {title:'Schlüssel-Limit',width:width(l.remaining,scale),tone:l.remaining===0?'empty':'',counts:known && l.remaining<b.usd && l.remaining===a.spendable_usd,
+          value:l.state==='unlimited'?'unbegrenzt':l.remaining==null?'unbekannt':this.usd(l.remaining),
+          unit:l.usd==null?'':'von '+this.usd(l.usd)+' USD frei',note:({monthly:'pro Monat',daily:'pro Tag',weekly:'pro Woche'})[l.reset]||''}
+      ];
+    },
+    accBasis(i,full) {
+      const k=this.accKinds[i.kind], unit=['tts','sfx'].includes(i.kind)?' Credits':' USD';
+      const price=this.accNum(i.unit,k.digits)+unit+' pro '+k.one;
+      if (!i.sample) return price+' · Listenpreis, geschätzt';
+      return 'Ø '+price+(full?' aus '+this.accNum(i.sample)+' '+(i.sample===1?k.one:k.sample)+(i.sample<5?' · grob':''):'');
+    },
+    accWord(b) {
+      const voices=b.voices===2?' und zwei Stimmen':b.voices?' und eine Stimme':'';
+      return 'Ein Vorschlag, ein Bild, zwei Übersetzungen, ein Geräusch'+voices+' kosten etwa '+this.costUsd(b.usd)+' und '+this.accNum(b.credits,1)+' Credits.';
+    },
+    accConstraint(b) {
+      if (b.n==null || b.upper) return 'Die genaue Reichweite ist noch unbekannt.';
+      const a=this.accActive(b.limiting), name=this.accProviders[b.limiting].name;
+      return a?name+' begrenzt die Reichweite · „'+a.name+'“':'Es fehlt ein aktives Konto bei '+name+'.';
+    },
+    accCost(c) {
+      if (c.amount==null) return 'Kosten unbekannt';
+      return (c.unit==='USD'?this.costUsd(c.amount):this.accNum(c.amount)+' Credits')+({counter:' laut Zähler',estimate:' (geschätzt)'}[c.basis]||'');
+    },
+    accRefresh(a) { return this.accWrite('/'+a.id+'/refresh'); },
+    accTest(a) {
+      if (this.accBusy) return;
+      if (a.test && Date.now()/1000-a.test.at<10) {
+        this.showToast('Bitte warte zehn Sekunden bis zum nächsten Test.');
+        return;
+      }
+      return this.accWrite('/'+a.id+'/test');
+    },
+    async accSwitch(a) {
+      const rev=this.acc.rev, confirm_unready=a.health.tone==='err';
+      if (confirm_unready && !await this.ask({title:'Trotzdem zu „'+a.name+'“ wechseln?',text:a.health.text,ok:'Trotzdem wechseln'})) return;
+      const r=await this.accWrite('/'+a.id+'/activate',{confirm_unready},'POST',false,rev);
+      if (r.ok) {
+        this.accFlash=a.id;
+        setTimeout(()=>{if(this.accFlash===a.id)this.accFlash='';},950);
+        this.showToast('Jetzt aktiv · '+a.name);
+      }
+    },
+    accNames(form) { return this.accWrite('/names',{names:Object.fromEntries(new FormData(form))}); },
+    async accRename(a) {
+      const rev=this.acc.rev, name=await this.ask({title:'Konto umbenennen',input:true,value:a.name,ok:'Speichern'});
+      if (name) await this.accWrite('/'+a.id,{name},'PATCH',false,rev);
+    },
+    async accDelete(a) {
+      const rev=this.acc.rev;
+      if (await this.ask({title:'„'+a.name+'“ löschen?',text:'Du kannst das Konto sieben Tage lang aus dem Papierkorb zurückholen.',danger:true,ok:'Löschen'}))
+        await this.accWrite('/'+a.id,{},'DELETE',false,rev);
+    },
+    accInfo() {
+      this.ask({title:'So sind die Schlüssel geschützt',ok:'Verstanden',text:'Eigene Schlüssel liegen verschlüsselt im Tresor. Der Host liefert den Tresorschlüssel getrennt. Host-Konten bleiben in der Konfiguration. Die Seite zeigt keinen Schlüssel an. Wer im Heimnetz Zugriff hat, kann Konten wechseln und kostenpflichtige Anfragen starten.'});
+    },
+    accForm(p,a=null,management=false) {
+      this.accSheet={p,id:a?.id,name:a?.name,management,remove:management && a.identity.management_key,
+        busy:false,error:'',saved:null,back:document.activeElement,rev:this.acc.rev};
+      this.$nextTick(()=>document.getElementById(a?'acc-key':'acc-name')?.focus());
+    },
+    accClose() {
+      if (!this.accSheet || this.accSheet.busy) return;
+      const back=this.accSheet.back;
+      this.accSheet=null;
+      this.$nextTick(()=>back?.focus());
+    },
+    async accSubmit(form,remove=false) {
+      const s=this.accSheet;
+      if (s.busy || s.saved) return;
+      const field=form.querySelector('#acc-key');
+      const body=s.management?{mgmt_key:remove?null:field.value.trim()}:{key:field.value.trim()};
+      field.value='';
+      if (!s.id) Object.assign(body,{provider:s.p,name:form.querySelector('#acc-name').value});
+      s.busy=true;
+      try {
+        const send=()=>this.accWrite(s.id?'/'+s.id+'/key':'',body,s.id?'PUT':'POST',true,s.rev);
+        let r=await send();
+        if (r.d.error_code==='needs_confirm') {
+          if (!await this.ask({title:'Trotzdem speichern?',text:r.error,ok:'Trotzdem speichern'})) return;
+          body.accept_unready=true;
+          r=await send();
+        }
+        if (!r.ok) { if (r.d.error_code==='stale') s.rev=this.acc.rev; s.error=r.answered?r.error:'Keine Bestätigung erhalten. Bitte prüfe die Konten.'; return; }
+        s.saved=this.accAll().find(a=>a.id===(s.id||r.d.created));
+      } finally {
+        s.busy=false;
+        this.$nextTick(()=>form.querySelector(s.saved?'.ui-sheet-f button':'#acc-key')?.focus());
+      }
+    },
     favs: { boot: '', rev: -1, list: [] }, favBusy: {}, _favTimer: null, _favGen: 0, _favFocus: null,      // FUNK-117
 
     // ── Quiz (FUNK-39): one queue for every quiz request; state installs only from a newer rev ──
@@ -4773,7 +5359,7 @@ function funkeykid() {
       this.tab = t;
       if (t === 'quiz') this.loadQuiz();
       if (t === 'overview') this.loadDashboard();
-      if (t === 'ailog') { this.loadAiLog(); this.loadIntegrations(); this.loadCosts(); }
+      if (t === 'ailog') { this.loadAiLog(); this.loadAccounts(true); this.loadCosts(); }
       if (t === 'files') { this.loadFileUsage(); this._refreshLists(); }
       if (t === 'sets') this.loadStates();                  // FUNK-114
       if (t === 'settings') this.loadVoiceLangs();          // FUNK-85: fresh, and a failed first load recovers
@@ -5150,7 +5736,7 @@ function funkeykid() {
       const list = redo ? [] : this.fillMissingList();
       const chars = redo ? (o.chars || 0) : list.reduce((n, t) => n + t.length, 0);
       const count = redo ? (o.count || 0) : list.length;
-      const left = this.integrations.elevenlabs && this.integrations.elevenlabs.characters_remaining;
+      const left = this.accActive('elevenlabs')?.quota.remaining;
       const min = Math.max(1, Math.round(count * 3 / 60));
       const was = redo && (o.by_voice || []).length ? 'Bisher: ' + o.by_voice.map(b => `${b.name || 'unbekannt'} (${b.count})`).join(', ') + ' · ' : '';
       const first = this.fillAskApproved() ? '' : ' Zuerst entsteht nur ein Wort: du hörst es an und entscheidest, ob die Stimme passt.';
@@ -5193,7 +5779,7 @@ function funkeykid() {
     },
     fillOpen(mode) {
       this.fillAsk = mode === 'redo' ? 'redo' : 'missing';
-      this.loadIntegrations();
+      this.loadAccounts(true);
       this.loadVoiceLangs();
       if (this.fillAsk === 'redo') this.loadOutdated();
     },
@@ -6767,6 +7353,7 @@ function funkeykid() {
         if (ev.key === 'Escape') { ev.preventDefault(); this.dlgAnswer(false); }
         return;
       }
+      if (this.accSheet) { if (ev.key === 'Escape') this.accClose(); return; }
       if (this.vp) { if (ev.key === 'Escape') { this.vpClose(); ev.preventDefault(); } return; }        // FUNK-85: also outside the editor
       if (this.setImport) {                                    // FUNK-94: Escape cancels the import preview, never a running import
         if (ev.key === 'Escape' && !this.setImportBusy) { ev.preventDefault(); this.setImportCancel(); }
@@ -6848,6 +7435,7 @@ function funkeykid() {
       setInterval(() => { if (document.visibilityState === 'visible') this.pollStatus(); }, 10000);
       // FUNK-109: quiz and keyboard try again while their page waits (the library has its own retry)
       setInterval(() => { if (document.visibilityState === 'visible' && this.pageWait() && this.pageNeed() !== 'lib') this.pageRetry(); }, 5000);
+      this.loadAccounts(true);
       this._loadVersion();                   // not awaited: a version that hangs must not hold up the library (FUNK-109)
       await this.refresh();
       this.loadFavs();                       // FUNK-117
@@ -6951,6 +7539,7 @@ function funkeykid() {
         read(() => this.loadVoiceLangs()); this.loadOutdated();   // FUNK-87: a voice changed elsewhere while disconnected
         if (this.tab === 'files') this.loadFileUsage();   // FUNK-78
         this._normAllRead();                 // FUNK-130: its end may have come while no event did
+        read(() => this.loadAccounts());
         read(() => this.tab !== 'ailog' || this.loadAiLog());       // FUNK-142
         this._esAgain = true;
       };
@@ -7075,7 +7664,8 @@ function funkeykid() {
       es.addEventListener('fill_update', (e) => { const d = JSON.parse(e.data); this._fillInstall(d, d.seq); });   // FUNK-75
       // FUNK-87: a voice chosen or approved on another page: the voice card and the redo count follow
       es.addEventListener('voices', () => { this.loadVoiceLangs(); this.loadOutdated(); });
-      es.addEventListener('ai_costs', () => this._costsSoon());          // FUNK-52: every paid call, the limit or the rate
+      es.addEventListener('ai_accounts', e => { if (JSON.parse(e.data).rev > (this.acc?.rev||0)) this.loadAccounts(); });
+      es.addEventListener('ai_costs', () => { this._costsSoon(); this.loadAccounts(); });          // FUNK-52: every paid call, the limit or the rate
       es.addEventListener('ai_log', (e) => {
         const d = JSON.parse(e.data);
         if (this._aiLogNew) this._aiLogNew.push(d);       // a list is being read: maybe from before this one
@@ -7427,25 +8017,11 @@ function funkeykid() {
     },
 
     // ══ KI & Dienste (FUNK-90) ══
-    usd(v) { return typeof v === 'number' ? '$' + v.toFixed(2) : '–'; },
-    orPeriodLabel() {
-      return { daily: 'Heute (Limit pro Tag, UTC)', weekly: 'Diese Woche (Limit Mo–So, UTC)', monthly: 'Diesen Monat (Limit pro Monat, UTC)' }[this.integrations.openrouter?.limit_reset]
-        || 'Limit ohne Zurücksetzen';
-    },
-    orSpendLine() {
-      const o = this.integrations.openrouter || {}, parts = [];
-      if (typeof o.today === 'number') parts.push('Heute ' + this.usd(o.today));
-      if (typeof o.week === 'number') parts.push('diese Woche ' + this.usd(o.week));
-      if (typeof o.month === 'number') parts.push('diesen Monat ' + this.usd(o.month));
-      if (typeof o.credits_total === 'number') parts.push('insgesamt ' + this.usd(o.credits_total));
-      if (parts.length > 1) parts.push('Tage, Wochen und Monate nach UTC (bei uns ab 1 bzw. 2 Uhr)');
-      return parts.join(' · ');
-    },
     aiStatusLabel(s) {
       return { ok: 'OK', error: 'Fehler', rejected: 'Verworfen', sending: 'Gesendet', parse_error: 'Unlesbar' }[s] || s || '?';
     },
     aiActionLabel(a) {
-      return { suggest: 'Wortvorschlag', image: 'Bild', sound: 'Geräusch', tts: 'Stimme', 'tts-test': 'Stimmprobe', translate: 'Übersetzung' }[a] || a || '?';
+      return { test: 'Kontotest', suggest: 'Wortvorschlag', image: 'Bild', sound: 'Geräusch', tts: 'Stimme', 'tts-test': 'Stimmprobe', translate: 'Übersetzung' }[a] || a || '?';
     },
     aiLogTime(ts) {
       const d = new Date(ts * 1000), now = new Date();
@@ -7519,12 +8095,7 @@ function funkeykid() {
         return false;
       }
     },
-    costUsd(v) {
-      if (typeof v !== 'number') return '–';
-      if (v === 0) return '$0';
-      if (v < 0.0001) return '<\u00a0$0.0001';                  // tiny, but not free (never broken after "<")
-      return v < 0.01 ? '$' + v.toFixed(4) : '$' + v.toFixed(2);
-    },
+    costUsd(v) { return typeof v === 'number' ? this.usd(v)+' USD' : '–'; },
     // FUNK-97: a period before counting began is "nicht erfasst", never $0
     costCov(k) { return (this.costs && this.costs.coverage && this.costs.coverage[k]) || 'full'; },
     costCell(k, text) { return this.costCov(k) === 'none' ? '–' : text; },
@@ -7586,13 +8157,6 @@ function funkeykid() {
       for (let n = 2; list.some(x => x.k === k); n++) k = base + n;
       list.unshift({ ...e, k });
     },
-    async loadIntegrations() {
-      this.integrationsLoading = true;
-      try { this.integrations = await this._getJson('/api/integrations/status', d => this._isObj(d) && this._isObj(d.elevenlabs) && this._isObj(d.openrouter), 45000); }
-      catch (err) { const error = this._netErr(err); this.integrations = { elevenlabs: { status: 'error', error }, openrouter: { status: 'error', error } }; }
-      this.integrationsLoading = false;
-    },
-
     // ── Letter helpers ──
     getEntries(letter) {
       return this.activeSet?.letters?.[letter]?.entries || [];

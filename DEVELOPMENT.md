@@ -647,7 +647,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 
 - **What is counted** (`_cost_record`, at every paid call):
   - OpenRouter states each call's charge in its response (`usage.cost`, always included; read by `_or_cost`). It is recorded for every image, word suggestion (each attempt) and translation, even when the answer is unusable, because the call was paid anyway.
-  - ElevenLabs documents no per-call cost in its API reference (only the account's monthly counter). So `_tts_bytes`, the single path for every spoken text (job, voice test, bulk fill), counts the characters, and the sound worker counts sounds and requested seconds.
+  - ElevenLabs documents no per-call cost in its API reference (only the account's monthly counter). So `_tts_bytes` (job, voice test, bulk fill) counts the characters, and the sound worker counts sounds and requested seconds.
   - ElevenLabs is counted as soon as its answer's headers arrive (it has charged by then), before the body, which can break off. A refused request (HTTP error) is not counted.
   - Billing units: the `character-cost` header when ElevenLabs sends a number (its SDK examples read it; the unit is not documented), else characters, with Flash models at half (documented). The voice and sound estimates are separate; a sound estimate appears only when every sound in the period has a stated figure.
 - **Ledger:**
@@ -662,7 +662,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
   - `PUT /api/ai-costs/config`: `daily_cap_usd` (a warning, not a block) and `elevenlabs_usd_per_1k_chars` (an optional estimate, the standard per-character price). Values must be over 0 and at most 10,000; `null` removes one. Stored in `settings["ai_costs"]`; not writable through `PUT /api/settings`. If the save fails, memory follows what `settings.json` holds (a save can fail after the file was replaced), and the 500 carries the current summary.
 - **Page:**
   - The "Kosten" card on KI & Dienste, with both settings.
-  - Each log row shows its call's cost ($ or characters).
+  - Each log row shows the known cost in USD, characters or credits. Account tests appear in the log only and do not enter the ledger or the averages.
   - Over the daily limit, a red line on the card and a "!" on KI & Dienste (sidebar and phone bar).
   - On phones (≤ 560 px) the table fits without sideways scrolling; the call counts go under the amounts.
   - Every recorded call broadcasts `ai_costs` (some paid calls write no log line); the page reloads 1 s after the last one, on SSE reconnect, when it becomes visible again, and at the next UTC midnight.
@@ -672,8 +672,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 
 - **OpenRouter** (`_openrouter_view`, from `GET /api/v1/key`, falling back to `GET /api/v1/auth/key` on 404):
   - `usage` is the key's **all-time** spend. A key `limit` applies per `limit_reset` period (daily / weekly / monthly in UTC, the week Monday–Sunday) or for ever (`null`), and `limit_remaining` belongs to that period.
-  - The card therefore shows what is used against the limit as `limit - limit_remaining`, which is OpenRouter's own count and includes BYOK spend when `include_byok_in_limit` is set. Without `limit_remaining`, the remaining balance and spend against the limit stay unknown. Today / week / month / all-time spend are on one line.
-  - Before this, it showed "$622.96 verwendet von $100.00".
+  - The account card shows balance from `/credits` separately from the key limit. A missing limit is unknown, an explicit null means unlimited. If the balance or remaining limit is unknown the reach is at most an upper bound. Pictures need at least 1 USD in the account.
 - **AI log:**
   - Kept in `DATA_DIR/ai-log.jsonl`: one JSON object per line, the newest `AI_LOG_MAX` (200), read at start (`_ai_log_load`).
   - Appended under a lock, because worker threads log too. The file is rewritten to the newest entries at 2 × 200 lines.

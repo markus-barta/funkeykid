@@ -1199,18 +1199,19 @@
     .ui-accounts .ui-menu small { display:block; font-size:11.5px; }
     .ui-acc-scrim { z-index:92; }
     .ui-accounts .ui-link, .ui-acc-scrim .ui-link, .ui-acc-ednote .ui-link { color:#bdb5ff; }
-    .ui-acc-avail .v b.long { font-size:clamp(16px,5.8vw,24px); }
+    .ui-acc-avail .v b.long { font-size:clamp(15px,4.7vw,23px); }
     .ui-acc-tiles .n.long { font-size:17px; }
     .ui-acc-reach .big.long { font-size:32px; }
-    .ui-accounts .ui-acc-gate .n, .ui-accounts .ui-acc-gate .l, .ui-accounts .ui-acc-tile .n,
-    .ui-accounts .ui-acc-steps .c { white-space:normal; min-width:0; }
-    .ui-acc-gate .l, .ui-acc-avail .v, .ui-acc-tags { flex-wrap:wrap; }
+    .ui-accounts .ui-acc-gate .n, .ui-accounts .ui-acc-gate .l, .ui-accounts .ui-acc-tile .n { white-space:normal; min-width:0; }
+    .ui-acc-gate .l, .ui-acc-tags { flex-wrap:wrap; }
     .ui-acc-avail > div, .ui-acc-hero, .ui-acc-avail .v b { min-width:0; }
     .ui-acc-does .r { max-width:45%; }
     .ui-acc-scrim .ui-btn, .ui-accounts .ui-btn, .ui-acc-ednote .ui-link { height:auto; min-height:34px; padding-block:6px; white-space:normal; }
     .ui-acc-steps li { grid-template-columns:20px minmax(0,1fr) minmax(0,auto); }
     @media (max-width:560px) {
-      .ui-accounts .ui-acc-gate { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+      .ui-accounts .ui-acc-gate { grid-template-columns:minmax(0,1fr); }
+      .ui-accounts .ui-acc-gate .n { text-align:left; }
+      .ui-accounts .ui-acc-gate .ui-acc-bar { grid-row:3; }
       .ui-accounts .ui-acc-stand { white-space:normal; }
       .ui-acc-avail { flex-wrap:wrap; }
       .ui-acc-ednote { flex-wrap:wrap; }
@@ -2762,7 +2763,7 @@
           </form>
           <template x-for="a in accAlerts()" :key="a.id">
             <div class="ui-acc-alert" role="alert"><span x-html="ui.ic.alert"></span>
-              <div><b class="t" x-text="accTitle(a)"></b><p x-text="'Aktives Konto „'+a.name+'“ · '+a.health.text"></p>
+              <div><b class="t" x-text="accTitle(a)"></b><p x-text="'Aktives Konto „'+a.name+'“ · '+accText(a.health.text)"></p>
                 <div class="acts">
                   <button class="ui-btn sm ui-btn-pri" x-show="a.source==='vault' && a.health.state==='key_rejected'" :disabled="!!accBusy" @click="accForm(a.provider,a)">Schlüssel ersetzen</button>
                   <template x-if="accBest(a.provider)">
@@ -2827,10 +2828,10 @@
                       <div :class="a.active ? 'ui-acc-body' : 'b'">
                         <p class="ui-acc-idl" x-text="accIdentity(a)"></p>
                         <div class="ui-acc-state" x-show="a.health.tone!=='ok' && !(a.active && a.health.tone==='err')" :class="a.health.tone"><span x-html="ui.ic.alert"></span>
-                          <span x-text="a.health.text"></span></div>
+                          <span x-text="accText(a.health.text)"></span></div>
                         <div class="ui-acc-avail" :class="a.health.tone">
                           <div><div class="ui-acc-k" x-text="accHeadline(a)"></div>
-                            <div class="v"><b class="ui-money" :class="{long:accAmount(a).length>9}" x-text="(a.stale?'≈ ':'')+accAmount(a)"></b><span x-text="p==='openrouter'?'USD':a.quota.remaining===1?'Credit':'Credits'"></span></div></div>
+                            <div class="v ui-money"><b :class="{long:accAmount(a).length>9}" x-text="(a.stale?'≈ ':'')+accAmount(a)"></b><span x-text="p==='openrouter'?'USD':a.quota.remaining===1?'Credit':'Credits'"></span></div></div>
                           <p x-text="accExplanation(a)"></p>
                         </div>
                         <div class="ui-acc-gates">
@@ -2854,7 +2855,7 @@
                         <div class="ui-acc-test">
                           <div class="go"><button class="ui-btn sm ui-btn-line" @click="accTest(a)" :disabled="(!accPending[a.id] && !a.available) || !!accBusy">
                             <span x-html="ui.ic.bolt"></span><span x-text="accBusy===a.id+'/test'?'Test läuft …':accPending[a.id]?'Ergebnis erneut abfragen':accMissing[a.id]?'Erneut testen':a.test?'Nochmal testen':'Echt testen'"></span></button>
-                            <p x-text="accPending[a.id]?'Ergebnis unklar. Die Abfrage ist kostenlos.':(accMissing[a.id]?accMissing[a.id].reason+' Ein neuer Test ist kostenpflichtig. ':'')+(p==='openrouter'?'Eine kurze Textantwort für etwa 0,00002 USD. Es wird kein Bild gemalt.':'„Hallo.“ und ein kurzes Geräusch kosten etwa 9 bis 16 Credits.')"></p>
+                            <p x-text="accPending[a.id]?'Ergebnis unklar. Die Abfrage ist kostenlos.':(accMissing[a.id]?accMissing[a.id].reason+' Ein neuer Test ist kostenpflichtig. ':'')+(p==='openrouter'?'Eine kurze Textantwort für etwa 0,00002\u00a0USD. Es wird kein Bild gemalt.':'„Hallo.“ und ein kurzes Geräusch kosten etwa 9 bis 16\u00a0Credits.')"></p>
                           </div>
                           <div aria-live="polite">
                             <p role="status" class="ui-hint" x-show="accBusy===a.id+'/test'"><span class="ui-ring sm"></span> <span x-text="accStep"></span></p>
@@ -3132,8 +3133,9 @@
               <div class="ui-gapcall" x-show="edMissingVoices().length">
                 <span x-html="ui.ic.voice" aria-hidden="true"></span>
                 <span style="flex:1" x-text="edMissingVoices().length + ' ohne Stimme'"></span>
-                <button type="button" class="ui-btn xs ui-btn-soft" @click="edGenMissingVoices()" :disabled="!canDo('DE')">Alle erzeugen</button>
+                <button type="button" class="ui-btn xs ui-btn-soft" @click="edGenMissingVoices()" :aria-describedby="!canDo('DE')?'acc-voices-gate':null" :disabled="!canDo('DE')">Alle erzeugen</button>
               </div>
+              <p id="acc-voices-gate" class="ui-acc-ednote warn" x-show="edMissingVoices().length && !canDo('DE')" x-text="accTrackNote('DE')"></p>
               <div class="ui-wlist" role="listbox" aria-label="Wörter">
                 <template x-if="ed.loading">
                   <div style="display:flex;flex-direction:column;gap:6px;padding:4px">
@@ -3184,14 +3186,15 @@
                   <input id="edNewWord" class="ui-inp" x-model="edNewWord" :placeholder="'Neues Wort mit ' + ed.L + ' …'" maxlength="60">
                   <button type="submit" class="ui-ibtn" style="background:var(--ui-s3)" aria-label="Wort hinzufügen" :disabled="!edNewWord.trim() || ed.loading"><span x-html="ui.ic.plus"></span></button>
                 </form>
-                <button type="button" class="ui-btn sm ui-btn-soft" @click="edRunSuggest(false)" :disabled="!canDo('suggest') || (edSuggest && edSuggest.busy) || ed.loading"><span x-html="ui.ic.sparkle"></span>Wort vorschlagen</button>
+                <button type="button" class="ui-btn sm ui-btn-soft" @click="edRunSuggest(false)" :aria-describedby="!canDo('suggest')?'acc-suggest-gate':null" :disabled="!canDo('suggest') || (edSuggest && edSuggest.busy) || ed.loading"><span x-html="ui.ic.sparkle"></span>Wort vorschlagen</button>
+                <p id="acc-suggest-gate" class="ui-acc-ednote warn" x-show="!canDo('suggest')" x-text="accReadiness('suggest')?.text"></p>
                 <details class="ui-prm" style="margin-top:0">
                   <summary><span x-html="ui.ic.pencil"></span>Anweisung für Vorschläge</summary>
                   <div class="inner">
                     <span class="ui-faint" style="font-size:12px">Platzhalter: <code>{letter}</code>, <code>{excluded}</code></span>
                     <textarea class="ui-inp" rows="7" maxlength="8000" style="font-family:ui-monospace,Menlo,monospace;font-size:12px" x-model="_suggestPrompt" @focus="_suggestPrompt || (_suggestPrompt = settings.ai_prompts?.suggest || _defaultSuggestPrompt())" aria-label="Anweisung für Vorschläge"></textarea>
                     <div style="display:flex;gap:6px;flex-wrap:wrap">
-                      <button type="button" class="ui-btn xs ui-btn-soft" @click="edRunSuggest(true)" :disabled="!canDo('suggest') || !(_suggestPrompt || '').trim()">Speichern &amp; vorschlagen</button>
+                      <button type="button" class="ui-btn xs ui-btn-soft" @click="edRunSuggest(true)" :aria-describedby="!canDo('suggest')?'acc-suggest-gate':null" :disabled="!canDo('suggest') || !(_suggestPrompt || '').trim()">Speichern &amp; vorschlagen</button>
                       <button type="button" class="ui-btn xs ui-btn-ghost" @click="_suggestPrompt = _defaultSuggestPrompt()">Standard</button>
                     </div>
                   </div>
@@ -3247,8 +3250,8 @@
 
                       <div class="ui-cols">
                         <!-- picture (a letter's word) -->
-                        <template x-if="!edNum()">
-                        <section class="ui-card ui-pic" aria-label="Bild">
+                        <section class="ui-card ui-pic" :aria-label="edNum()?'Hintergründe':'Bild'">
+                          <template x-if="!edNum()"><div style="display:contents">
                           <template x-if="edSlot(e, 'IMG').state !== 'cand'">
                             <div class="ui-picbox">
                               <template x-if="e.image"><img :src="thumb(e.image, 480)" :alt="'Bild: ' + e.word"></template>
@@ -3268,7 +3271,7 @@
                               </div>
                               <div class="ui-picacts">
                                 <button type="button" class="ui-btn sm ui-btn-ghost" @click="edDiscard(e, 'IMG')">Verwerfen</button>
-                                <button type="button" class="ui-btn sm ui-btn-line" @click="edGen(e, 'IMG')" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Nochmal</button>
+                                <button type="button" class="ui-btn sm ui-btn-line" @click="edGen(e, 'IMG')" :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Nochmal</button>
                                 <button type="button" class="ui-btn sm ui-btn-pri" @click="edTake(e, 'IMG')">Übernehmen</button>
                               </div>
                             </div>
@@ -3278,15 +3281,16 @@
                               <span x-html="ui.ic.alert"></span>
                               <div><b>Bild konnte nicht gemalt werden</b><p x-text="edSlot(e, 'IMG').msg"></p>
                                 <details x-show="edSlot(e, 'IMG').detail"><summary>Details</summary><span x-text="edSlot(e, 'IMG').detail"></span></details>
-                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, 'IMG')" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
+                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, 'IMG')" :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
                                   <button type="button" class="ui-btn xs ui-btn-ghost" @click="edClearSlot(e, 'IMG')">Schließen</button></div>
                               </div>
                             </div>
                           </template>
+                          </div></template>
                           <template x-if="acc && !canDo('IMG')">
                             <div class="ui-errbox ui-acc-edgate" role="alert" id="acc-image-gate">
                               <span x-html="ui.ic.alert"></span><div><b>Malen geht gerade nicht</b>
-                                <p x-text="(accActive('openrouter')?'Aktives Konto „'+accActive('openrouter').name+'“ · ':'')+acc.ready.image.text"></p>
+                                <p x-text="(accActive('openrouter')?'Aktives Konto „'+accActive('openrouter').name+'“ · ':'')+accText(acc.ready.image.text)"></p>
                                 <div class="acts">
                                   <template x-if="accBest('openrouter')"><button class="ui-btn xs ui-btn-pri" @click="accSwitch(accBest('openrouter'))" :disabled="!!accBusy">
                                     <span x-html="ui.ic.swap"></span><span x-text="'Zu „'+accBest('openrouter')?.name+'“ wechseln'"></span></button></template>
@@ -3296,9 +3300,10 @@
                               </div>
                             </div>
                           </template>
+                          <template x-if="!edNum()"><div style="display:contents">
                           <div class="ui-picacts" x-show="edSlot(e, 'IMG').state !== 'cand'">
-                            <button type="button" class="ui-btn sm ui-btn-soft" @click="edGen(e, 'IMG')" :aria-describedby="!canDo('IMG')?'acc-image-gate':null"
-                                    :disabled="!canDo('IMG') || edSlot(e, 'IMG').state === 'run' || !e.word.trim()">
+                            <button type="button" class="ui-btn sm ui-btn-soft" @click="edGen(e, 'IMG')"
+                                    :aria-describedby="!canDo('IMG')?'acc-image-gate':null" :disabled="!canDo('IMG') || edSlot(e, 'IMG').state === 'run' || !e.word.trim()">
                               <span x-html="ui.ic.sparkle"></span><span x-text="e.image ? 'Neues Bild' : 'Bild malen'"></span></button>
                             <button type="button" class="ui-btn sm ui-btn-line" @click="libOpen(e, 'IMG')"><span x-html="ui.ic.folder"></span>Bibliothek</button>
                             <label class="ui-ibtn line" title="Bild hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
@@ -3307,7 +3312,7 @@
                           </div>
                           <template x-if="acc && canDo('IMG')">
                             <p class="ui-acc-ednote" :class="{warn:acc.ready.image.few}"><span x-html="ui.ic.info"></span>
-                              <span x-text="acc.ready.image.ok ? accBasis(acc.reach.items[0],false)+' · reicht für '+accCount(acc.ready.image.reach,acc.ready.image.upper,acc.ready.image.stale)+' '+accUnit('image',acc.ready.image.reach)+'.' : acc.ready.image.text"></span></p>
+                              <span x-text="accImageNote()"></span></p>
                           </template>
                           <div class="ui-pixoo" x-show="e.image">
                             <div class="ui-pixoo-screen"><img :src="e.image ? '/images/' + encodeURIComponent(e.image) : null" alt=""></div>
@@ -3318,12 +3323,10 @@
                             <textarea id="edImgIdea" class="ui-inp" rows="2" x-model="e._imageDesc" @input="edText(e, '_imageDesc')" @change="edText(e, '_imageDesc', true)" maxlength="500"
                                       :placeholder="'Was soll man sehen? Leer lassen = „' + (e.word || 'das Wort') + '“'"></textarea>
                           </div>
-                        </section>
-                        </template>
+                          </div></template>
 
                         <!-- backgrounds (a digit, FUNK-76): the digit shows on one of them; pressing again switches -->
-                        <template x-if="edNum()">
-                        <section class="ui-card ui-pic" aria-label="Hintergründe">
+                          <template x-if="edNum()"><div style="display:contents">
                           <div class="ui-bgs-h"><h3>Hintergründe</h3><span class="ui-faint num" style="font-size:12.5px" x-text="edBgSummary()"></span></div>
                           <p class="ui-faint ui-bgs-note">Beim Drücken erscheint die Ziffer auf einem aktiven Hintergrund. Nochmal drücken wechselt ihn.</p>
                           <div class="ui-bggrid">
@@ -3350,7 +3353,7 @@
                                 </div>
                               </div>
                             </template>
-                            <button type="button" class="ui-bg add" @click="edGen(e, 'BG')" :disabled="!canDo('BG') || edSlot(e, 'BG').state === 'run' || !edBgSubject(e)"
+                            <button type="button" class="ui-bg add" @click="edGen(e, 'BG')" :aria-describedby="!canDo('BG')?'acc-image-gate':null" :disabled="!canDo('BG') || edSlot(e, 'BG').state === 'run' || !edBgSubject(e)"
                                     :title="edBgSubject(e) ? 'Einen neuen Hintergrund mit KI malen' : 'Trag zuerst unten ein Bild-Motiv ein'">
                               <span x-html="ui.ic.sparkle" aria-hidden="true"></span><span>KI-Hintergrund</span>
                             </button>
@@ -3360,7 +3363,7 @@
                               <span x-html="ui.ic.alert"></span>
                               <div><b>Hintergrund konnte nicht gemalt werden</b><p x-text="edSlot(e, 'BG').msg"></p>
                                 <details x-show="edSlot(e, 'BG').detail"><summary>Details</summary><span x-text="edSlot(e, 'BG').detail"></span></details>
-                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, 'BG')" :disabled="!canDo('BG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
+                                <div class="acts"><button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, 'BG')" :aria-describedby="!canDo('BG')?'acc-image-gate':null" :disabled="!canDo('BG')"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
                                   <button type="button" class="ui-btn xs ui-btn-ghost" @click="edClearSlot(e, 'BG')">Schließen</button></div>
                               </div>
                             </div>
@@ -3375,8 +3378,8 @@
                             <input id="edBgIdea" class="ui-inp" x-model="e._imageDesc" @input="edText(e, '_imageDesc')" @change="edText(e, '_imageDesc', true)" maxlength="500" placeholder="z. B. apples">
                             <span class="ui-faint" style="font-size:12px" x-text="'Die KI malt davon so viele, wie die Ziffer sagt' + (ed.L === '0' ? ' (bei 0: keine).' : ': ' + ed.L + '.')"></span>
                           </div>
+                          </div></template>
                         </section>
-                        </template>
 
                         <!-- sound -->
                         <div style="min-width:0">
@@ -3438,14 +3441,14 @@
                                 </template>
                                 <!-- nothing yet -->
                                 <template x-if="cfg.enabled && acc">
-                                  <p class="ui-acc-ednote" :class="{warn:!canDo(k)}"><span x-html="canDo(k)?ui.ic.info:ui.ic.alert"></span><span x-text="accTrackNote(k)"></span>
+                                  <p class="ui-acc-ednote" :id="'acc-track-'+k" :class="{warn:!canDo(k)}"><span x-html="canDo(k)?ui.ic.info:ui.ic.alert"></span><span x-text="accTrackNote(k)"></span>
                                     <button class="ui-link" x-show="!canDo(k)" @click="closeEditor(); go('ailog')">KI &amp; Dienste</button></p>
                                 </template>
                                 <template x-if="cfg.enabled && !e.tracks[k].file && !['run', 'err'].includes(edSlot(e, k).state)">
                                   <div class="ui-empty-slot">
                                     <span x-html="kindIcon(k)"></span>
                                     <span style="flex:1;min-width:140px" x-text="k === 'FX' ? 'Noch kein Geräusch.' : k === 'DE' ? 'Noch keine Stimme: dein Kind hört nur das Geräusch.' : 'Noch keine englische Stimme.'"></span>
-                                    <button type="button" class="ui-btn xs ui-btn-pri" @click="edGen(e, k)" :disabled="!e.word.trim() || !canDo(k)"><span x-html="ui.ic.sparkle"></span>Erzeugen</button>
+                                    <button type="button" class="ui-btn xs ui-btn-pri" @click="edGen(e, k)" :aria-describedby="!canDo(k)?'acc-track-'+k:null" :disabled="!e.word.trim() || !canDo(k)"><span x-html="ui.ic.sparkle"></span>Erzeugen</button>
                                     <button type="button" class="ui-btn xs ui-btn-ghost" @click="libOpen(e, k)">Bibliothek</button>
                                     <label class="ui-ibtn sm" title="Eigene Aufnahme hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
                                       <input type="file" class="ui-sr" :accept="soundAccept" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
@@ -3474,7 +3477,7 @@
                                     <div class="ui-slot-acts">
                                       <span class="ui-faint" style="font-size:12px">Hör dir beide an.</span><span class="ui-sp"></span>
                                       <button type="button" class="ui-btn xs ui-btn-ghost" @click="edDiscard(e, k)">Verwerfen</button>
-                                      <button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, k)" :disabled="!canDo(k)"><span x-html="ui.ic.retry"></span>Nochmal</button>
+                                      <button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, k)" :aria-describedby="!canDo(k)?'acc-track-'+k:null" :disabled="!canDo(k)"><span x-html="ui.ic.retry"></span>Nochmal</button>
                                       <button type="button" class="ui-btn xs ui-btn-pri" @click="edTake(e, k)">Neue übernehmen</button>
                                     </div>
                                   </div>
@@ -3488,7 +3491,7 @@
                                       <p x-text="edSlot(e, k).msg"></p>
                                       <details x-show="edSlot(e, k).detail"><summary>Details</summary><span x-text="edSlot(e, k).detail"></span></details>
                                       <div class="acts">
-                                        <button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, k)" :disabled="!canDo(k)"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
+                                        <button type="button" class="ui-btn xs ui-btn-line" @click="edGen(e, k)" :aria-describedby="!canDo(k)?'acc-track-'+k:null" :disabled="!canDo(k)"><span x-html="ui.ic.retry"></span>Erneut versuchen</button>
                                         <button type="button" class="ui-btn xs ui-btn-ghost" @click="closeEditor(); go('ailog')">KI &amp; Dienste prüfen</button>
                                         <button type="button" class="ui-btn xs ui-btn-ghost" @click="edClearSlot(e, k)">Schließen</button>
                                       </div>
@@ -3498,7 +3501,7 @@
 
                                 <div class="ui-slot-acts" x-show="e.tracks[k].file && !['run', 'cand'].includes(edSlot(e, k).state)">
                                   <span class="ui-fname" x-text="e.tracks[k].file"></span><span class="ui-sp"></span>
-                                  <button type="button" class="ui-btn xs ui-btn-soft" @click="edGen(e, k)" :disabled="!e.word.trim() || !canDo(k)"><span x-html="ui.ic.sparkle"></span>Neu erzeugen</button>
+                                  <button type="button" class="ui-btn xs ui-btn-soft" @click="edGen(e, k)" :aria-describedby="!canDo(k)?'acc-track-'+k:null" :disabled="!e.word.trim() || !canDo(k)"><span x-html="ui.ic.sparkle"></span>Neu erzeugen</button>
                                   <button type="button" class="ui-btn xs ui-btn-ghost" @click="libOpen(e, k)"><span x-html="ui.ic.folder"></span>Bibliothek</button>
                                   <label class="ui-ibtn sm" title="Datei hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
                                     <input type="file" class="ui-sr" :accept="soundAccept" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
@@ -3568,7 +3571,7 @@
             <dl class="ui-acc-facts"><template x-for="g in accMeters(accSheet.saved)" :key="g.title">
               <div><dt x-text="g.title"></dt><dd x-text="g.value+' '+g.unit"></dd></div>
             </template></dl>
-            <p x-text="accSheet.saved.health.text"></p>
+            <p x-text="accText(accSheet.saved.health.text)"></p>
             <p x-text="accActive(accSheet.p)?.id===accSheet.saved.id?'Dieses Konto ist aktiv.':''"></p>
             <p x-text="Object.entries(accSheet.saved.ready).map(([k,d])=>accCount(d.reach,d.upper,d.stale)+' '+accUnit(k,d.reach)).join(' · ')"></p>
             <button type="button" class="ui-link" x-show="accSheet.p==='openrouter' && !accSheet.management && !accSheet.saved.identity.management_key" @click="accForm(accSheet.p,accSheet.saved,true)">Verwaltungsschlüssel hinzufügen</button>
@@ -4081,7 +4084,7 @@ function funkeykid() {
         image:'Bilder gesperrt.',suggest:'Vorschläge gesperrt.',translate:'Übersetzungen gesperrt.',
         tts:'Sprachausgabe gesperrt.',sfx:'Geräusche gesperrt.'}[k];
       if (d.why==='no_balance' || d.why==='minimum') return {
-        image:'Für ein Bild ist mindestens 1 USD nötig.',suggest:'Kein Guthaben für Vorschläge.',
+        image:'Für ein Bild ist mindestens 1\u00a0USD nötig.',suggest:'Kein Guthaben für Vorschläge.',
         translate:'Kein Guthaben für Übersetzungen.'}[k];
       if (d.why==='empty') return k==='tts'?'Keine Credits für Sprache.':'Keine Credits für Geräusche.';
       if (d.reach==null) return 'Zahl der '+this.accKinds[k].plural+' unbekannt.';
@@ -4093,9 +4096,10 @@ function funkeykid() {
       const last=a.stale || (a.check_error && a.measured_at);
       return (last?'Letzter Stand'+(a.upper?' · höchstens':''):a.upper?'Höchstens':'Verfügbar')+(a.stale?' · veraltet':'');
     },
+    accText(text) { return text?.replace(/(\d) (USD|Credits?)\b/g,'$1\u00a0$2'); },
     accErrorNote(d) {
       const e=d?.last_error;
-      return e?'Letzter Fehler am '+this.accTime(e.at)+' · '+(e.kind==='key_invalid'?'Schlüssel abgelehnt.':e.text):'';
+      return e?'Letzter Fehler am '+this.accTime(e.at)+' · '+(e.kind==='key_invalid'?'Schlüssel abgelehnt.':this.accText(e.text)):'';
     },
     accUnit(k,n) { return n===1?this.accKinds[k].one:this.accKinds[k].plural; },
     accReadiness(action) {
@@ -4109,6 +4113,13 @@ function funkeykid() {
       return r[action] || r.tts;
     },
     canDo(action) { return this.accReadiness(action)?.ok!==false; },
+    accImageNote() {
+      const d=this.acc.ready.image;
+      if (!d.ok) return this.accText(d.text);
+      const n=this.accCount(d.reach,d.upper,d.stale)+' '+this.accUnit('image',d.reach);
+      return this.accBasis(this.acc.reach.items[0],false)+' · „'+this.accActive('openrouter').name+'“ reicht '+
+        (d.few?'noch für '+n+'. Danach aufladen oder das Konto wechseln.':'für '+n+'.');
+    },
     accTrackNote(k) {
       const d=this.accReadiness(k);
       if (!d) return '';
@@ -4118,7 +4129,7 @@ function funkeykid() {
     },
     accNum(n, digits=0) { return n==null?'–':n.toLocaleString('de-DE',{maximumFractionDigits:digits}); },
     usd(v) { return v==null?'–':v.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:v>0 && (v<.01 || v>=.995 && v<1)?16:2}); },
-    accCredits(n) { return this.accNum(n,1)+(n===1?' Credit':' Credits'); },
+    accCredits(n) { return this.accNum(n,1)+(n===1?'\u00a0Credit':'\u00a0Credits'); },
     accAmount(a) { return a.provider==='openrouter'?this.usd(a.spendable_usd??a.ceiling_usd):this.accNum(a.quota.remaining,1); },
     accCount(n,upper,stale=false) {
       if (n==null) return '–';
@@ -4143,7 +4154,7 @@ function funkeykid() {
       return [kind,limit,a.identity.management_key?'Verwaltungsschlüssel hinterlegt':''].filter(Boolean).join(' · ');
     },
     accSummary(a) {
-      if (a.health.tone==='err'||a.upper||a.stale||a.check_error) return a.health.text;
+      if (a.health.tone==='err'||a.upper||a.stale||a.check_error) return this.accText(a.health.text);
       return a.provider==='openrouter'?this.costUsd(a.spendable_usd)+' verfügbar · '+this.accCount(a.ready.image.reach,a.upper,a.stale)+' '+this.accUnit('image',a.ready.image.reach):
         (a.stale?'≈ ':'')+this.accCredits(a.quota.remaining)+' frei · '+this.accIdentity(a);
     },
@@ -4166,14 +4177,14 @@ function funkeykid() {
       const b=a.balance,l=a.limit,scale=Math.max(10,b.usd||0,l.usd||0), known=!a.upper && l.remaining!=null && b.usd!=null;
       return [
         {title:'Kontoguthaben',width:width(b.usd,scale),tone:b.usd===0?'empty':b.usd!=null && b.usd<1?'warn':'',counts:known && b.usd===a.spendable_usd,
-          value:b.usd==null?'unbekannt':this.usd(b.usd),unit:b.usd==null?'':'USD',note:b.usd==null?b.warning||'': 'aufgeladen '+this.costUsd(b.purchased)+' · verbraucht '+this.costUsd(b.used)},
+          value:b.usd==null?'unbekannt':this.costUsd(b.usd),unit:'',note:b.usd==null?b.warning||'': 'aufgeladen '+this.costUsd(b.purchased)+' · verbraucht '+this.costUsd(b.used)},
         {title:'Schlüssel-Limit',width:width(l.remaining,scale),tone:l.remaining===0?'empty':'',counts:known && l.remaining<b.usd && l.remaining===a.spendable_usd,
-          value:l.state==='unlimited'?'unbegrenzt':l.remaining==null?'unbekannt':this.usd(l.remaining),
-          unit:l.usd==null?(l.remaining!=null && l.state!=='unlimited'?'USD frei':''):'von '+this.usd(l.usd)+' USD frei',note:({monthly:'pro Monat',daily:'pro Tag',weekly:'pro Woche'})[l.reset]||''}
+          value:l.state==='unlimited'?'unbegrenzt':l.remaining==null?'unbekannt':this.costUsd(l.remaining),
+          unit:l.usd==null?(l.remaining!=null && l.state!=='unlimited'?'frei':''):'von '+this.costUsd(l.usd)+' frei',note:({monthly:'pro Monat',daily:'pro Tag',weekly:'pro Woche'})[l.reset]||''}
       ];
     },
     accBasis(i,full) {
-      const k=this.accKinds[i.kind], unit=['tts','sfx'].includes(i.kind)?(i.unit===1?' Credit':' Credits'):' USD';
+      const k=this.accKinds[i.kind], unit=['tts','sfx'].includes(i.kind)?(i.unit===1?'\u00a0Credit':'\u00a0Credits'):'\u00a0USD';
       const price=this.accNum(i.unit,k.digits)+unit+' pro '+k.one;
       if (i.basis==='list') return price+' · Listenpreis, geschätzt'+(i.sample?' ('+i.sample+' von 3 Messungen)':'');
       return 'Ø '+price+' aus '+this.accNum(i.sample)+' '+(i.sample===1?k.one:k.sample)+(full && i.sample<5?' · grob':'');
@@ -4271,7 +4282,7 @@ function funkeykid() {
       const rev=expected ?? this.acc.rev;
       if (rev!==this.acc.rev) return;
       const confirm_unready=a.health.tone==='err';
-      if (confirm_unready && !await this.ask({title:'Trotzdem zu „'+a.name+'“ wechseln?',text:a.health.text,ok:'Trotzdem wechseln'})) return;
+      if (confirm_unready && !await this.ask({title:'Trotzdem zu „'+a.name+'“ wechseln?',text:this.accText(a.health.text),ok:'Trotzdem wechseln'})) return;
       const r=await this.accWrite('/'+a.id+'/activate',{confirm_unready},'POST',true,rev);
       if (!r.ok) {
         if (r.d.error_code==='needs_confirm' && !confirm_unready) {
@@ -7410,7 +7421,8 @@ function funkeykid() {
     },
     async voiceTest(code, v) {
       const key = v ? code + ':' + v.voice_id : code;    // per language: one voice sounds different in German and English
-      if (this.vtestBusy(key)) return;
+      if (this.vtestBusy(key) || (v && !this.vpContains(v))) return;
+      const expected = this.vpExpected();
       const tok = ++this._vpTok;                // a newer audition or closing the picker wins over this one
       const l0 = this._vlang(code), have = this.vtest[key];
       if (have && have.url && l0 && !this._voicePending && have.lang === code && have.model === l0.model && have.voice === (v ? v.voice_id : l0.voice_id)) {
@@ -7422,13 +7434,20 @@ function funkeykid() {
       // after any voice or model change still being saved, with the model the server confirmed: the parent
       // hears exactly what new voices will sound like (FUNK-85 review)
       await this._voiceSerial(async () => {
-        if (tok !== this._vpTok) return;        // superseded while waiting (picker closed, another audition): not paid
+        if (tok !== this._vpTok || (v && !this.vpContains(v))) return;  // superseded while waiting (picker closed, another audition): not paid
         const l = this._vlang(code);
-        const body = { lang: code };            // always the voice this page shows: never another page's choice
+        const body = { lang: code, ...expected }; // always the voice this page shows: never another page's choice
         if (l) { body.model = l.model; body.voice_id = l.voice_id; body.voice_name = l.voice_name; }
         if (v) { body.voice_id = v.voice_id; body.voice_name = v.name; }
         const r = await this._call('/api/voices/test', { method: 'POST', json: body }, { ms: 60000, ok: x => typeof x.url === 'string' && !!x.url });
-        if (r.ok) d = r.d; else failed = r.error;
+        if (r.ok) d = r.d;
+        else {
+          failed = r.error;
+          if (r.d?.error_code === 'voice_binding') {
+            if (this.vp) await this.vpReconcile(this.vp, this.vp.seq);
+            else await this.loadAccounts();
+          }
+        }
       });
       if (failed) {
         this.vtest = { ...this.vtest, [key]: { busy: false } };
@@ -8421,7 +8440,7 @@ function funkeykid() {
         return false;
       }
     },
-    costUsd(v) { return typeof v === 'number' ? this.usd(v)+' USD' : '–'; },
+    costUsd(v) { return typeof v === 'number' ? this.usd(v)+'\u00a0USD' : '–'; },
     // FUNK-97: a period before counting began is "nicht erfasst", never $0
     costCov(k) { return (this.costs && this.costs.coverage && this.costs.coverage[k]) || 'full'; },
     costCell(k, text) { return this.costCov(k) === 'none' ? '–' : text; },

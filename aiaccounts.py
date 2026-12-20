@@ -71,34 +71,79 @@ def _empty():
     return {"version": 1, "rev": 0, "kid": None, "active": dict.fromkeys(HOST), "accounts": [], "audit": []}
 
 
-def _validate(doc, cipher):
-    if (doc["version"] != 1 or type(doc["rev"]) is not int or doc["rev"] < 0
-            or not isinstance(doc["accounts"], list) or not isinstance(doc["audit"], list)
-            or not isinstance(doc["active"], dict) or set(doc["active"]) != set(HOST)
-            or doc["kid"] is not None and not isinstance(doc["kid"], str)):
-        raise ValueError
-    seen = set()
-    for a in doc["accounts"]:
-        provider, ident = a["provider"], a["id"]
-        if (provider not in HOST or not isinstance(ident, str) or not ident or ident in seen
-                or not isinstance(a["name"], str) or type(a["created_at"]) is not int
-                or a["deleted_at"] is not None and type(a["deleted_at"]) is not int):
+# Drop the entire field, including any suffix following a masked prefix. The same
+# prefixes cover full keys, short previews and either spelling of the ellipsis.
+_CREDENTIAL = re.compile(r"sk-or-v1-|sk_|xi-|xi_api_key_preview|\bBearer\s+\S+", re.I)
+
+
+def sensitive(text, secrets=()):
+    return bool(_CREDENTIAL.search(text)) or any(key and key in text for key in secrets)
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
             raise ValueError
-        seen.add(ident)
+        result[key] = value
+    return result
+
+
+def _timestamp(value):
+    return type(value) is int and value >= 0
+
+
+def _id(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{32}", value)
+
+
+def _validate(doc, cipher):
+    if (not isinstance(doc, dict) or doc.keys() != _empty().keys()
+            or type(doc["version"]) is not int or doc["version"] != 1
+            or type(doc["rev"]) is not int or doc["rev"] < 0
+            or not isinstance(doc["accounts"], list) or not isinstance(doc["audit"], list)
+            or len(doc["audit"]) != min(doc["rev"], 200)
+            or not isinstance(doc["active"], dict) or set(doc["active"]) != set(HOST)
+            or doc["kid"] is not None and not _id(doc["kid"])):
+        raise ValueError
+    seen = {}
+    common = {"provider", "id", "source", "name", "created_at", "deleted_at"}
+    for a in doc["accounts"]:
+        provider, ident, deleted = a["provider"], a["id"], a["deleted_at"]
+        if (provider not in HOST or ident in seen or not isinstance(a["name"], str)
+                or not a["name"].strip() or not _timestamp(a["created_at"])
+                or deleted is not None and (not _timestamp(deleted) or deleted < a["created_at"])):
+            raise ValueError
+        seen[ident] = a
         if a["source"] == "env":
-            if a["env_var"] != HOST[provider][0] or ident != "env-" + provider:
+            if (set(a) != common | {"env_var"} or a["env_var"] != HOST[provider][0]
+                    or ident != "env-" + provider or deleted is not None):
                 raise ValueError
-        elif a["source"] == "vault" and doc["kid"]:
+        elif a["source"] == "vault" and doc["kid"] and _id(ident):
+            fields = common | {"ciphertext", "nonce"}
             _unseal(cipher, a)
-            if "mgmt_ciphertext" in a or "mgmt_nonce" in a:
-                if provider != "openrouter":
-                    raise ValueError
+            if provider == "openrouter" and "mgmt_ciphertext" in a:
+                fields.update(("mgmt_ciphertext", "mgmt_nonce"))
                 _unseal(cipher, a, "mgmt_")
+            if set(a) != fields:
+                raise ValueError
         else:
             raise ValueError
     for provider, ident in doc["active"].items():
-        if ident is not None and not any(a["id"] == ident and a["provider"] == provider
-                                         and a["deleted_at"] is None for a in doc["accounts"]):
+        if ident is not None and (seen[ident]["provider"] != provider or seen[ident]["deleted_at"] is not None):
+            raise ValueError
+    for row in doc["audit"]:
+        if (not isinstance(row, dict) or set(row) != {"event", "id", "at"} or not _timestamp(row["at"])):
+            raise ValueError
+        event, ident = row["event"], row["id"]
+        # A purged account can still have events in the last 200 changes.
+        if event in ("initialize", "purge"):
+            if ident is not None:
+                raise ValueError
+        elif event in ("add", "delete", "activate", "rename"):
+            if not _id(ident) and not (event in ("activate", "rename") and ident in seen):
+                raise ValueError
+        else:
             raise ValueError
 
 
@@ -188,10 +233,13 @@ class Accounts:
         keys = _derive(self._env.get("FUNKEYKID_VAULT_KEY"))
         if self.path.exists():
             self.path.chmod(0o600)
-            doc = json.loads(self.path.read_bytes())
+            doc = json.loads(self.path.read_bytes(), object_pairs_hook=_unique_object)
             if keys and doc["kid"] not in (None, keys[2]):
                 keys = None
             _validate(doc, keys[0] if keys else None)
+            credentials = self._credentials(doc, keys)
+            for account in doc["accounts"]:
+                self._validate_name(account["name"], credentials)
         elif any(folder.glob(self.path.name + ".corrupt-*")):
             log.warning("AI vault awaiting recovery, locked.")
             return
@@ -219,10 +267,10 @@ class Accounts:
                    kid=self._keys[2] if self._keys else None, audit=audit[-200:])
         payload = json.dumps(doc, ensure_ascii=False).encode()
         try:
-            atomicwrite.replace(self.path, payload, mode=0o600)
+            atomicwrite.replace(self.path, payload, mode=0o600, require_atomic=True)
         except OSError:
             # Directory fsync may have failed after the rename.
-            if self.path.read_bytes() == payload:
+            if self.path.exists() and self.path.read_bytes() == payload:
                 self._doc = doc
             raise
         self._doc = doc
@@ -233,15 +281,40 @@ class Accounts:
         if self._keys:
             return _unseal(self._keys[0], account)
 
+    def _credentials(self, doc, keys):
+        values = [self._env.get(var) for var, _ in HOST.values()]
+        if keys:
+            for a in doc["accounts"]:
+                if a["source"] == "vault":
+                    values.append(_unseal(keys[0], a))
+                    if "mgmt_ciphertext" in a:
+                        values.append(_unseal(keys[0], a, "mgmt_"))
+        return [v for v in values if v]
+
+    def _validate_name(self, name, credentials):
+        if (not isinstance(name, str) or not name.strip() or sensitive(name, credentials)
+                or self._env.get("FUNKEYKID_VAULT_KEY") and self._env["FUNKEYKID_VAULT_KEY"] in name):
+            raise ValueError
+        name.encode("utf-8")
+
+    def rename(self, ident, name):
+        with self._lock:
+            if self.locked:
+                raise PermissionError
+            target = self._find(ident)
+            self._validate_name(name, self._credentials(self._doc, self._keys))
+            accounts = [dict(a, name=name) if a is target else a for a in self._doc["accounts"]]
+            self._save(accounts, self._doc["active"], "rename", ident)
+
     def add(self, provider, name, key, management_key=None):
         with self._lock:
             if self.locked:
                 raise PermissionError
-            if (provider not in HOST or not isinstance(name, str) or not name.strip()
+            if (provider not in HOST
                     or management_key is not None and provider != "openrouter"):
                 raise ValueError
             supplied = [key] if management_key is None else [key, management_key]
-            if any(not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value) or value in name
+            if any(not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value)
                    for value in supplied):
                 raise ValueError
 
@@ -249,15 +322,17 @@ class Accounts:
                 return hmac.digest(self._keys[1], value.encode(), hashlib.sha256)
 
             # Host keys can change. Compare live fingerprints without storing them.
-            wanted = {fingerprint(value) for value in supplied}
-            if len(wanted) != len(supplied):
+            existing = self._credentials(self._doc, self._keys)
+            self._validate_name(name, existing + supplied)
+            fingerprints = [fingerprint(value) for value in existing]
+            duplicate = False
+            for value in supplied:
+                wanted = fingerprint(value)
+                for other in fingerprints:
+                    duplicate |= hmac.compare_digest(wanted, other)
+                fingerprints.append(wanted)
+            if duplicate:
                 raise ValueError("duplicate key")
-            for a in self._doc["accounts"]:
-                existing = [self._key(a)]
-                if "mgmt_ciphertext" in a:
-                    existing.append(_unseal(self._keys[0], a, "mgmt_"))
-                if any(value and fingerprint(value) in wanted for value in existing):
-                    raise ValueError("duplicate key")
             account = dict(id=uuid.uuid4().hex, provider=provider, name=name, source="vault",
                            created_at=int(time.time()), deleted_at=None)
             account.update(_seal(self._keys[0], account, key))

@@ -27,10 +27,13 @@ def tmp_prefix(path):
     return "." + os.path.basename(path) + "."
 
 
-def replace(path, payload, in_place=False, *, mode=None):
+def replace(path, payload, in_place=False, *, mode=None, require_atomic=False):
     """Write bytes and return (strategy, fallback error or None).
     An explicit mode applies from creation and overrides inherited permissions.
+    With require_atomic a failed rename never opens the destination for writing.
     """
+    if in_place and require_atomic:
+        raise ValueError("in-place writing is not atomic")
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
     why = None
@@ -49,7 +52,7 @@ def replace(path, payload, in_place=False, *, mode=None):
             os.replace(tmp, path)
         except OSError as e:
             _remove(tmp)
-            if e.errno not in (errno.EBUSY, errno.EXDEV):
+            if require_atomic or e.errno not in (errno.EBUSY, errno.EXDEV):
                 raise
             why = e
         else:

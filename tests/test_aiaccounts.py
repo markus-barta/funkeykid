@@ -46,7 +46,9 @@ def test_host_only_then_unlock(tmp_path):
     assert read(store)["rev"] == 2 and read(store)["kid"] and not store.locked
     assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     assert stat.S_IMODE(store.path.parent.stat().st_mode) == 0o700
-    assert read(start(tmp_path)) == read(store)
+    before, rev = store.path.read_bytes(), read(store)["rev"]
+    restarted = start(tmp_path)
+    assert restarted.path.read_bytes() == before and read(restarted)["rev"] == rev
 
 
 @pytest.mark.parametrize("wrong", [None, "bad!", "MTIz", base64.b64encode(b"x" * 32).decode()])
@@ -124,7 +126,8 @@ def test_delete_purge_audit_and_revisions(tmp_path, monkeypatch):
     now += 1
     store = start(tmp_path)
     assert len(read(store)["accounts"]) == 2 and read(store)["rev"] == 5
-    store._doc["audit"] = [{"event": "old"}] * 200
+    store._doc["audit"] = [dict(event="initialize", at=now, id=None)] * 200
+    store._doc["rev"] = 200
     store.add("openrouter", "Test", SECRET)
     doc = read(store)
     assert len(doc["audit"]) == 200 and doc["audit"][-1]["event"] == "add"
@@ -144,3 +147,97 @@ def test_write_failure_before_and_after_replace(tmp_path, monkeypatch):
         with pytest.raises(OSError):
             store.add("openrouter", "Test", SECRET)
         assert store._doc == read(store)
+
+
+@pytest.mark.parametrize("damage", ["version", "audit", "event", "timestamp", "deleted", "duplicate", "nested",
+                                    "source", "kid", "active", "name", "extra", "mgmt", "date"])
+def test_invalid_schema_quarantined_before_host_import(tmp_path, damage):
+    store = start(tmp_path, host={})
+    store.add("elevenlabs", "Voice", SECRET)
+    doc = read(store)
+    a = doc["accounts"][0]
+    if damage == "version":
+        doc["version"] = True
+    elif damage == "audit":
+        doc["audit"][0] = None
+    elif damage == "event":
+        doc["audit"][0]["event"] = "unknown"
+    elif damage == "timestamp":
+        doc["audit"][0]["at"] = False
+    elif damage == "deleted":
+        doc["accounts"].append(dict(id="env-elevenlabs", provider="elevenlabs", name="Host", source="env",
+                                    env_var="ELEVENLABS_API_KEY", created_at=1, deleted_at=2))
+    elif damage == "source":
+        a["env_var"] = "ELEVENLABS_API_KEY"
+    elif damage == "kid":
+        doc["kid"] = "bad-id"
+    elif damage == "active":
+        doc["active"]["openrouter"] = a["id"]
+    elif damage == "name":
+        a["name"] = "sk-or-v1-abc...xyz"
+    elif damage == "extra":
+        doc["extra"] = True
+    elif damage == "mgmt":
+        a["mgmt_nonce"] = a["nonce"]
+    elif damage == "date":
+        a["deleted_at"] = 1
+    raw = json.dumps(doc)
+    if damage == "duplicate":
+        raw = raw[:-1] + ', "accounts":[]}'
+    elif damage == "nested":
+        raw = raw.replace('"name":', '"name":"first", "name":')
+    store.path.write_text(raw)
+    assert start(tmp_path).locked and not store.path.exists()
+    saved, = store.path.parent.glob("*.corrupt-*")
+    assert saved.read_bytes() == raw.encode()
+
+
+def test_add_and_rename_never_store_known_credentials(tmp_path):
+    store = start(tmp_path, host={"OPENROUTER_API_KEY": "opaque-host"})
+    ident = store.add("openrouter", "Router", "opaque-key", "opaque-mgmt")
+    before = store.path.read_bytes()
+    for secret in ("opaque-key", "opaque-host", "opaque-mgmt", MASTER, "sk_abc…xyz", "sk-or-v1-a...b", "xi-a...x"):
+        with pytest.raises(ValueError):
+            store.add("openrouter", "My " + secret, "another")
+        with pytest.raises(ValueError):
+            store.rename(ident, "My " + secret)
+        assert store.path.read_bytes() == before
+    store.rename(ident, "Renamed")
+    assert start(tmp_path)._find(ident)["name"] == "Renamed"
+
+
+def test_duplicate_comparisons_cover_all_credentials(tmp_path, monkeypatch):
+    store = start(tmp_path)
+    store.add("openrouter", "Router", SECRET, MGMT)
+    compare = ai.hmac.compare_digest
+    calls = []
+    monkeypatch.setattr(ai.hmac, "compare_digest", lambda a, b: calls.append((len(a), len(b))) or compare(a, b))
+    for value in (*HOST.values(), SECRET, MGMT):
+        calls.clear()
+        with pytest.raises(ValueError, match="duplicate"):
+            store.add("openrouter", "Second", value, "extra")
+        assert calls == [(32, 32)] * 9
+
+
+def test_busy_vault_never_truncates_even_if_next_write_fails(tmp_path, monkeypatch):
+    import errno
+    store = start(tmp_path)
+    before = store.path.read_bytes()
+    original = ai.os.replace
+
+    def busy(*args):
+        raise OSError(errno.EBUSY, "busy")
+
+    def full(*args):
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(ai.os, "replace", busy)
+    with pytest.raises(OSError) as exc:
+        store.add("openrouter", "Router", SECRET)
+    assert exc.value.errno == errno.EBUSY
+    monkeypatch.setattr(ai.os, "replace", original)
+    monkeypatch.setattr(ai.os, "fsync", full)
+    with pytest.raises(OSError) as exc:
+        store.add("openrouter", "Router", SECRET)
+    assert exc.value.errno == errno.ENOSPC
+    assert store.path.read_bytes() == before and store._doc == read(store)

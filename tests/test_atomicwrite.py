@@ -123,7 +123,32 @@ def test_private_mode_applies_from_creation_even_over_a_public_file(target, monk
 
     monkeypatch.setattr(aw.os, "open", observe)
     for in_place in (False, True):
-        os.chmod(target, 0o644)
+        if in_place:
+            os.unlink(target)     # exercise creation, not the mode of a pre-existing inode
+        else:
+            os.chmod(target, 0o644)
         aw.replace(target, b"private", in_place, mode=0o600)
         assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
-    assert created[0] == 0o600
+    assert created == [0o600, 0o600]
+
+
+def test_required_rename_does_not_attempt_failing_fallback(target, monkeypatch):
+    before = open(target, "rb").read()
+    attempts = []
+
+    def busy(*args):
+        raise OSError(errno.EBUSY, "busy")
+
+    def failing_open(*args, **kwargs):
+        attempts.append(args)
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(aw.os, "replace", busy)
+    monkeypatch.setattr(aw, "open", failing_open, raising=False)
+    with pytest.raises(OSError) as exc:
+        aw.replace(target, b"private", require_atomic=True, mode=0o600)
+    assert exc.value.errno == errno.EBUSY and not attempts
+    with pytest.raises(OSError) as exc:
+        aw.replace(target, b"settings")
+    assert exc.value.errno == errno.ENOSPC and len(attempts) == 1
+    assert open(target, "rb").read() == before and not _leftovers(target)

@@ -872,20 +872,50 @@ def test_bad_generation_envelope_is_charged_once_and_never_retried(accounts, tmp
     assert server.ai_log[-1]["cost_usd"] == .012 and server.ai_log[-1]["error_kind"] == "invalid_response"
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("unlimited", [False, True])
+def test_openrouter_week_crosses_month_boundary(accounts, monkeypatch, legacy, unlimited):
+    # Tue 2026-12-01 includes Monday's spend in this week alone.
+    data = {"usage": 10, "usage_daily": 1, "usage_weekly": 3, "usage_monthly": 1,
+            "byok_usage_weekly": 4, "byok_usage_monthly": 0,
+            "limit": None if unlimited else 100, "limit_reset": None if unlimited else "monthly",
+            "limit_remaining": None if unlimited else 99}
+    paths = []
+
+    def fake(_transfer, req, timeout):
+        if not req.full_url.endswith("/key"):
+            return response({"character_count": 1, "character_limit": 5})
+        paths.append(req.selector)
+        if legacy and len(paths) == 1:
+            raise rejected(404)
+        return response({"data": data})
+
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
+    result = json.loads(asyncio.run(server.api_integrations_status(None)).body)["openrouter"]
+    assert paths == ["/api/v1/key"] + (["/api/v1/auth/key"] if legacy else [])
+    assert result["status"] == "ok" and (result["week"], result["month"]) == (3, 1)
+    assert result["credits_remaining"] == data["limit_remaining"]
+    assert result["credits_used"] == (None if unlimited else 1)
+
+
+def test_openrouter_displays_reported_balance_even_when_byok_disagrees(accounts, monkeypatch):
+    state = accounts.openrouter_auth().state
+    state.denied(402)
+    data = {"usage": 100, "usage_monthly": 10, "byok_usage": 150, "byok_usage_monthly": 90,
+            "include_byok_in_limit": True, "limit": 100, "limit_reset": "monthly", "limit_remaining": 99}
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout:
+                        response({"data": data} if req.full_url.endswith("/key") else
+                                 {"character_count": 1, "character_limit": 5}))
+    result = json.loads(asyncio.run(server.api_integrations_status(None)).body)["openrouter"]
+    assert state.health == result["status"] == "ok"
+    assert result["credits_used"] == 1 and state.balance == result["credits_remaining"] == 99
+
+
 @pytest.mark.parametrize("data", [
-    {"usage": 100, "usage_weekly": 1, "usage_monthly": 3, "limit": 100, "limit_reset": "daily", "limit_remaining": 50},
-    {"usage": 1, "byok_usage_weekly": 99, "include_byok_in_limit": True, "limit": 100, "limit_remaining": 99},
-    {"usage": 10, "usage_weekly": 3, "usage_monthly": 1},
-    {"usage": 10, "byok_usage_weekly": 3, "byok_usage_monthly": 1},
-    {"usage": 10, "byok_usage_daily": 3, "byok_usage": 1},
-    {"usage": 10, "usage_daily": 3, "usage_monthly": 1},
-    {"usage": "bad", "limit": 100}, {"limit_remaining": 20}, {"usage": -1},
-    {"usage": False, "limit": 10, "limit_remaining": 2}, {"usage": 2, "limit_remaining": 1},
-    {"usage": 2, "limit": 10, "limit_remaining": 9}, {"usage": 2, "limit": 10, "limit_remaining": -1},
-    {"usage": 2, "limit": 10, "limit_remaining": 11}, {"usage": 2, "limit": -2},
-    {"usage": 2, "limit": 10, "limit_reset": "daily"}, {"usage": 1, "usage_daily": 2},
-    {"usage": 1, "usage_weekly": True}, {"usage": 1, "limit_reset": "hourly"},
-    {"usage": 1, "byok_usage": float("inf")}, {"usage": 0, "include_byok_in_limit": 1},
+    {"usage": "bad", "limit": 100}, {"usage": -1}, {"usage": False}, {"usage": None},
+    {"limit_remaining": -1}, {"limit": 10, "limit_remaining": 10.001}, {"limit": -2},
+    {"usage_weekly": True}, {"limit_reset": "hourly"}, {"byok_usage": float("inf")},
+    {"total_credits": "bad"}, {"total_usage": float("nan")},
 ])
 def test_bad_accounting_never_restores_health(accounts, monkeypatch, data):
     state = accounts.openrouter_auth().state
@@ -899,7 +929,7 @@ def test_bad_accounting_never_restores_health(accounts, monkeypatch, data):
 
 
 @pytest.mark.parametrize("router,voice", [
-    ({"data": None}, {"error": {"message": EL}}), ({"data": {}}, {}),
+    ({"data": None}, {"error": {"message": EL}}), ({"data": []}, {}),
     ({"error": {}, "data": {"usage": 3}}, {"error": {}, "character_count": 1, "character_limit": 3}),
     ({"data": {"error": {}, "usage": 3}}, {"character_count": 10}),
 ])

@@ -8053,65 +8053,41 @@ def _num(v):
     return float(v) if type(v) in (int, float) and math.isfinite(v) else None
 
 
-def _openrouter_view(data):
-    """OpenRouter's GET /api/v1/key data as the KI page shows it (FUNK-90). usage is the key's ALL-TIME spend;
-    a limit applies per limit_reset period (daily/weekly/monthly, UTC; weekly = Monday–Sunday) or for ever (null),
-    and limit_remaining belongs to that period. So what is used is limit - limit_remaining (OpenRouter's own count,
-    BYOK included when it counts), else usage_<period> plus byok_usage_<period> if include_byok_in_limit; never the
-    all-time usage against a period limit, which once showed "$622.96 verwendet von $100.00"."""
+def _validate_openrouter_accounting(data):
+    # /key and /credits are display data. Leave gaps unknown and never reconcile periods or BYOK.
     _provider_object(data)
-    reset = data.get("limit_reset")
-    byok = data.get("include_byok_in_limit", False)
-    periods = ("daily", "weekly", "monthly")
-    if reset not in (None, *periods) or type(byok) is not bool or "usage" not in data:
+    if data.get("limit_reset") not in (None, "daily", "weekly", "monthly"):
         raise ValueError
+    for field in ("usage", "usage_daily", "usage_weekly", "usage_monthly",
+                  "byok_usage", "byok_usage_daily", "byok_usage_weekly", "byok_usage_monthly",
+                  "total_credits", "total_usage"):
+        if field in data and _cost_num(data[field]) is None:
+            raise ValueError
     for field in ("limit", "limit_remaining"):
         if data.get(field) is not None and _cost_num(data[field]) is None:
             raise ValueError
-    for prefix in ("usage", "byok_usage"):
-        previous = 0
-        for suffix in ("_daily", "_weekly", "_monthly", ""):
-            key = prefix + suffix
-            if key in data:
-                amount = _cost_num(data[key])
-                if amount is None or amount < previous:
-                    raise ValueError
-                previous = amount
-
-    usage, limit, remaining = data["usage"], data.get("limit"), data.get("limit_remaining")
-    r4 = lambda v: round(v, 4) if v is not None else None
-    view = {"status": "ok", "credits_total": r4(usage),
-            "today": r4(data.get("usage_daily")), "week": r4(data.get("usage_weekly")),
-            "month": r4(data.get("usage_monthly")), "limit_reset": reset,
-            "credits_limit": None, "credits_remaining": None, "credits_used": r4(usage)}
-    if limit is None:
-        if remaining is not None or reset is not None:
-            raise ValueError
-        return view
-
-    # Require the actual counters for the billed period. Other periods
-    # cannot substitute for them, even when a remaining balance is present.
-    suffix = "_" + reset if reset else ""
-    spend = data.get("usage" + suffix)
-    extra = data.get("byok_usage" + suffix) if byok else 0
-    if spend is None or extra is None:
+    limit, remaining = data.get("limit"), data.get("limit_remaining")
+    if limit is not None and remaining is not None and remaining > limit + .0001:
         raise ValueError
-    if remaining is None:
-        used = spend + extra
-        if _cost_num(used) is None:
-            raise ValueError
-        remaining = limit - used
-    else:
-        if remaining > limit:
-            raise ValueError
-        used = limit - remaining
-        # A directly reported ordinary counter must agree to display precision.
-        # With BYOK, OpenRouter's balance is authoritative.
-        if not byok and abs(used - min(spend, limit)) > .0001:
-            raise ValueError
-    view.update(credits_limit=r4(limit), credits_remaining=r4(max(0.0, remaining)), credits_used=r4(max(0.0, used)),
-                status="warning" if limit > 0 and remaining / limit < 0.10 else "ok")
-    return view
+
+
+def _openrouter_view(data):
+    _validate_openrouter_accounting(data)
+    limit, remaining = data.get("limit"), data.get("limit_remaining")
+    used = None
+    status = "ok"
+    if limit is not None and remaining is not None:
+        used = max(0, limit - remaining)
+        if limit > 0 and remaining / limit < 0.10:
+            status = "warning"
+
+    def r4(value):
+        return round(value, 4) if value is not None else None
+
+    return {"status": status, "credits_total": r4(data.get("usage")),
+            "today": r4(data.get("usage_daily")), "week": r4(data.get("usage_weekly")),
+            "month": r4(data.get("usage_monthly")), "limit_reset": data.get("limit_reset"),
+            "credits_limit": r4(limit), "credits_remaining": r4(remaining), "credits_used": r4(used)}
 
 
 BLACKLIST_MAX = 1000         # words of a letter

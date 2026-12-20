@@ -207,6 +207,8 @@ def test_byok_spend_counts_when_the_limit_includes_it():
     base = {"limit": 100, "limit_reset": "monthly", "usage_monthly": 5, "byok_usage_monthly": 90, "include_byok_in_limit": True, "usage": 500}
     v = server._openrouter_view(dict(base, limit_remaining=5))
     assert (v["credits_used"], v["credits_remaining"], v["status"]) == (95.0, 5.0, "warning")
+    v = server._openrouter_view(dict(base, byok_usage=150, limit_remaining=4))
+    assert (v["credits_used"], v["credits_remaining"]) == (96.0, 4.0)
     v = server._openrouter_view(base)                         # without limit_remaining: BYOK added because it counts
     assert (v["credits_used"], v["credits_remaining"]) == (95.0, 5.0)
     v = server._openrouter_view(dict(base, include_byok_in_limit=False))

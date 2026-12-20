@@ -873,6 +873,12 @@ def test_bad_generation_envelope_is_charged_once_and_never_retried(accounts, tmp
 
 
 @pytest.mark.parametrize("data", [
+    {"usage": 100, "usage_weekly": 1, "usage_monthly": 3, "limit": 100, "limit_reset": "daily", "limit_remaining": 50},
+    {"usage": 1, "byok_usage_weekly": 99, "include_byok_in_limit": True, "limit": 100, "limit_remaining": 99},
+    {"usage": 10, "usage_weekly": 3, "usage_monthly": 1},
+    {"usage": 10, "byok_usage_weekly": 3, "byok_usage_monthly": 1},
+    {"usage": 10, "byok_usage_daily": 3, "byok_usage": 1},
+    {"usage": 10, "usage_daily": 3, "usage_monthly": 1},
     {"usage": "bad", "limit": 100}, {"limit_remaining": 20}, {"usage": -1},
     {"usage": False, "limit": 10, "limit_remaining": 2}, {"usage": 2, "limit_remaining": 1},
     {"usage": 2, "limit": 10, "limit_remaining": 9}, {"usage": 2, "limit": 10, "limit_remaining": -1},

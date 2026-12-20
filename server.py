@@ -8067,14 +8067,14 @@ def _openrouter_view(data):
         if data.get(field) is not None and _cost_num(data[field]) is None:
             raise ValueError
     for prefix in ("usage", "byok_usage"):
-        for suffix in ("", "_daily", "_weekly", "_monthly"):
+        previous = 0
+        for suffix in ("_daily", "_weekly", "_monthly", ""):
             key = prefix + suffix
-            if key in data and _cost_num(data[key]) is None:
-                raise ValueError
-        for period in periods:
-            amount = data.get(prefix + "_" + period)
-            if amount is not None and (amount > data.get(prefix, math.inf) or amount < data.get(prefix + "_daily", 0)):
-                raise ValueError
+            if key in data:
+                amount = _cost_num(data[key])
+                if amount is None or amount < previous:
+                    raise ValueError
+                previous = amount
 
     usage, limit, remaining = data["usage"], data.get("limit"), data.get("limit_remaining")
     r4 = lambda v: round(v, 4) if v is not None else None
@@ -8087,33 +8087,26 @@ def _openrouter_view(data):
             raise ValueError
         return view
 
-    # Missing period counters can only be bridged by an explicit balance.
-    # Bound missing values by the supplied daily and lifetime counters.
+    # Require the actual counters for the billed period. Other periods
+    # cannot substitute for them, even when a remaining balance is present.
     suffix = "_" + reset if reset else ""
-    low = high = 0.0
-    complete = True
-    for prefix in (("usage", "byok_usage") if byok else ("usage",)):
-        amount = data.get(prefix + suffix)
-        if amount is None:
-            complete = False
-            low += data.get(prefix + "_daily", 0)
-            high += data.get(prefix, math.inf)
-        else:
-            low += amount
-            high += amount
-    if not math.isfinite(low):
+    spend = data.get("usage" + suffix)
+    extra = data.get("byok_usage" + suffix) if byok else 0
+    if spend is None or extra is None:
         raise ValueError
     if remaining is None:
-        if not complete:
+        used = spend + extra
+        if _cost_num(used) is None:
             raise ValueError
-        used = low
         remaining = limit - used
     else:
-        # Allow rounding at the four decimal places displayed by the app.
-        if (remaining > limit or remaining > max(0, limit - low) + .0001
-                or remaining < max(0, limit - high) - .0001):
+        if remaining > limit:
             raise ValueError
         used = limit - remaining
+        # A directly reported ordinary counter must agree to display precision.
+        # With BYOK, OpenRouter's balance is authoritative.
+        if not byok and abs(used - min(spend, limit)) > .0001:
+            raise ValueError
     view.update(credits_limit=r4(limit), credits_remaining=r4(max(0.0, remaining)), credits_used=r4(max(0.0, used)),
                 status="warning" if limit > 0 and remaining / limit < 0.10 else "ok")
     return view

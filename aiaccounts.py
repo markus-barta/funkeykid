@@ -247,6 +247,20 @@ _generations = itertools.count(1)
 _auth_orders = itertools.count(1)
 
 
+@dataclass(eq=False, repr=False)
+class FreeCheck:
+    """One shared provider read. Only its owner does I/O, always outside the vault lock."""
+    done: Future = field(default_factory=Future)
+    previous: Future | None = None
+    follow: "FreeCheck | None" = None
+    auth: "Auth | None" = None
+    management: "Auth | None" = None
+    proposal: "Auth | None" = None
+    rejection: str | None = None
+    detached: bool = False
+    progress: list = field(default_factory=list)
+
+
 @dataclass
 class State:
     generation: int = field(default_factory=_generations.__next__)
@@ -254,14 +268,12 @@ class State:
     last_errors: dict = field(default_factory=dict)
     attempted_at: int | None = None
     measured_at: int | None = None
-    measured_order: int = 0
-    attempt_order: int = 0
+    checking: FreeCheck | None = field(default=None, repr=False)
     check_failure: str | None = None
     measured_usd: float | None = None
     check_error: str | None = None
     stale: bool = False
     usage_epoch: int = 0
-    measurement: int = 0
     receipt: int = 0
     last_receipt: int = 0
     auth_order: int = 0
@@ -505,7 +517,6 @@ class Auth:
     provider: str
     store: "Accounts" = field(repr=False)
     role: str = "normal"
-    measurement: int = 0
     usage_epoch: int = 0
     receipt: int = 0
     order: int = field(default_factory=_auth_orders.__next__)
@@ -592,9 +603,10 @@ class DuplicateKey(ValueError):
 
 
 class AccountRefusal(Exception):
-    def __init__(self, status, code, message):
+    def __init__(self, status, code, message, *, confirm_rev=None):
         super().__init__(message)
         self.status, self.code = status, code
+        self.confirm_rev = confirm_rev
 
 
 class Accounts:
@@ -781,10 +793,10 @@ class Accounts:
         if last["event"] == "delete" or (last["event"] == "replace" and
                                           self._decrypted.get(ident) != decrypted.get(ident)):
             self.states.pop(ident, None)
-        elif last["event"] == "replace":
+        elif last["event"] == "replace" and ident + "-mgmt" not in decrypted:
             state = self.states.setdefault(ident, State())
-            state.measurement += 1
-            state.measured_order = state.attempt_order = state.measurement
+            if state.checking:
+                state.checking.detached = True
             state.details = dict(state.details, balance={"state": "unknown", "usd": None})
             state.check_error = state.check_failure = None
             state.refreshed = float("-inf")
@@ -1074,7 +1086,7 @@ class Accounts:
     def _make_auth(self, provider, ident, key, state, role="normal"):
         headers = {"Authorization": f"Bearer {key}"} if provider == "openrouter" else {"xi-api-key": key}
         return Auth(ident, key, headers, state, provider, self, role,
-                    state.measurement, state.usage_epoch, state.receipt)
+                    state.usage_epoch, state.receipt)
 
     def openrouter_auth(self, bound=None):
         return self._auth("openrouter", bound)
@@ -1184,21 +1196,8 @@ class Accounts:
         management = body.get("mgmt_key")
         def provisional(value):
             return self._make_auth(provider, uuid.uuid4().hex, value, State(), "candidate")
-        auth = provisional(body["key"]) if "key" in body else self._auth(provider, {provider: ident})
+        auth = provisional(body["key"]) if "key" in body else None
         return auth, provisional(management) if management else None
-
-    def candidate_evidence(self, auth, invalid, rev):
-        """Management attachment probes the actual inference credential.
-        Advance the write guard only for this probe's own health change."""
-        with self._lock:
-            state = auth.state
-            if self.states.get(auth.account_id) is not state:
-                return rev
-            current = self.rev == rev
-            previous = state.invalid
-            if state.authenticate(auth.order, invalid=invalid) and previous != state.invalid:
-                self.changed()
-            return self.rev if current else rev
 
     def save_candidate(self, ident, body, details):
         if not ident:
@@ -1216,14 +1215,11 @@ class Accounts:
             self._save(accounts, self._doc["active"], "replace", ident)
         if "key" in body:
             self.states[ident] = State(refreshed=time.monotonic())
-        elif details is not None:
-            # Management edits invalidate measurements, never inference receipts.
-            self.states[ident].refreshed = time.monotonic()
-        if details is not None:
             self._measured(self.states[ident], details)
         return ident
 
-    def begin_check(self, ident, paid, *, force=False):
+    def begin_check(self, ident, paid, *, force=False, proposal=None, progress_id=None):
+        """Reserve the caller's receipt separately from the shared free phase."""
         row = next((a for a in self.rows() if a["id"] == ident and not a["expires"]), None)
         if not row:
             raise KeyError
@@ -1235,53 +1231,68 @@ class Accounts:
         now = time.monotonic()
         if paid and now - self.cooldowns.get(ident, float("-inf")) < 10:
             raise AccountRefusal(429, "cooldown", "Bitte warte zehn Sekunden bis zum nächsten Test.")
-        if not paid and not force and now - state.refreshed < 10:
+        if not state.checking and not paid and not force and now - state.refreshed < 10:
             return None
-        state.refreshed = now
         if paid:
             self.cooldowns[ident] = now
             state.receipt += 1
-        state.measurement += 1
-        provider = row["provider"]
-        auth = self._auth(provider, {provider: ident})
+        auth = self._auth(row["provider"], {row["provider"]: ident})
+        check = state.checking
+        owner = check is None
+        if owner:
+            state.checking = check = FreeCheck()
+            self.start_check(check, auth)
+        elif check.auth and (check.auth.usage_epoch != state.usage_epoch or check.detached):
+            # Reserve exactly one successor, even if a waiter wakes after it finishes.
+            owner = check.follow is None
+            if owner:
+                check.follow = FreeCheck(previous=check.done)
+            check = check.follow
+        if proposal and not check.proposal:
+            check.proposal = proposal
+        if progress_id:
+            check.progress.append((self.origin, progress_id))
+        return auth, check, owner
+
+    def start_check(self, check, auth):
+        ident, state = auth.account_id, auth.state
+        if self.states.get(ident) is not state:
+            raise AccountUnavailable
+        state.refreshed = time.monotonic()
+        check.auth = self._auth(auth.provider, {auth.provider: ident}) if check.previous else auth
         management = self._decrypted.get(ident + "-mgmt")
-        extra = self._make_auth(provider, ident, management, state, "management") if management else None
-        return auth, extra
+        if management:
+            check.management = self._make_auth(auth.provider, ident, management, state, "management")
 
     @staticmethod
-    def _measured(state, details, order=None):
-        # A newer failed attempt owns the notice, but cannot veto an
-        # overlapping successful measurement from the same spending epoch.
-        order = state.measurement if order is None else order
-        success = "quota" in details or details.get("balance", {}).get("usd") is not None
-        if order >= state.attempt_order:
-            state.attempt_order = order
-            state.attempted_at = details["at"]
-            state.check_failure = details.get("failure")
-            state.check_error = details.get("error") or details.get("balance", {}).get("warning")
-            if state.check_failure == Failure.KEY_INVALID and not state.invalid:
-                state.check_error = state.check_failure = None
-            if not success and "balance" in details:
-                state.details = details  # validated limit, inaccessible /credits
-        if success and order >= state.measured_order:
-            state.measured_order = order
+    def _measured(state, details):
+        # Commit the attempt, validated metadata and balance together. Missing
+        # credits make spendable unknown without undoing a known minimum refusal.
+        state.attempted_at = details["at"]
+        state.check_failure = details.get("failure")
+        state.check_error = details.get("error") or details.get("balance", {}).get("warning")
+        if state.check_failure == Failure.KEY_INVALID and not state.invalid:
+            state.check_error = state.check_failure = None
+        if "error" not in details:
             state.details = details
-            state.measured_usd = details.get("balance", {}).get("usd")
-            state.measured_at = details["at"]
-            state.stale = False
+            if "quota" in details or details.get("balance", {}).get("usd") is not None:
+                state.measured_usd = details.get("balance", {}).get("usd")
+                state.measured_at = details["at"]
+                state.stale = False
 
-    def finish_measurement(self, auth, details):
+    def finish_measurement(self, check, details):
+        auth = check.auth
         state = auth.state
         if self.states.get(auth.account_id) is not state:
             raise AccountUnavailable
-        accepted = False
+        previous = state.invalid, state.check_error
         if details.get("invalid") or "error" not in details:
-            accepted = state.authenticate(auth.order, invalid=bool(details.get("invalid")))
-        if auth.usage_epoch == state.usage_epoch and auth.measurement >= state.measured_order:
-            self._measured(state, details, auth.measurement)
-            self.changed()
-        elif accepted:
-            self.changed()
+            state.authenticate(auth.order, invalid=bool(details.get("invalid")))
+        if auth.usage_epoch == state.usage_epoch and not check.detached:
+            self._measured(state, details)
+        elif previous == (state.invalid, state.check_error):
+            return  # Superseded counters alone must not invalidate a waiting selection.
+        self.changed()
 
     def finish_receipt(self, auth, result):
         state = auth.state

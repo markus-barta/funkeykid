@@ -5978,7 +5978,11 @@ def _el_units(resp, fallback):
     try:
         h = resp.headers.get("character-cost") if getattr(resp, "headers", None) is not None else None
         h = str(h).strip() if h is not None else ""
-        return int(h) if h.isdigit() else fallback
+        if len(h) <= 32 and re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", h):
+            amount = Decimal(h)
+            if amount < 10**12:
+                return int(amount) if amount == amount.to_integral_value() else amount
+        return fallback
     except Exception:
         return fallback
 
@@ -6012,7 +6016,9 @@ def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=Non
             if _cost_num(usd) is not None:
                 a["usd"] = round(a.get("usd", 0.0) + float(usd), 6)
             measured = usd if provider == "openrouter" else units
-            if not estimated and _cost_num(measured) is not None:
+            if isinstance(units, Decimal):
+                units = float(units)  # Keep the header decimal for the measured ledger below.
+            if not estimated and _cost_num(usd if provider == "openrouter" else units) is not None:
                 a["measured_n"] = a.get("measured_n", 0) + 1
                 # Preserve all decimal places across saves, even for mixed exponents.
                 with localcontext() as ctx:
@@ -6021,7 +6027,7 @@ def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=Non
             if _cost_num(chars) is not None:
                 a["chars"] = a.get("chars", 0) + int(chars)
             if _cost_num(units) is not None:
-                a["units"] = round(a.get("units", 0.0) + float(units), 1)
+                a["units"] = float(Decimal(str(a.get("units", 0))) + Decimal(str(units)))
                 a["units_n"] = a.get("units_n", 0) + 1        # calls whose units are known (an estimate needs all)
             if _cost_num(seconds) is not None:
                 a["seconds"] = round(a.get("seconds", 0.0) + float(seconds), 2)
@@ -6174,8 +6180,6 @@ def _costs_summary(now=None):
         for a in o["openrouter"]["by"].values():
             a["usd"] = round(a["usd"], 6)
         o["elevenlabs"]["sfx_seconds"] = round(o["elevenlabs"]["sfx_seconds"], 1)
-        o["elevenlabs"]["units"] = round(o["elevenlabs"]["units"], 1)
-        o["elevenlabs"]["sfx_units"] = round(o["elevenlabs"]["sfx_units"], 1)
         return o
     cfg = _costs_config()
     with _costs_lock:
@@ -8022,11 +8026,10 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             auth, (cost, content) = await asyncio.get_running_loop().run_in_executor(None, ask)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
-            if content is not None and "{" not in content:
-                ai_accounts.refused(auth, "suggest", Failure.INVALID_RESPONSE)
-            if content is None:
+            if not content or not content.strip():
                 raise ValueError
             if "{" not in content:
+                ai_accounts.refused(auth, "suggest", Failure.INVALID_RESPONSE)
                 _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost, **_attribution(bound, "openrouter"))
                 continue
 
@@ -8153,7 +8156,7 @@ def _management_matches(management, key):
     return False
 
 
-def _free_check(auth, management, steps, details, *, progress=False):
+def _free_check(auth, management, steps, details, *, check=None):
     if auth.provider == "elevenlabs":
         details.update(_subscription(auth))
         steps.append(dict(label="Tarif und Kontingent", state="ok", free=True))
@@ -8179,32 +8182,41 @@ def _free_check(auth, management, steps, details, *, progress=False):
                    remaining=0 if key.get("limit") == 0 else key.get("limit_remaining"),
                    reset=view["limit_reset"], budget=remaining))
     steps.append(dict(label="API-Schlüssel", state="ok", free=True))
-    if progress:
-        sse_broadcast("ai_test_step", {"origin": ai_accounts.origin, "id": auth.account_id, "step": "credits"})
+    if check is not None:
+        with ai_accounts.transaction():
+            for origin, progress_id in check.progress:
+                _test_step(auth.account_id, progress_id, "credits", origin)
+        # Keep the private identity local to the owner until all participants
+        # have joined. It never enters the future, snapshot or receipt.
+        return key
+    balance = _balance(auth, management, key)
+    if management and balance.get("warning"):
+        raise aiaccounts.AccountRefusal(422, "management", balance["warning"])
+    details["balance"] = balance
+
+
+def _balance(auth, management, key, known=None):
     warning = "Guthaben unbekannt. Für dieses Konto braucht OpenRouter einen Verwaltungsschlüssel."
     try:
         if management and not _management_matches(management, key):
             warning = "Guthaben unbekannt. Der API-Schlüssel lässt sich diesem Verwaltungsschlüssel nicht eindeutig zuordnen."
+        elif known and known.get("usd") is not None:
+            return known
         else:
             data = _or_metadata(management or auth, "credits")
             _validate_openrouter_accounting(data)
             purchased, used = data.get("total_credits"), data.get("total_usage")
             if purchased is None or used is None:
                 raise ValueError
-            details["balance"] = dict(state="ok", usd=max(0, float(Decimal(str(purchased)) - Decimal(str(used)))),
-                                      purchased=purchased, used=used)
-            steps.append(dict(label="Kontoguthaben", state="ok", free=True))
-            return
+            return dict(state="ok", usd=max(0, float(Decimal(str(purchased)) - Decimal(str(used)))),
+                        purchased=purchased, used=used)
     except Exception as exc:
         if isinstance(exc, aiaccounts.ProviderError) and exc.code in (401, 403):
             if management:
                 warning = "Guthaben unbekannt. Verwaltungsschlüssel abgelaufen – ersetzen oder entfernen."
         else:
             warning = "Guthaben unbekannt. Der Kontostand konnte nicht abgerufen werden."
-    if management and management.role == "candidate":
-        raise aiaccounts.AccountRefusal(422, "management", warning)
-    details["balance"] = dict(state="unknown", usd=None, warning=warning)
-    steps.append(dict(label="Guthaben unbekannt", state="warn", free=True, note=warning))
+    return dict(state="unknown", usd=None, warning=warning)
 
 
 def _mini_call(auth, kind, profile, step):
@@ -8227,13 +8239,17 @@ def _mini_call(auth, kind, profile, step):
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
                                      data=json.dumps(dict(text="A soft pop", duration_seconds=.5)).encode())
     with auth.open(req, timeout=30, limit=aiaccounts.AUDIO_LIMIT, action=kind) as response:
-        units = _el_units(response, None)
-        step["amount"] = units if units is not None and units < 10**12 else None
+        step["amount"] = _el_units(response, None)
         auth.audio(response)  # validate and discard, never play or store
     auth.succeeded(kind)
 
 
-def _paid_check(auth, details, steps):
+def _test_step(ident, progress_id, step, origin=None):
+    sse_broadcast("ai_test_step", {"origin": ai_accounts.origin if origin is None else origin, "id": ident,
+                                   "progress_id": progress_id, "step": step})
+
+
+def _paid_check(auth, details, steps, progress_id):
     router = auth.provider == "openrouter"
     profile = _voice_profile("de")
     calls = [("chat", "Kurze Textantwort")] if router else [("tts", "Deutsche Stimme · Hallo."), ("sfx", "Geräusch · 0,5 s")]
@@ -8243,7 +8259,7 @@ def _paid_check(auth, details, steps):
         if skip:
             steps.append(dict(kind=kind, label=label, state="skip", note="Übersprungen"))
             continue
-        sse_broadcast("ai_test_step", {"origin": ai_accounts.origin, "id": auth.account_id, "step": kind})
+        _test_step(auth.account_id, progress_id, kind)
         step = dict(kind=kind, label=label, state="ok")
         steps.append(step)
         try:
@@ -8256,7 +8272,10 @@ def _paid_check(auth, details, steps):
             skip = failure not in (Failure.PERMISSION, Failure.PAYMENT, Failure.VOICE) and code != 404
         if "amount" in step:
             charges.append(step)
-    amount = sum(s["amount"] or 0 for s in charges)
+    amount = sum(Decimal(str(s["amount"] or 0)) for s in charges)
+    for step in charges:
+        if isinstance(step["amount"], Decimal):
+            step["amount"] = float(step["amount"])
     basis = "provider"
     if any(s["amount"] is None for s in charges):
         if router:
@@ -8273,47 +8292,109 @@ def _paid_check(auth, details, steps):
     if basis == "provider" and any("amount" not in step and step.get("kind") and
                                   step.get("failure") in (Failure.NETWORK, Failure.INVALID_RESPONSE) for step in steps):
         amount, basis = (amount, "minimum") if amount else (None, "unknown")
-    return dict(amount=amount, unit="USD" if router else "Credits", basis=basis)
+    return dict(amount=float(amount) if amount is not None else None, unit="USD" if router else "Credits", basis=basis)
 
 
-def _check_account(ident, paid, rev, *, activating=None, generation=None, force=False):
+def _measure(check):
+    auth = check.auth
+    steps, details = [], {}
+    key = None
+    try:
+        key = _free_check(auth, check.management, steps, details, check=check)
+    except Exception as exc:
+        message, code, failure = _provider_error(auth.provider, exc)
+        if isinstance(exc, aiaccounts.AccountRefusal):
+            message, code, failure = exc.args[0], exc.status, Failure.VALIDATION
+        if code == 401 and failure == Failure.KEY_INVALID:
+            details["invalid"] = True
+            message = aireach.error_text(failure, None, auth.account_id.startswith("env-"))
+        details.update(error=message, code=code, failure=failure)
+        steps.append(dict(label="Konto prüfen", state="fail", note=message, failure=failure))
+        if auth.provider == "openrouter":
+            steps.append(dict(label="Kontoguthaben", state="skip", note="Übersprungen"))
+    if key is not None:
+        with ai_accounts.transaction():
+            proposal = check.proposal
+        balance = _balance(auth, proposal or check.management, key)
+        if proposal and balance.get("warning"):
+            # A rejected proposal is not evidence against the installed key.
+            check.rejection = balance["warning"]
+            balance = _balance(auth, check.management, key)
+        with ai_accounts.transaction():
+            if proposal is not None or not check.proposal:
+                return _commit_check(check, details, steps, balance)
+            # Attachment joined during /credits. Verify its own membership,
+            # reusing this account's balance if it was already available.
+            proposal = check.proposal
+        proposed = _balance(auth, proposal, key, balance)
+        if proposed.get("warning"):
+            check.rejection = proposed["warning"]
+        else:
+            balance = proposed
+    else:
+        balance = None
+    with ai_accounts.transaction():
+        return _commit_check(check, details, steps, balance)
+
+
+def _commit_check(check, details, steps, balance):
+    """The revision pair lets a joiner distinguish this commit from unrelated writes."""
+    if balance is not None:
+        details["balance"] = balance
+        if balance.get("warning"):
+            steps.append(dict(label="Guthaben unbekannt", state="warn", free=True, note=balance["warning"]))
+        else:
+            steps.append(dict(label="Kontoguthaben", state="ok", free=True))
+    details["at"] = int(time.time())
+    before = ai_accounts.rev
+    ai_accounts.finish_measurement(check, details)
+    check.auth.state.checking = check.follow
+    return before, ai_accounts.rev, details, steps
+
+
+def _shared_check(auth, check, owner):
+    if owner:
+        try:
+            if check.previous:
+                check.previous.result()
+                with ai_accounts.transaction():
+                    ai_accounts.start_check(check, auth)
+            check.done.set_result(_measure(check))
+        except BaseException as exc:
+            with ai_accounts.transaction():
+                if auth.state.checking is check:
+                    auth.state.checking = check.follow
+            check.done.set_exception(exc)
+    return check.done.result()
+
+
+def _check_account(ident, paid, rev, *, activating=None, generation=None, force=False, progress_id=None):
     with ai_accounts.transaction(rev):
         if generation is not None:
             current = ai_accounts.states.get(ident)
             if not current or current.generation != generation or not current.stale:
                 return
-        pair = ai_accounts.begin_check(ident, paid, force=force or activating is not None or generation is not None)
-        if not pair:
+        joined = ai_accounts.begin_check(ident, paid, progress_id=progress_id,
+                                         force=force or activating is not None or generation is not None)
+        if not joined:
             return _account_snapshot()
         account_name = ai_accounts.display_name(ident)
-    auth, management = pair
-    steps, details = [], {}
-    if paid:
-        sse_broadcast("ai_test_step", {"origin": ai_accounts.origin, "id": ident, "step": "check"})
-    try:
-        _free_check(auth, management, steps, details, progress=paid)
-    except Exception as exc:
-        message, code, failure = _provider_error(auth.provider, exc)
-        if isinstance(exc, aiaccounts.AccountRefusal):
-            message, code, failure = exc.args[0], None, Failure.VALIDATION
-        if code == 401 and failure == Failure.KEY_INVALID:
-            details["invalid"] = True
-            message = aireach.error_text(failure, None, ident.startswith("env-"))
-        details.update(error=message, code=code, failure=failure)
-        steps.append(dict(label="Konto prüfen", state="fail", note=message, failure=failure))
-        if auth.provider == "openrouter":
-            steps.append(dict(label="Kontoguthaben", state="skip", note="Übersprungen"))
-    details["at"] = int(time.time())
-    with ai_accounts.transaction(rev if activating is not None else None):
-        ai_accounts.finish_measurement(auth, details)
+        if paid:
+            _test_step(ident, progress_id, "check")
+    auth = joined[0]
+    before, after, details, free_steps = _shared_check(*joined)
+    with ai_accounts.transaction():
         if activating is not None:
-            if auth.measurement != auth.state.measurement:
+            if rev != before or ai_accounts.rev != after:
                 raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
             return _activate_checked(ident, activating)
         if not paid:
             return _account_snapshot()
+        if ai_accounts.states.get(ident) is not auth.state:
+            raise aiaccounts.AccountUnavailable
 
-    cost = _paid_check(auth, details, steps)
+    steps = list(free_steps)
+    cost = _paid_check(auth, details, steps, progress_id)
     failure = next((s["failure"] for s in steps if s["state"] == "fail"), None)
     ok = failure is None
     receipt = dict(receipt_id=uuid.uuid4().hex, ok=ok, steps=steps, cost=cost, at=int(time.time()))
@@ -8340,29 +8421,40 @@ def _save_checked_account(ident, body):
         if ident and "mgmt_key" in body and body["mgmt_key"] is None:
             ai_accounts.save_candidate(ident, body, None)
             return _account_snapshot()
-    details = {}
-    invalid = False
-    try:
-        _free_check(auth, management, [], details)
-    except aiaccounts.AccountRefusal:
-        raise
-    except Exception as exc:
-        message, code, failure = _provider_error(auth.provider, exc)
-        invalid = code == 401 and failure == Failure.KEY_INVALID
-        if management:
-            message = "Guthaben unbekannt. " + message
-        if code in (400, 401, 403, 422):
-            raise aiaccounts.AccountRefusal(422, "key_rejected", message) from None
-        raise aiaccounts.AccountRefusal(502, "provider", message) from None
-    finally:
-        # /key is validated before looking up membership or reading credits.
-        if ident and management and (invalid or "limit" in details):
-            rev = ai_accounts.candidate_evidence(auth, invalid, rev)
-    details["at"] = int(time.time())
+        joined = ai_accounts.begin_check(ident, False, force=True, proposal=management) if ident and management else None
+    if joined:
+        before, after, details, _ = _shared_check(*joined)
+        check = joined[1]
+        if "error" in details:
+            rejected = details.get("code") in (400, 401, 403, 422)
+            raise aiaccounts.AccountRefusal(422 if rejected else 502, "key_rejected" if rejected else "provider",
+                                            "Guthaben unbekannt. " + details["error"])
+        if check.proposal is not management or rev != before:
+            raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
+        if check.rejection:
+            raise aiaccounts.AccountRefusal(422, "management", check.rejection)
+        rev = after
+    else:
+        # New API credentials have no installed account to join yet.
+        details = {}
+        try:
+            _free_check(auth, management, [], details)
+        except aiaccounts.AccountRefusal:
+            raise
+        except Exception as exc:
+            message, code, _ = _provider_error(auth.provider, exc)
+            if management:
+                message = "Guthaben unbekannt. " + message
+            if code in (400, 401, 403, 422):
+                raise aiaccounts.AccountRefusal(422, "key_rejected", message) from None
+            raise aiaccounts.AccountRefusal(502, "provider", message) from None
+        details["at"] = int(time.time())
     if (details.get("quota", {}).get("remaining") == 0 or details.get("balance", {}).get("usd") == 0
             or details.get("limit", {}).get("remaining") == 0 or details.get("limit", {}).get("budget") == 0):
         if body.get("accept_unready") is not True:
-            raise aiaccounts.AccountRefusal(409, "needs_confirm", "Der Schlüssel stimmt, aber das Konto kann gerade nichts bezahlen.")
+            raise aiaccounts.AccountRefusal(409, "needs_confirm",
+                                            "Der Schlüssel stimmt, aber das Konto kann gerade nichts bezahlen.",
+                                            confirm_rev=rev if joined else None)
     with ai_accounts.transaction(rev, write=True):
         saved = ai_accounts.save_candidate(ident, body, details)
         return dict(_account_snapshot(), created=saved) if not ident else _account_snapshot()
@@ -8376,7 +8468,7 @@ def _activate_checked(ident, body, *, require_fresh=False):
                 continue
             if not a["available"]:
                 raise aiaccounts.AccountUnavailable
-            if require_fresh and (not a["measured_at"] or a["stale"] or a["check_error"]
+            if require_fresh and (ai_accounts.states[ident].checking or not a["measured_at"] or a["stale"] or a["check_error"]
                                   or a["health"]["state"] == "unknown"
                                   or not (a["quota"] or a["balance"].get("usd") is not None)):
                 return None
@@ -8392,7 +8484,12 @@ def _change_account(action, ident, body):
     if action in ("add", "replace"):
         return _save_checked_account(ident, body)
     if action in ("refresh", "test"):
-        return _check_account(ident, action == "test", body["rev"])
+        progress_id = body.get("progress_id")
+        if action == "test" and (not isinstance(progress_id, str) or not re.fullmatch("[0-9a-f]{20}", progress_id)
+                                 or progress_id == body.get("op")):
+            progress_id = uuid.uuid4().hex[:20]
+        return _check_account(ident, action == "test", body["rev"],
+                              progress_id=progress_id if action == "test" else None)
     with ai_accounts.transaction(body["rev"], write=True):
         if action != "activate":
             ai_accounts.edit(action, ident, body)
@@ -8514,6 +8611,8 @@ async def api_accounts(request, action):
             status = 201 if action == "add" else 200
     except aiaccounts.AccountRefusal as exc:
         status, payload = exc.status, dict(error=exc.args[0], error_code=exc.code)
+        if exc.confirm_rev is not None:
+            payload["confirm_rev"] = exc.confirm_rev
     except _BadRequest:
         status, payload = 400, dict(error=_BAD_REQUEST)
     except (aiaccounts.AccountUnavailable, KeyError):

@@ -238,20 +238,33 @@ def test_preview_rejected_in_text_and_media(accounts, preview):
             accounts.openrouter_auth().checked(content)
 
 
-def test_historical_errors_scrubbed_before_read_and_compaction(accounts, monkeypatch):
+@pytest.mark.parametrize("locked", [True, False])
+def test_historical_errors_scrubbed_before_read_and_compaction(accounts, monkeypatch, locked):
+    if locked:
+        store = aiaccounts.Accounts(accounts.path.parent.parent, server._settings_write_lock, {})
+        store.load()
+        assert store.locked
+        monkeypatch.setattr(server, "ai_accounts", store)
     monkeypatch.setattr(server, "ai_log", [])
     path = Path(server.AI_LOG_PATH)
-    old = [{"timestamp": 1, "action": "tts", "status": "error", "response": "401 " + EL},
-           {"timestamp": 2, "action": "image", "prompt": "keep", "response": MASK},
-           {"timestamp": 3, "action": "suggest", "response": "sk-or-v1-CANARY-old"}]
+    retired = "a18bf920" * 4
+    nonce = next(a["nonce"] for a in accounts._doc["accounts"] if "nonce" in a)
+    old = [{"timestamp": 1, "action": "tts", "status": "error", "response": "401 " + retired,
+            "model": "m", "cost_usd": 0.02, "chars": 17, "error_detail": MASK},
+           {"timestamp": 2, "action": "image", "prompt": "keep", "response": nonce},
+           {"timestamp": 3, "action": "suggest", "status": "parse_error", "response": MASK},
+           {"timestamp": 4, "status": "ok", "prompt": "Taxi-Hupe...", "response": "flag bearer"}]
     path.write_text("".join(json.dumps(e) + "\n" for e in old))
     path.chmod(0o640)
     original = path.stat()
     server._ai_log_load()
     assert original.st_ino != path.stat().st_ino and path.stat().st_mode == original.st_mode
-    assert server.ai_log[1]["prompt"] == "keep"
-    assert all(e["response"] == "[entfernt]" for e in server._ai_log_saved)
-    assert "CANARY" not in path.read_text() and MASK not in path.read_text()
+    first, second, third, fourth = server.ai_log
+    assert (first["timestamp"], first["action"], first["model"], first["cost_usd"], first["chars"]) == (1, "tts", "m", .02, 17)
+    assert first["error_kind"] == "key_invalid" and third["error_kind"] == "invalid_response"
+    assert second["prompt"] == "keep" and second["response"] == ""
+    assert fourth["prompt"] == "Taxi-Hupe..." and fourth["response"] == "flag bearer"
+    assert all(value not in path.read_text() for value in (retired, nonce, MASK))
     clean = path.stat()
     server._ai_log_load()
     assert path.stat().st_ino == clean.st_ino
@@ -259,22 +272,60 @@ def test_historical_errors_scrubbed_before_read_and_compaction(accounts, monkeyp
     async def check():
         async with TestClient(TestServer(server.create_app())) as client:
             result = await client.get("/api/ai-log")
-            assert await result.json() == server._ai_log_saved
+            assert await result.json() == server._ai_log_saved == server.ai_log
+            assert retired not in await result.text()
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("code", [400, 422])
-def test_safe_validation_details_and_structured_error_classification(accounts, code):
-    def detail(error):
-        exc = urllib.error.HTTPError("u", code, "", {}, response({"error": error, "quota": {"remaining": 300}}))
-        return server._provider_error("elevenlabs", exc)[2]
+def test_large_log_uses_one_snapshot_and_bounded_history(accounts, monkeypatch):
+    path = Path(server.AI_LOG_PATH)
+    with path.open("w") as f:
+        f.write(json.dumps({"timestamp": 0, "status": "error", "response": MASK}) + "\n")
+        for i in range(1, 20001):
+            f.write(json.dumps({"timestamp": i, "prompt": "Taxi-Hupe..."}) + "\n")
+    path.chmod(0o600)
+    monkeypatch.setattr(server, "ai_log", [])
+    monkeypatch.setattr(aiaccounts, "_unseal", lambda *a: pytest.fail("decryption while scanning"))
+    snapshot = accounts.snapshot
+    calls = []
+    monkeypatch.setattr(accounts, "snapshot", lambda: calls.append(1) or snapshot())
+    server._ai_log_load()
+    assert calls == [1]
+    assert len(server.ai_log) == len(path.read_text().splitlines()) == 200
+    assert server.ai_log[0]["timestamp"] == 19801 and server.ai_log[-1]["timestamp"] == 20000
+    assert path.stat().st_mode & 0o777 == 0o600 and MASK not in path.read_text()
 
-    assert detail({"message": "Bad voice " * 50}) == ("Bad voice " * 50)[:300]
-    assert detail({"code": "quota_exceeded"}) == "quota"
-    assert detail({"message": MASK}) == ""
-    assert detail({"message": "<html>error"}) == ""
-    assert detail({"message": OR}) == ""
-    assert not server._fill_fatal({"error_code": code, "error_detail": "invalid quota parameter"})
+
+def test_log_mode_failure_aborts_before_rename(accounts, monkeypatch):
+    path = Path(server.AI_LOG_PATH)
+    path.write_text(json.dumps({"timestamp": 0, "status": "error", "response": MASK}))
+    path.chmod(0o600)
+    before = path.stat().st_ino, path.read_bytes()
+    monkeypatch.setattr(server, "ai_log", [])
+
+    def fail(*args):
+        raise PermissionError
+
+    with monkeypatch.context() as m:
+        m.setattr(server.os, "fchmod", fail)
+        server._ai_log_load()
+    assert (path.stat().st_ino, path.read_bytes()) == before and path.stat().st_mode & 0o777 == 0o600
+    assert MASK not in str(server._ai_log_saved) and MASK not in str(server.ai_log)
+    server._ai_log_load()
+    assert MASK not in path.read_text()
+
+
+@pytest.mark.parametrize("code", [400, 422])
+def test_only_structured_error_fields_are_used(accounts, code):
+    for message in ("quota", "account_unavailable", "quota exceeded", MASK, "Bad voice " * 50, OR):
+        body = {"error": {"code": "invalid_input", "message": message}, "quota": {"remaining": 300}}
+        exc = urllib.error.HTTPError("u", code, "", {}, response(body))
+        msg, status, kind = server._provider_error("elevenlabs", exc)
+        assert msg == "ElevenLabs hat die Anfrage abgelehnt." and status == code
+        assert kind == server.Failure.VALIDATION
+        assert not server._fill_fatal({"error_kind": kind, "error_detail": message})
+    exc = urllib.error.HTTPError("u", code, "", {}, response({"error": {"code": "quota_exceeded"}}))
+    assert server._provider_error("elevenlabs", exc)[2] == server.Failure.QUOTA
 
 
 def test_standalone_player_keeps_secrets_out_of_mqtt(tmp_path, monkeypatch):
@@ -295,7 +346,7 @@ def test_standalone_player_keeps_secrets_out_of_mqtt(tmp_path, monkeypatch):
     monkeypatch.setitem(player["tts_speak"].__globals__, "mqtt_log", lambda msg, *args: logs.append(msg))
     player["tts_speak"]("Apfel", {"tts": {"cache_dir": str(tmp_path)}})
     assert calls[0]["headers"] == {"xi-api-key": EL} and not calls[0]["allow_redirects"]
-    assert logs == ["TTS API error 401"]
+    assert logs == ["ElevenLabs hat die Sprachausgabe abgelehnt (Fehler 401)."]
 
 
 @pytest.mark.parametrize("code", [401, 402])

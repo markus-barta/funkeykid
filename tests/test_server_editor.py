@@ -144,8 +144,8 @@ def test_a_failed_job_carries_the_reason(monkeypatch):
     server._job_failed("j1", "elevenlabs", http_error(402, b'{"detail":{"message":"paid only"}}'), "tts", "m", "Kran")
     j = server.gen_jobs["j1"]
     assert j["status"] == "error" and "bezahltes Abo" in j["error"] and j["error_code"] == 402
-    assert j["error_detail"] == "" and j["finished"] > 0
-    assert logged[0][3] == "402 " + j["error"] and logged[0][4] == "error"
+    assert j["error_detail"] == j["error"] and j["error_kind"] == "payment" and j["finished"] > 0
+    assert logged[0][3] == j["error"] and logged[0][4] == "error"
 
 
 # ── thumbnails for the page ──────────────────────────────────────────────────

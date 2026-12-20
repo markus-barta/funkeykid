@@ -227,9 +227,9 @@ def tts_speak(text, config):
             play_sound(cache_file)
             mqtt_log(f"TTS cached: {text}")
         else:
-            mqtt_log(f"TTS API error {resp.status_code}", "error")
-    except Exception as e:
-        mqtt_log(f"TTS error: {type(e).__name__}", "error")
+            mqtt_log(f"ElevenLabs hat die Sprachausgabe abgelehnt (Fehler {resp.status_code}).", "error")
+    except Exception:
+        mqtt_log("Die Sprachausgabe ist fehlgeschlagen.", "error")
 
 
 def should_process_key(key_name, debounce_seconds):

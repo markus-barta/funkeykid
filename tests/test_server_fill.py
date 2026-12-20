@@ -524,3 +524,22 @@ def test_a_second_failed_save_on_attach_stops_the_run_again(st, monkeypatch):
     _, _, run = start()
     assert run["status"] == "error" and run["failed"] == 1 and len(st.calls) == 1
     assert de(st, "A", "affeid01") == ""
+
+
+@pytest.mark.parametrize("message", ["quota", "account_unavailable"])
+def test_validation_message_cannot_stop_fill(st, monkeypatch, message):
+    worker = server._gen_tts_worker
+
+    def first_invalid(job_id, text, voice, filename, bound):
+        if st.calls:
+            return worker(job_id, text, voice, filename, bound)
+        st.calls.append({"text": text})
+        payload = {"error": {"code": "invalid_input", "message": message}, "quota": {"remaining": 100}}
+        exc = http_error(422, json.dumps(payload).encode())
+        server._job_failed(job_id, "elevenlabs", exc, "tts", "m", text)
+        server._job_finished(job_id)
+
+    monkeypatch.setattr(server, "_gen_tts_worker", first_invalid)
+    _, _, run = start()
+    assert run["status"] == "done" and (run["done"], run["failed"]) == (2, 1)
+    assert len(st.calls) == 3 and message not in str(st.sent)

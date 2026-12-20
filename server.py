@@ -24,6 +24,8 @@ import time
 import unicodedata
 import uuid
 import weakref
+from collections import deque
+from enum import StrEnum
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -5548,29 +5550,82 @@ def _get_suggest_prompt():
     return _ai_prompt("suggest", FALLBACK_SUGGEST_PROMPT)
 
 
-_AI_LOG_KEYS = ("timestamp", "action", "model", "prompt", "response", "status")
+class Failure(StrEnum):
+    QUOTA = "quota"
+    PAYMENT = "payment"
+    ACCOUNT_GONE = "account_gone"
+    KEY_INVALID = "key_invalid"
+    PERMISSION = "permission"
+    RATE_LIMIT = "rate_limit"
+    VALIDATION = "validation"
+    NETWORK = "network"
+    INVALID_RESPONSE = "invalid_response"
+    OTHER = "other"
 
 
-def _ai_log_text(v):
-    """A string that is valid UTF-8 (a lone surrogate becomes "?"), at most 500 characters."""
-    v = v if isinstance(v, str) else "" if v is None else str(v)
-    if ai_accounts.contains_secret(v):
-        return "[entfernt]"
-    return v[:500].encode("utf-8", "replace").decode("utf-8")
+_HTTP_KIND = {400: Failure.VALIDATION, 401: Failure.KEY_INVALID, 402: Failure.PAYMENT,
+              403: Failure.PERMISSION, 422: Failure.VALIDATION, 429: Failure.RATE_LIMIT}
+_PROVIDER_KIND = {
+    "quota_exceeded": Failure.QUOTA, "insufficient_quota": Failure.QUOTA, "quota_exhausted": Failure.QUOTA,
+    "missing_permissions": Failure.PERMISSION, "voices_read": Failure.PERMISSION,
+    "invalid_api_key": Failure.KEY_INVALID, "rate_limit_exceeded": Failure.RATE_LIMIT,
+}
+_LOG_ERROR = {
+    Failure.QUOTA: "Das Kontingent ist aufgebraucht.",
+    Failure.PAYMENT: "Das Guthaben oder das Abo reicht nicht aus.",
+    Failure.ACCOUNT_GONE: "Das gewählte Konto wurde während der Arbeit entfernt oder ist nicht mehr verfügbar.",
+    Failure.KEY_INVALID: "Der Anbieter hat den Schlüssel abgelehnt.",
+    Failure.PERMISSION: "Dem Schlüssel fehlt eine Berechtigung.",
+    Failure.RATE_LIMIT: "Es gab zu viele Anfragen. Versuch es später nochmal.",
+    Failure.VALIDATION: "Der Anbieter hat die Anfrage abgelehnt.",
+    Failure.NETWORK: "Keine Verbindung zum Anbieter.",
+    Failure.INVALID_RESPONSE: "Die Antwort war unlesbar.",
+    Failure.OTHER: "Die Anfrage ist fehlgeschlagen.",
+}
 
 
-def _ai_log_clean(e):
-    """One stored entry as the page expects it, or None (FUNK-90: a broken line is skipped, never an error)."""
+def _log_kind(e):
     try:
-        if not isinstance(e, dict) or isinstance(e.get("timestamp"), bool) or not isinstance(e.get("timestamp"), (int, float)):
+        return Failure(e.get("error_kind"))
+    except (ValueError, TypeError):
+        pass
+    if e.get("status") == "parse_error":
+        return Failure.INVALID_RESPONSE
+    # Before FUNK-152 we prefixed the provider text with the HTTP status.
+    code = e.get("error_code")
+    response = e.get("response")
+    if type(code) is not int:
+        prefix = response[:4].strip() if isinstance(response, str) else ""
+        code = int(prefix) if len(prefix) == 3 and prefix.isdecimal() else None
+    return _HTTP_KIND.get(code, Failure.OTHER)
+
+
+def _ai_log_text(v, secrets):
+    v = v if isinstance(v, str) else "" if v is None else str(v)
+    v = v.encode("utf-8", "replace").decode("utf-8")
+    return "" if aiaccounts.sensitive(v, secrets) else v[:500]
+
+
+def _ai_log_clean(e, secrets=None):
+    """Project a stored or new entry onto the public log schema."""
+    try:
+        if not isinstance(e, dict) or type(e.get("timestamp")) not in (int, float):
             return None
-        ts = float(e["timestamp"])                        # a huge integer raises OverflowError: skipped below
+        ts = float(e["timestamp"])
         if not math.isfinite(ts):
             return None
+        if secrets is None:
+            secrets = ai_accounts.snapshot()
         out = {"timestamp": ts}
-        for k in _AI_LOG_KEYS[1:]:
-            out[k] = _ai_log_text(e.get(k))
-        usd, chars = _cost_num(e.get("cost_usd")), _cost_num(e.get("chars"))    # FUNK-52: what this call cost
+        for k in ("action", "model", "status"):
+            out[k] = _ai_log_text(e.get(k), secrets)
+        if e.get("status") in ("error", "parse_error"):
+            kind = _log_kind(e)
+            out.update(prompt="", response=_LOG_ERROR[kind], error_kind=kind)
+        else:
+            for k in ("prompt", "response"):
+                out[k] = _ai_log_text(e.get(k), secrets)
+        usd, chars = _cost_num(e.get("cost_usd")), _cost_num(e.get("chars"))
         if usd is not None:
             out["cost_usd"] = round(float(usd), 6)
         if chars is not None:
@@ -5581,37 +5636,41 @@ def _ai_log_clean(e):
 
 
 def _ai_log_load(path=None):
-    """The newest AI_LOG_MAX entries from the file (at start). Never raises: the log is only diagnostics."""
+    """Scan all lines once. Retain only the newest AI_LOG_MAX safe entries."""
+    # FUNK-152 release: both backups use
+    # FILES="settings.json .vault/ai-accounts.json ai-log.jsonl"
+    # Protect historical logs as secrets. Keep the sanitized log on rollback.
+    # Preserve .corrupt-* files, verify 0700/0600 and recover the master separately.
     global _ai_log_lines
     path = path or AI_LOG_PATH
-    entries, lines, dirty = [], 0, False
+    entries = deque(maxlen=AI_LOG_MAX)
+    lines, dirty = 0, False
+    secrets = ai_accounts.snapshot()
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
+            mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
             for line in f:
                 lines += 1
                 try:
                     raw = json.loads(line)
-                    e = _ai_log_clean(raw)
-                    dirty |= ai_accounts.contains_secret(str(raw))
-                except Exception:
-                    dirty |= ai_accounts.contains_secret(line)
-                    e = None
+                    e = _ai_log_clean(raw, secrets)
+                    dirty |= not e or any(k not in e or e[k] != v for k, v in raw.items())
+                except (ValueError, RecursionError):
+                    dirty = True
+                    continue
                 if e:
                     entries.append(e)
         if dirty:
-            # Upgrade old provider errors before the API, compaction or the writer can reuse them.
-            entries = entries[-AI_LOG_MAX:]
             payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode()
-            atomicwrite.replace(path, payload, require_atomic=True)
+            atomicwrite.replace(path, payload, mode=mode, require_atomic=True)
             lines = len(entries)
     except FileNotFoundError:
         pass
-    except Exception as e:
-        print(f"[ai-log] not read: {e}", flush=True)
-    # file order is write order (as the queue and compaction keep it): never re-sorted by a clock that may jump
+    except Exception:
+        print("[ai-log] Log konnte nicht vollständig geladen oder erneuert werden.", flush=True)
     with _ai_log_lock:
-        ai_log[:] = entries[-AI_LOG_MAX:]
-    _ai_log_saved[:] = entries[-AI_LOG_MAX:]
+        ai_log[:] = entries
+    _ai_log_saved[:] = entries
     _ai_log_lines = lines
 
 
@@ -5637,7 +5696,8 @@ def _ai_log_persist(entry):
             # themselves, and a long queue can never empty the file
             newest = (_ai_log_saved + [entry])[-AI_LOG_MAX:]
             payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in newest).encode("utf-8", "replace")
-            atomicwrite.replace(AI_LOG_PATH, payload)
+            mode = stat.S_IMODE(os.stat(AI_LOG_PATH).st_mode)
+            atomicwrite.replace(AI_LOG_PATH, payload, mode=mode, require_atomic=True)
             _ai_log_lines = len(newest)
             _ai_log_tail_checked = True
         else:
@@ -5646,7 +5706,7 @@ def _ai_log_persist(entry):
                 if _ai_log_needs_newline():
                     line = b"\n" + line
                 _ai_log_tail_checked = True
-            with open(AI_LOG_PATH, "ab") as f:
+            with open(AI_LOG_PATH, "ab", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
                 f.write(line)
             _ai_log_lines += 1
         _ai_log_saved.append(entry)
@@ -6004,12 +6064,12 @@ async def api_put_ai_costs_config(request):
     return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
 
 
-def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None):
+def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None, error_kind=None):
     """Log an AI request/response for the KI & Dienste page (kept across restarts, FUNK-90).
     Never raises and never touches the disk here: workers call it before their own error handling."""
     try:
         entry = _ai_log_clean({"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
-                               "response": response_text or "", "status": status, "cost_usd": cost_usd, "chars": chars})
+                               "response": response_text or "", "status": status, "error_kind": error_kind, "cost_usd": cost_usd, "chars": chars})
         if entry is None:
             return
         _ai_log_start_writer()
@@ -6030,47 +6090,43 @@ def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_u
 _PROVIDER_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
 
 
-def _provider_detail(exc):
-    """Only semantic error fields, never arbitrary metadata, HTML, headers or exception text."""
+def _classification(exc):
+    # Translation failures can be reported by both the translator and its
+    # caller. Consume the body once, caching only the classification.
+    if hasattr(exc, "_ai_kind"):
+        return exc._ai_kind
+    kind = _HTTP_KIND.get(exc.code, Failure.OTHER)
     try:
         body = json.loads(exc.read(4096))
+        for obj, field in (("detail", "status"), ("error", "code")):
+            item = body.get(obj)
+            value = item.get(field) if isinstance(item, dict) else None
+            if isinstance(value, str) and value.lower() in _PROVIDER_KIND:
+                kind = _PROVIDER_KIND[value.lower()]
+                break
     except Exception:
-        return ""
-    if not isinstance(body, dict):
-        return ""
-    error = body.get("detail", body.get("error"))
-    if isinstance(error, str):
-        error = {"message": error}
-    if not isinstance(error, dict):
-        return ""
-    status = str(error.get("status", error.get("code", ""))).lower()
-    message = error.get("message")
-    message = " ".join(message.split()) if isinstance(message, str) else ""
-    if "voices_read" in message.lower() or status == "voices_read":
-        return "voices_read"
-    if status in ("quota_exceeded", "insufficient_quota", "quota_exhausted") or re.search(
-            r"\bquota (?:has been |is )?(?:exceeded|exhausted)\b", message, re.I):
-        return "quota"
-    if exc.code in (400, 422) and "<" not in message and not ai_accounts.contains_secret(message):
-        return message[:300]
-    return ""
+        pass
+    exc._ai_kind = kind
+    return kind
 
 
-def _http_message(provider, code, detail=None):
+def _http_message(provider, code, kind=None):
     name = _PROVIDER_NAMES[provider]
-    if provider == "elevenlabs" and detail == "quota":
-        msg = (f"Das {name}-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand; "
-               "es füllt sich zum nächsten Abrechnungszeitraum wieder auf.")
-    elif code == 401:
+    kind = kind or _HTTP_KIND.get(code)
+    if kind == Failure.QUOTA and provider == "elevenlabs":
+        msg = "Das ElevenLabs-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand."
+    elif kind == Failure.QUOTA:
+        msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
+    elif kind == Failure.KEY_INVALID:
         msg = f"{name} hat den Schlüssel abgelehnt (ungültig oder abgelaufen). Prüfe ihn unter KI & Dienste."
     elif code == 402 and provider == "openrouter":
         msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
     elif code == 402:
         msg = (f"{name} verlangt dafür ein bezahltes Abo (zum Beispiel für diese Stimme). "
                "Prüfe unter KI & Dienste, zu welchem Konto der Schlüssel von funkeykid gehört.")
-    elif code == 403:
+    elif kind == Failure.PERMISSION:
         msg = f"{name} erlaubt diesem Schlüssel das nicht. Prüfe seine Berechtigungen bei {name}."
-    elif code == 429:
+    elif kind == Failure.RATE_LIMIT:
         msg = f"{name} bekommt gerade zu viele Anfragen. Versuch es in einer Minute nochmal."
     elif 500 <= code < 600:
         msg = f"{name} hat gerade ein Problem (Fehler {code}). Versuch es gleich nochmal."
@@ -6082,24 +6138,21 @@ def _http_message(provider, code, detail=None):
 
 
 def _provider_error(provider, exc):
-    """Return a parent-facing message, status and safe detail. Providers can echo secrets
-    in the reason, body or exception. Only validated details reach the page."""
+    """Only our sentences and structured classifications leave the provider boundary."""
     import urllib.error
-    name = _PROVIDER_NAMES.get(provider, provider)
+    name = _PROVIDER_NAMES[provider]
     if isinstance(exc, aiaccounts.AccountUnavailable):
-        return "Das gewählte Konto wurde während der Arbeit entfernt oder ist nicht mehr verfügbar.", None, "account_unavailable"
+        return _LOG_ERROR[Failure.ACCOUNT_GONE], None, Failure.ACCOUNT_GONE
     if isinstance(exc, urllib.error.HTTPError):
-        code = exc.code
-        detail = _provider_detail(exc)
-        msg = _http_message(provider, code, detail)
-        return msg, code, detail
+        kind = _classification(exc)
+        return _http_message(provider, exc.code, kind), exc.code, kind
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
-        return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, type(exc).__name__
+        return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, Failure.NETWORK
     if isinstance(exc, _Refused):                   # our own checks: empty result, no image data
-        return f"{name}: {exc}", None, type(exc).__name__
-    if isinstance(exc, ValueError):                 # not the JSON or the picture it should be
-        return f"{name} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal.", None, type(exc).__name__
-    return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, type(exc).__name__
+        return f"{name}: {exc}", None, Failure.OTHER
+    if isinstance(exc, ValueError):
+        return f"{name} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal.", None, Failure.INVALID_RESPONSE
+    return f"Bei {name} ist ein unerwarteter Fehler aufgetreten.", None, Failure.OTHER
 
 
 JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Schreibrechte?). Versuch es gleich nochmal."
@@ -6107,30 +6160,30 @@ JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Sc
 
 def _job_prep_failed(job_id, exc, action, model, prompt):
     """FUNK-146: a job that failed before its provider was asked: nothing was sent, nothing is paid."""
-    detail = f"{type(exc).__name__}: {exc}"[:300]
+    detail = JOB_NOT_PREPARED
     gen_jobs[job_id].update({"status": "error", "error": JOB_NOT_PREPARED, "error_code": None,
                              "error_detail": detail, "finished": time.time()})
     _diag(f"[gen] {job_id}: not prepared: {detail}")
     try:
-        _ai_log_entry(action, model, prompt, f"nicht gesendet: {detail}", "error")
+        _ai_log_entry(action, model, prompt, detail, "error")
     except Exception as e:
         _diag(f"[gen] {job_id}: not logged: {e!r}")
 
 
 def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
-    """Mark a generation job failed with the parent-facing reason, and log the safe detail.
+    """Report a local message and record only the classification in the log.
 
     FUNK-146: a job whose file is already made and stored (_done) keeps its result: what fails
     after that is only its own "ok" log line, and the file is paid and there."""
-    msg, code, detail = _provider_error(provider, exc)
+    msg, code, kind = _provider_error(provider, exc)
     job = gen_jobs[job_id]
     if job.get("_done"):
-        _diag(f"[gen] {job_id}: failed after its result, which stays: {exc!r}")
+        _diag(f"[gen] {job_id}: failed after its result, which stays: {kind}")
         return
     job.update({"status": "error", "error": msg, "error_code": code,
-                "error_detail": detail, "finished": time.time()})
+                "error_detail": msg, "error_kind": kind, "finished": time.time()})
     try:
-        _ai_log_entry(action, model, prompt, f"{code or ''} {detail or msg}".strip(), "error", cost_usd=cost_usd)
+        _ai_log_entry(action, model, prompt, msg, "error", error_kind=kind, cost_usd=cost_usd)
     except Exception as e:
         _diag(f"[gen] {job_id}: failure not logged: {e!r}")
 
@@ -6150,18 +6203,16 @@ def _job_run(job_id, worker, *args):
     """A job's thread (FUNK-146): whatever escapes the worker ends the job as failed (unless it
     already has a result), and a job whose end was not handed on yet is handed on once here
     (_job_finished), so no job stays "generating" for good and nothing waits for it forever."""
-    why = None
     try:
         worker(job_id, *args)
     except Exception as e:
-        why = f"{type(e).__name__}: {e}"[:300]
-        _diag(f"[gen] {job_id}: worker broke off: {e!r}")
+        _diag(f"[gen] {job_id}: worker broke off: {type(e).__name__}")
     job = gen_jobs.get(job_id)
     if job is None or job.get("_ended"):     # handed on by the worker (this thread): the loop may be finishing it now
         return
     if not job.get("_done") and job.get("status") not in ("done", "error"):
         job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,        # also one that returned
-                    "error_detail": why or "ended without a result", "finished": time.time()})   # without an end
+                    "error_detail": JOB_BROKE_OFF, "finished": time.time()})   # without an end
     try:
         _job_finished(job_id)
     except Exception as e:
@@ -6175,7 +6226,7 @@ def _job_start(job_id, worker, *args):
         return True
     except RuntimeError as e:
         gen_jobs[job_id].update({"status": "error", "error": "Konnte nicht starten. Versuch es gleich nochmal.", "error_code": None,
-                                 "error_detail": str(e)[:300], "finished": time.time()})
+                                 "error_detail": "Konnte nicht starten. Versuch es gleich nochmal.", "finished": time.time()})
         print(f"[gen] {job_id}: no thread: {e}", flush=True)
         sse_broadcast("gen_update", gen_jobs[job_id])
         return False
@@ -6414,7 +6465,8 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
         out = auth.checked(d["choices"][0]["message"]["content"] or "").strip().strip('"').strip("„“").strip()
     except Exception as e:
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, f"failed: {type(e).__name__}", "error", cost_usd=cost)
+        msg, _, failure = _provider_error("openrouter", e)
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure)
         return None, e
     if not out or len(out) > 400:
         return None, _Refused("keine brauchbare Übersetzung erhalten")
@@ -6964,8 +7016,8 @@ async def api_voice_list(request):
         d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path, auth)
         auth.checked(json.dumps(d, ensure_ascii=False))
     except Exception as e:
-        msg, code, detail = _provider_error("elevenlabs", e)
-        if code in (401, 403) and detail == "voices_read":
+        msg, code, kind = _provider_error("elevenlabs", e)
+        if code in (401, 403) and kind == Failure.PERMISSION:
             msg = "Der ElevenLabs-Schlüssel darf keine Stimmen auflisten (Berechtigung „Voices: Read“ fehlt)."
         return web.json_response({"error": msg, "error_code": code}, status=502)
     rows = [_voice_row(v, source != "mine") for v in (d.get("voices") or []) if v.get("voice_id")]
@@ -7033,8 +7085,8 @@ async def _voice_test_make(name, text, profile, lang, bound):
         os.makedirs(_voice_test_dir(), exist_ok=True)
         atomicwrite.replace(os.path.join(_voice_test_dir(), name), audio)
     except Exception as e:
-        msg, code, detail = _provider_error("elevenlabs", e)
-        _ai_log_entry("tts-test", label, text, f"{code or ''} {detail or msg}".strip(), "error")
+        msg, code, kind = _provider_error("elevenlabs", e)
+        _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind)
         return msg, code
     _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text))
     return None
@@ -7115,7 +7167,7 @@ async def api_voice_meta(request):
 FILL_KINDS = ("DE",)
 FILL_MODES = ("missing", "redo")          # FUNK-87: make what is missing / redo what an older voice made
 FILL_SAMPLE_WAIT = 1800                   # seconds a run waits for the parent to hear its first word
-FILL_STOP_CODES = (401, 402, 403)          # the key or the plan: every further word would fail too
+FILL_STOP_KINDS = {Failure.KEY_INVALID, Failure.PAYMENT, Failure.PERMISSION, Failure.QUOTA, Failure.ACCOUNT_GONE}
 FILL_RETRY_429 = (10, 30)                  # seconds before the first and the second retry of a 429
 FILL_MAX_FAILS_IN_ROW = 3
 FILL_FAILED_WORDS_MAX = 50
@@ -7290,8 +7342,7 @@ def _fill_attach(set_id, letter, entry_id, kind, job):
 
 
 def _fill_fatal(job):
-    code = job.get("error_code")
-    return code in FILL_STOP_CODES or job.get("error_detail") in ("quota", "account_unavailable")
+    return job.get("error_kind") in FILL_STOP_KINDS
 
 
 async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, hold=False):
@@ -7316,7 +7367,7 @@ async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, ho
         if job is not None and not job.get("_ended"):
             if not job.get("_done") and job.get("status") not in ("done", "error"):
                 job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,
-                            "error_detail": f"{type(ex).__name__}: {ex}"[:300], "finished": time.time()})
+                            "error_detail": JOB_BROKE_OFF, "finished": time.time()})
             _job_finished(job_id)           # failed: announced; stored: finalized on the event loop
     # a successful job becomes "done" on the event loop (_finalize_job, scheduled by the worker)
     for _ in range(400):
@@ -7364,7 +7415,7 @@ async def _fill_worker(run, items):
                 run["current"], run["current_letter"] = word, letter
                 _fill_broadcast(run)
                 job = await _fill_one(run, letter, entry_id, word, text, profile, replace=old, hold=held)
-                if job.get("status") == "error" and job.get("error_code") == 429 and waits and not run["stopping"]:
+                if job.get("status") == "error" and job.get("error_kind") == Failure.RATE_LIMIT and waits and not run["stopping"]:
                     await asyncio.sleep(waits.pop(0))
                     if not run["stopping"]:
                         continue                    # checked again from the top: the slot may be filled now
@@ -7416,7 +7467,7 @@ async def _fill_worker(run, items):
             _fill_broadcast(run)
     except Exception as ex:                         # never a run that says "running" forever
         print(f"[fill] {run['id']}: {type(ex).__name__}: {ex}", flush=True)
-        run["status"], run["error"] = "error", f"Unerwarteter Fehler ({type(ex).__name__})."
+        run["status"], run["error"] = "error", JOB_BROKE_OFF
     finally:
         run["phase"], run["sample"] = None, None
         if run["status"] == "running":
@@ -7699,7 +7750,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             content = auth.checked(d["choices"][0]["message"]["content"])
             json_match = re.search(r'\{[^}]+\}', content)
             if not json_match:
-                _ai_log_entry("suggest", model, user_msg, content[:200], "parse_error", cost_usd=cost)
+                _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost)
                 continue
 
             suggestion = json.loads(json_match.group())
@@ -7732,12 +7783,12 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             return web.json_response(suggestion)
 
         except Exception as e:
-            msg, code, detail = _provider_error("openrouter", e)
-            _ai_log_entry("suggest", model, user_msg, f"{code or ''} {detail or msg}".strip(), "error", cost_usd=cost)
-            return web.json_response({"error": msg, "error_code": code, "error_detail": detail}, status=502)
+            msg, code, kind = _provider_error("openrouter", e)
+            _ai_log_entry("suggest", model, user_msg, msg, "error", error_kind=kind, cost_usd=cost)
+            return web.json_response({"error": msg, "error_code": code, "error_detail": msg, "error_kind": kind}, status=502)
 
     # All 3 attempts returned excluded words or words for another letter: say so instead of showing one
-    _ai_log_entry("suggest", model, user_msg, f"FAILED after 3 attempts", "error")
+    _ai_log_entry("suggest", model, user_msg, None, "error")
     if wrong_letter:
         return web.json_response({
             "error": f"Die KI fand nach 3 Versuchen kein passendes Wort mit {letter}. Nochmal versuchen oder selbst eintippen.",

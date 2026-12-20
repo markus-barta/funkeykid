@@ -106,7 +106,7 @@ def test_a_folder_that_cannot_be_made_ends_the_job_before_anything_is_sent(serve
     monkeypatch.setattr(server.os, "makedirs", makedirs)
     job(server)
     j = run(server)
-    assert j["status"] == "error" and j["error"] == server.JOB_NOT_PREPARED and "PermissionError" in j["error_detail"]
+    assert j["status"] == "error" and j["error"] == server.JOB_NOT_PREPARED and j["error_detail"] == server.JOB_NOT_PREPARED
     assert j["finished"] and announced(world)[-1] == "error"
     assert world.calls == [] and world.costs == [] and world.log == ["error"]
 
@@ -128,7 +128,7 @@ def test_whatever_escapes_a_worker_ends_its_job(server, world):
     job(server)
     server._job_run("img_1", worker)
     j = server.gen_jobs["img_1"]
-    assert j["status"] == "error" and j["error"] == server.JOB_BROKE_OFF and "KeyError" in j["error_detail"]
+    assert j["status"] == "error" and j["error"] == server.JOB_BROKE_OFF and j["error_detail"] == server.JOB_BROKE_OFF
     assert announced(world)[-1] == "error"
 
 
@@ -154,7 +154,7 @@ def test_a_worker_that_returns_without_an_end_has_failed(server, world):
     job(server)
     server._job_run("img_1", lambda job_id: None)
     j = server.gen_jobs["img_1"]
-    assert j["status"] == "error" and j["error_detail"] == "ended without a result" and announced(world) == ["error"]
+    assert j["status"] == "error" and j["error_detail"] == server.JOB_BROKE_OFF and announced(world) == ["error"]
 
 
 def test_an_end_the_worker_handed_on_is_not_handed_on_again(server, world):

@@ -6678,9 +6678,9 @@ async def api_generate_sound(request):
     word = data.get("word", "")
     prompt = data.get("prompt", _get_sound_prompt().format(word=word))
     duration = data.get("duration", 4)
-    filename = _claim_media_name(data.get("filename"), _slugify(word), "mp3", SOUND_DIRS)
+    filename = _claim_generation_name(data.get("filename"), _slugify(word), "sound")
     if not filename:
-        return _bad_request("invalid filename")
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
     bound = ai_accounts.bind()
     if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
@@ -6802,9 +6802,9 @@ async def api_generate_image(request):
     word = data.get("word", "")
     description = data.get("description", word)
     prompt = data.get("prompt", _get_image_prompt().format(description=description))
-    filename = _claim_media_name(data.get("filename"), _slugify(word), "png", IMAGE_DIRS)
+    filename = _claim_generation_name(data.get("filename"), _slugify(word), "image")
     if not filename:
-        return _bad_request("invalid filename")
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit .png, .jpg, .jpeg oder .gif."}, status=400)
     model = data.get("model")
     try:
         target = _job_target(data.get("target"), "IMG")
@@ -6929,9 +6929,9 @@ async def api_generate_tts(request):
         return _refused(e)
     if data.get("voice_id") and _VOICE_ID_RE.match(str(data["voice_id"])):
         profile = dict(profile, voice_id=data["voice_id"], voice_name=KNOWN_VOICE_NAMES.get(data["voice_id"], ""))
-    filename = _claim_media_name(data.get("filename"), _slugify(text), "mp3", SOUND_DIRS)
+    filename = _claim_generation_name(data.get("filename"), _slugify(text), "sound")
     if not filename:
-        return _bad_request("invalid filename")
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
     word = data.get("word", text)
     bound = ai_accounts.bind()
     if not bound["elevenlabs"]:
@@ -6991,9 +6991,19 @@ async def api_generate_track(request):
         if running is not None:
             _job_takes(op, running)
             return _job_again(running["id"])
-    filename = _claim_media_name(data.get("filename"), base, "mp3", SOUND_DIRS)
+    if meta["generator"] == "tts":
+        # For TTS the `prompt` IS the text to speak. If caller didn't pass one,
+        # fall back to the word (works for DE; EN callers should send an English word).
+        text = want
+        profile = _profile_for_kind(kind)               # FUNK-85: the language's voice, model and code
+        try:
+            aiaccounts.check_tts_input(text, profile["model"])
+        except aiaccounts.TTSInputError as e:
+            return _refused(e)
+
+    filename = _claim_generation_name(data.get("filename"), base, "sound")
     if not filename:
-        return _bad_request("invalid filename")
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
 
     if meta["generator"] == "sfx":
         bound = ai_accounts.bind()
@@ -7014,14 +7024,6 @@ async def api_generate_track(request):
         bound = ai_accounts.bind()
         if not bound["elevenlabs"]:
             return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
-        # For TTS the `prompt` IS the text to speak. If caller didn't pass one,
-        # fall back to the word (works for DE; EN callers should send an English word).
-        text = want
-        profile = _profile_for_kind(kind)               # FUNK-85: the language's voice, model and code
-        try:
-            aiaccounts.check_tts_input(text, profile["model"])
-        except aiaccounts.TTSInputError as e:
-            return _refused(e)
         if data.get("bulk") and not _voice_approved(profile):
             # FUNK-87: many words at once only in a voice the parent heard and approved (another page may have
             # switched the voice since this page looked)
@@ -8698,6 +8700,18 @@ def _referenced_names(*things):
 
 MEDIA_NAME_MAX = 200     # what set export/import and key maps accept (setbundle, keymap)
 _MEDIA_NAME = re.compile(r"[^/\\\x00]{1,%d}" % MEDIA_NAME_MAX)
+
+
+def _claim_generation_name(requested, base, kind):
+    """Only claim names the library can serve. Uploads have separate conversion rules."""
+    extensions = ("mp3",) if kind == "sound" else UPLOAD_EXTS["image"]
+    if isinstance(requested, str) and "." in requested:
+        stem, _, ext = requested.rpartition(".")
+        if ext.lower() not in extensions:
+            return None
+        requested = stem + "." + ext.lower()
+    folders = SOUND_DIRS if kind == "sound" else IMAGE_DIRS
+    return _claim_media_name(requested, base, extensions[0], folders)
 
 
 def _claim_media_name(requested, base, ext, folders):

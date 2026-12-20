@@ -1372,3 +1372,46 @@ def test_invalid_audio_is_billed_but_never_published_or_applied(accounts, tmp_pa
     assert all(e["tracks"]["DE"]["file"] == "a.mp3" for e in entries)
     assert [p.name for p in Path(server.SOUNDS_DIR).iterdir()] == ["a.mp3"]
     assert not list(Path(server.AI_SOUNDS_DIR).iterdir()) and not list((tmp_path / ".staging").glob("*"))
+
+
+def test_unsupported_generation_names_are_refused_before_dispatch(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "_issued_media_names", set())
+    monkeypatch.setattr(server, "_job_start", lambda *args: pytest.fail("unexpected job"))
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            for route, data in [
+                ("tts", {"text": "Anna", "filename": "anna.m4a"}),
+                ("sound", {"word": "Hund", "filename": "hund.ogg"}),
+                ("track", {"word": "Hund", "kind": "FX", "filename": "hund.wav"}),
+                ("track", {"word": "Anna", "kind": "DE", "filename": "anna.aac"}),
+                ("image", {"word": "Affe", "filename": "affe.webp"}),
+            ]:
+                result = await client.post("/api/generate/" + route, json=data)
+                assert result.status == 400 and "Dateinamen" in (await result.json())["error"]
+
+    asyncio.run(run())
+    assert not server.gen_jobs and not server._issued_media_names
+    for ext in server.UPLOAD_EXTS["image"]:
+        assert server._claim_generation_name("bild." + ext.upper(), "x", "image") == "bild." + ext
+    assert server._claim_generation_name("Wort", "x", "sound") == "Wort.mp3"
+
+
+@pytest.mark.parametrize("model", server.TTS_MODELS)
+def test_over_budget_track_keeps_requested_name_free(accounts, tmp_path, monkeypatch, model):
+    setup_data(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "_issued_media_names", set())
+    monkeypatch.setattr(server, "_job_start", lambda *args: True)
+    server.settings["voice_languages"]["de"]["model"] = model
+    data = {"word": "Anna", "kind": "DE", "filename": "anna.mp3"}
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            path = "/api/generate/track"
+            result = await client.post(path, json=dict(data, prompt="a" * (aiaccounts.TTS_CHAR_LIMIT[model] + 1)))
+            assert result.status == 400 and not server.gen_jobs and not server._issued_media_names
+            result = await client.post(path, json=data)
+            assert result.status == 200 and (await result.json())["filename"] == "anna.mp3"
+
+    asyncio.run(run())

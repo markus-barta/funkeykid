@@ -34,19 +34,18 @@ class Req:
 
 
 def suggest(monkeypatch, letter, answers):
-    import urllib.request
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound": t)
+    monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: t)
     asked, queue = [], list(answers)
 
-    def fake(req, timeout=None):
+    def fake(_transfer, req, timeout=None):
         asked.append(json.loads(req.data))
         word = queue.pop(0)
         return Resp(json.dumps({"choices": [{"message": {"content": json.dumps(
             {"word": word, "sound_description": "a sound", "image_description": "a picture"})}}]}).encode())
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": letter}))).body)
     return d, asked
 
@@ -77,13 +76,12 @@ def test_the_returned_word_has_no_article_and_is_nfc(monkeypatch):
 
 @pytest.mark.parametrize("stored,answer", [("die Ölkanne", "Ölkanne"), ("O\u0308lkanne", "Ölkanne"), ("Ölkanne", "die O\u0308lkanne")])
 def test_stored_exclusions_are_compared_normalized(monkeypatch, stored, answer):
-    import urllib.request
     monkeypatch.setattr(server, "settings", {"sets": {}, "blacklist": {"Ö": [stored]}, "ai_prompts": {}})
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound": t)
+    monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: t)
     queue = [answer, "Öl"]
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Resp(json.dumps({"choices": [{"message": {"content": json.dumps({"word": queue.pop(0)})}}]}).encode()))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: Resp(json.dumps({"choices": [{"message": {"content": json.dumps({"word": queue.pop(0)})}}]}).encode()))
     d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": "Ö"}))).body)
     assert d["word"] == "Öl" and queue == []
 

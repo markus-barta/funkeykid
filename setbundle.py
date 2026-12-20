@@ -244,7 +244,7 @@ def _inside(base, path):
     return p != b and os.path.commonpath([b, p]) == b
 
 
-def build_zip(set_id, set_data, sounds_dir, images_dir, version=""):
+def build_zip(set_id, set_data, sounds_dir, images_dir, version="", check_output=None):
     """The ZIP bytes for a set: manifest plus every referenced file that exists.
 
     The set is written as stored (the server passes a normalized copy); export
@@ -263,8 +263,14 @@ def build_zip(set_id, set_data, sounds_dir, images_dir, version=""):
                 else:
                     missing.append(f"{folder}/{name}")
         manifest = {"format": FORMAT, "set_id": set_id, "funkeykid": version, "set": set_data, "missing": missing}
-        z.writestr(MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=1), compress_type=zipfile.ZIP_DEFLATED)
-    return buf.getvalue()
+        document = json.dumps(manifest, ensure_ascii=False, indent=1)
+        z.writestr(MANIFEST, document, compress_type=zipfile.ZIP_DEFLATED)
+    body = buf.getvalue()
+    if check_output:
+        # Media and filenames are stored verbatim. Check the manifest before
+        # compression as well, since its plaintext is absent from the ZIP.
+        check_output(document, body)
+    return body
 
 
 # ── import ───────────────────────────────────────────────────────────────────

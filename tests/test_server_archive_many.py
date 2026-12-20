@@ -45,7 +45,10 @@ def call(*requests):
         out = []
         async with TestClient(TestServer(server.create_app())) as c:
             for path, body in requests:
-                r = await c.post(path, **({"data": body} if isinstance(body, (bytes, str)) else {"json": body}))
+                if isinstance(body, (bytes, str)):
+                    r = await c.post(path, data=body, headers={"Content-Type": "application/json"})
+                else:
+                    r = await c.post(path, json=body)
                 out.append((r.status, json.loads(await r.read())))
         return out
     return asyncio.run(go())

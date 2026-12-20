@@ -10,7 +10,6 @@ import json
 import os
 import sys
 import urllib.error
-import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -53,7 +52,7 @@ def server(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "gen_jobs", {})
     monkeypatch.setattr(server, "gen_ops", {})
     monkeypatch.setattr(server, "_loop", None)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     return server
 
 
@@ -67,12 +66,12 @@ def world(server, monkeypatch):
     w = World()
     w.calls, w.costs, w.log, w.events = [], [], [], []
 
-    def urlopen(req, timeout=None):
+    def urlopen(_transfer, req, timeout=None):
         w.calls.append(req.full_url)
         if w.fail:
             raise w.fail
         return Resp(json.dumps(w.answer).encode())
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("aiaccounts._Transfer._open", urlopen)
     monkeypatch.setattr(server, "_cost_record", lambda provider, kind, **k: w.costs.append((provider, kind, k.get("usd"))))
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: w.log.append(a[4] if len(a) > 4 else k.get("status")))
     monkeypatch.setattr(server, "sse_broadcast", lambda kind, d=None: w.events.append((kind, dict(d or {}))))
@@ -106,7 +105,7 @@ def test_a_folder_that_cannot_be_made_ends_the_job_before_anything_is_sent(serve
     monkeypatch.setattr(server.os, "makedirs", makedirs)
     job(server)
     j = run(server)
-    assert j["status"] == "error" and j["error"] == server.JOB_NOT_PREPARED and "PermissionError" in j["error_detail"]
+    assert j["status"] == "error" and j["error"] == server.JOB_NOT_PREPARED and j["error_detail"] == server.JOB_NOT_PREPARED
     assert j["finished"] and announced(world)[-1] == "error"
     assert world.calls == [] and world.costs == [] and world.log == ["error"]
 
@@ -128,7 +127,7 @@ def test_whatever_escapes_a_worker_ends_its_job(server, world):
     job(server)
     server._job_run("img_1", worker)
     j = server.gen_jobs["img_1"]
-    assert j["status"] == "error" and j["error"] == server.JOB_BROKE_OFF and "KeyError" in j["error_detail"]
+    assert j["status"] == "error" and j["error"] == server.JOB_BROKE_OFF and j["error_detail"] == server.JOB_BROKE_OFF
     assert announced(world)[-1] == "error"
 
 
@@ -154,7 +153,7 @@ def test_a_worker_that_returns_without_an_end_has_failed(server, world):
     job(server)
     server._job_run("img_1", lambda job_id: None)
     j = server.gen_jobs["img_1"]
-    assert j["status"] == "error" and j["error_detail"] == "ended without a result" and announced(world) == ["error"]
+    assert j["status"] == "error" and j["error_detail"] == server.JOB_BROKE_OFF and announced(world) == ["error"]
 
 
 def test_an_end_the_worker_handed_on_is_not_handed_on_again(server, world):
@@ -208,6 +207,29 @@ def test_the_image_worker_publishes_a_picture_and_its_cost(server, world):
     assert os.listdir(os.path.join(server.DATA_DIR, ".staging")) == []
 
 
+@pytest.mark.parametrize("ext", ["png", "jpg", "JPEG", "gif"])
+def test_generated_names_and_all_three_images_are_png(server, world, monkeypatch, ext):
+    from PIL import Image
+
+    # A provider may supply JPEG regardless of the requested library name.
+    source = io.BytesIO()
+    Image.new("RGB", (96, 80), "red").save(source, format="JPEG")
+    url = "data:image/jpeg;base64," + base64.b64encode(source.getvalue()).decode()
+    world.answer = {"choices": [{"message": {"images": [{"image_url": {"url": url}}]}}]}
+    monkeypatch.setattr(server, "_issued_media_names", {"ball.png"})
+    monkeypatch.setattr(server, "settings", {})
+    monkeypatch.setattr(server, "_job_start", lambda *args: server._job_run(*args) or True)
+    response = asyncio.run(server.api_generate_image(Req({"word": "Ball", "filename": "ball." + ext})))
+    result = json.loads(response.body)
+    assert response.status == 200 and result["filename"] == "ball-2.png"
+    assert server.gen_jobs[result["job_id"]]["path"] == "/images/ball-2.png"
+    for folder in server.IMAGE_DIRS:
+        with Image.open(os.path.join(folder, result["filename"])) as saved:
+            saved.load()
+            assert saved.format == "PNG"
+            assert saved.size == ((96, 80) if folder == server.AI_IMAGES_ORIG_DIR else (64, 64))
+
+
 def test_an_answer_without_a_picture_is_paid_and_says_so(server, world):
     world.answer = {"choices": [{"message": {"content": "Ich kann keine Bilder."}}], "usage": {"cost": 0.01}}
     job(server)
@@ -237,7 +259,7 @@ def test_a_timeout_is_not_paid_and_says_so(server, world):
                                          ("api_generate_tts", {"text": "Ball"})])
 def test_the_old_sound_routes_start_through_the_same_door(server, world, monkeypatch, route, body):
     """They started their thread by hand: a thread that could not start left the job "queued" for good."""
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     monkeypatch.setattr(server, "_claim_media_name", lambda want, stem, ext, folders: f"{stem}.{ext}")
 
     class NoThread:
@@ -261,7 +283,7 @@ def test_the_old_sound_routes_run_their_worker_through_the_net(server, world, mo
 
         def start(self):
             pass
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     monkeypatch.setattr(server.threading, "Thread", Thread)
     asyncio.run(server.api_generate_sound(Req({"word": "Ball", "prompt": "boing"})))
     assert started and started[0][0] is server._job_run and started[0][1][1] is server._gen_sound_worker
@@ -269,7 +291,7 @@ def test_the_old_sound_routes_run_their_worker_through_the_net(server, world, mo
 
 def stored_voice_whose_log_fails(server, world, monkeypatch):
     """A voice that ElevenLabs made and funkeykid stored, after which the AI log cannot take a line."""
-    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile: b"ID3" + b"\0" * 2000)
+    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile, bound=None: b"ID3" + b"\0" * 2000)
     monkeypatch.setattr(server, "_store_generated_sound", lambda data, name: True)
     monkeypatch.setattr(server, "_voice_meta_record", lambda name, profile: None)
     monkeypatch.setattr(server, "_slot_entry", lambda *a: None)

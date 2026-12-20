@@ -185,7 +185,8 @@ def test_a_state_that_cannot_be_dropped_is_still_kept(kept, clock, monkeypatch):
 
 def test_other_files_are_left_alone(kept, clock):
     os.makedirs(kept.folder)
-    for n in ("sets-1.json", "notes.txt", ".sets-1764457200000-day.json.abc.tmp"):
+    current_tmp = setbackup.atomicwrite.tmp_prefix("sets-1764457200000-day.json") + "0" * 16 + ".tmp"
+    for n in ("sets-1.json", "notes.txt", ".sets-1764457200000-day.json.abc.tmp", current_tmp):
         with open(os.path.join(kept.folder, n), "w") as f:
             f.write("x")
     for n in range(setbackup.KEEP_MAX + 3):

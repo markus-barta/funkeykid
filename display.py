@@ -73,7 +73,8 @@ def keyboard_info_payload(status):
 class Display:
     """Manages MQTT publishing and optional direct Pixoo control."""
 
-    def __init__(self, settings):
+    def __init__(self, settings, check_output=None):
+        self._check_output = check_output
         self.settings = settings
         self._mqtt_client = None
         self._mqtt_connected = False
@@ -103,7 +104,6 @@ class Display:
         identity = self._mqtt_identity()
         host, port, user, password, prefix = identity
 
-        print(f"[display] MQTT config: host={host}, port={port}, user={user}, pass={'***' if password else 'EMPTY!'}, prefix={prefix}", flush=True)
         try:
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
             if password:
@@ -113,8 +113,7 @@ class Display:
             # Last-will: the broker flips the retained keyboard-info to offline
             # when funkeykid dies or loses the network (FUNK-59/FUNK-58).
             client.will_set(
-                f"{prefix}/keyboard-info",
-                json.dumps(offline_keyboard_payload()),
+                *self._message(f"{prefix}/keyboard-info", offline_keyboard_payload()),
                 qos=1,
                 retain=True,
             )
@@ -235,6 +234,12 @@ class Display:
             "timestamp": time.time(),
         })
 
+    def _message(self, topic, payload):
+        body = json.dumps(payload)
+        if self._check_output:
+            self._check_output(topic, body)
+        return topic, body
+
     def _mqtt_publish(self, suffix, payload, qos=0, retain=False, quiet=False):
         """The only publish path. Topic and client are resolved under the lock,
         so nothing is published on a connection being retired (after its
@@ -247,12 +252,12 @@ class Display:
                 return None
             topic = self._topic(suffix)
             try:
-                result = client.publish(topic, json.dumps(payload), qos=qos, retain=retain)
+                result = client.publish(*self._message(topic, payload), qos=qos, retain=retain)
                 if result.rc != 0:
                     print(f"[display] MQTT publish failed: rc={result.rc} topic={topic}", flush=True)
                 return result
             except Exception as e:
-                print(f"[display] MQTT error on {topic}: {e}", flush=True)
+                print("[display] MQTT publish failed", flush=True)
                 return None
 
     def _pixoo_direct(self, letter, word, image, color):
@@ -281,8 +286,7 @@ class Display:
             self._closing = True
             if self._mqtt_connected:
                 try:
-                    info = client.publish(self._topic("keyboard-info"),
-                                          json.dumps(offline_keyboard_payload()),
+                    info = client.publish(*self._message(self._topic("keyboard-info"), offline_keyboard_payload()),
                                           qos=1, retain=True)
                 except Exception as e:
                     print(f"[display] MQTT offline publish failed: {e}", flush=True)

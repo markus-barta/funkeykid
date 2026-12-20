@@ -3,8 +3,10 @@ import asyncio
 import atexit
 import bisect
 import contextlib
+import contextvars
 import errno
 import functools
+import ipaddress
 import json
 import calendar
 import datetime
@@ -23,10 +25,14 @@ import time
 import unicodedata
 import uuid
 import weakref
+from collections import deque
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
+import aiaccounts
+from aiaccounts import Failure
 import atomicwrite
 import keymap
 import profiles
@@ -483,6 +489,8 @@ def _open_job_names():
 # roll does not empty "KI-Anfragen & Antworten" (FUNK-90). Prompts and short answers only, never keys.
 ai_log = []
 AI_LOG_MAX = 200
+AI_LOG_LINE_MAX = 64 * 1024
+_ai_log_refresh = threading.Event()
 AI_LOG_PATH = os.path.join(DATA_DIR, "ai-log.jsonl")
 _ai_log_lock = threading.Lock()          # guards the in-memory list only: entries come from the loop and workers
 _ai_log_lines = 0                        # lines in the file (writer thread only); rewritten to the newest at 2 × MAX
@@ -709,6 +717,7 @@ def save_settings():
             payload = (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         except UnicodeEncodeError:
             payload = (json.dumps(settings, indent=2, ensure_ascii=True) + "\n").encode("ascii")
+        _check_save(payload)
         before = _settings_bytes()
         try:
             _write_settings_bytes(payload)
@@ -746,7 +755,7 @@ class _BadRequest(_Refused):
 
 
 # Their texts are written for the parent. Every other ValueError is Python's own (a body that is not JSON).
-_REFUSALS = (_Refused, keymap.KeymapError, profiles.ProfileError, progress.ProgressError, quiz.QuizError, setbundle.BundleError)
+_REFUSALS = (_Refused, aiaccounts.TTSInputError, keymap.KeymapError, profiles.ProfileError, progress.ProgressError, quiz.QuizError, setbundle.BundleError)
 
 
 def _refused(e):
@@ -831,6 +840,47 @@ def _save_ids():
         print(f"[settings] entry ids not saved: {e}", flush=True)
 
 
+_PROTECTED = "Antwort enthielt geschützte Daten und wurde nicht gesendet."
+# Some handlers translate save failures into their own responses after rollback.
+# Remember a refusal for this request only, even when such a handler catches it.
+_save_blocked = contextvars.ContextVar("save_blocked", default=False)
+
+
+def _check_save(payload):
+    try:
+        ai_accounts.check_output(payload)
+    except aiaccounts.ProtectedData:
+        _save_blocked.set(True)
+        raise
+
+
+@web.middleware
+async def _protect_response(request, handler):
+    """Check buffered output last, including cache hits and error responses.
+    SSE checks each event at write time. FileResponse streams bypass this
+    middleware. Generated audio and image bytes are checked before storage.
+    """
+    token = _save_blocked.set(False)
+    try:
+        try:
+            response = await handler(request)
+        except web.HTTPException as error:
+            response = error
+        if _save_blocked.get():
+            raise aiaccounts.ProtectedData
+        # ZIPs have their own final check, including the uncompressed manifest.
+        if (isinstance(response, web.Response) and response.body is not None
+                and response.content_type != "application/zip"):
+            ai_accounts.check_output(response.body)
+        if isinstance(response, web.HTTPException):
+            raise response
+        return response
+    except aiaccounts.ProtectedData:
+        return web.json_response({"error": _PROTECTED}, status=500)
+    finally:
+        _save_blocked.reset(token)
+
+
 @web.middleware
 async def _save_errors(request, handler):
     """A change that could not be saved answers 500 with the reason (FUNK-111); a body nobody can read, 400."""
@@ -862,6 +912,65 @@ def _note_refs():
     _refs_seen = refs
 
 
+def _authority(value, scheme):
+    """Normalize one Host or URL authority, rejecting userinfo and ambiguous ports."""
+    match = re.fullmatch(r"(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?", value)
+    if not match or scheme not in ("http", "https"):
+        raise ValueError
+    host, port = match.groups()
+    if host.startswith("["):
+        host = str(ipaddress.IPv6Address(host[1:-1]))
+    else:
+        host = host.lower()
+        for label in host.removesuffix(".").split("."):
+            if not label or len(label) > 63 or label.startswith("-") or label.endswith("-"):
+                raise ValueError
+    port = int(port) if port else (443 if scheme == "https" else 80)
+    if not 0 < port <= 65535:
+        raise ValueError
+    return host, port
+
+
+def _same_origin(request):
+    """DEPLOY.md specifies direct HTTP on 8081. Trust the connection scheme only,
+    never forwarded headers. Absolute request targets must agree with the Host header."""
+    try:
+        host, = request.headers.getall("Host", [])
+        scheme = request.scheme
+        authority = _authority(host, scheme)
+        target = request.raw_path
+        if not target.startswith("/"):
+            url = urlsplit(target)
+            if url.scheme != scheme or _authority(url.netloc, scheme) != authority:
+                return False
+        header = "Origin" if "Origin" in request.headers else "Referer"
+        if header not in request.headers:
+            return True
+        source, = request.headers.getall(header)
+        if re.search(r"[\x00-\x20\x7f\\#]", source):
+            return False
+        if header == "Origin" and not re.fullmatch(r"https?://[^/?#]+", source, re.I):
+            return False
+        url = urlsplit(source)
+        return url.scheme == scheme and _authority(url.netloc, scheme) == authority
+    except ValueError:
+        return False
+
+
+@web.middleware
+async def _check_writes(request, handler):
+    """Check browser writes before any handler or side effect. Scripts may omit both headers."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        if not _same_origin(request):
+            return web.json_response({"error": "Anfragen von anderen Seiten sind nicht erlaubt."}, status=403)
+        if request.can_read_body:
+            upload = request.match_info.handler in (api_upload_sound, api_upload_image, api_import_set_preview)
+            expected = "multipart/form-data" if upload else "application/json"
+            if len(request.headers.getall("Content-Type", [])) != 1 or request.content_type != expected:
+                return web.json_response({"error": _BAD_REQUEST, "detail": f"expected {expected}"}, status=415)
+    return await handler(request)
+
+
 @web.middleware
 async def _note_changes(request, handler):
     if request.method in ("GET", "HEAD", "OPTIONS"):
@@ -883,6 +992,7 @@ def _settings_bytes():
 
 
 _settings_write_lock = threading.RLock()   # serialize + write as one step: the newest snapshot is written last
+ai_accounts = aiaccounts.Accounts(DATA_DIR, _settings_write_lock)
 _settings_write_mode = None     # atomicwrite.RENAME or IN_PLACE: found on the first save, logged once
 
 
@@ -1924,6 +2034,12 @@ def _progress_loop():
             _place_tick(state, time.monotonic())
         except Exception as e:
             print(f"[place] not saved: {e!r}", flush=True)
+        if time.monotonic() >= state.get("vault_check", 0):
+            state["vault_check"] = time.monotonic() + 3600
+            try:
+                ai_accounts.purge()
+            except OSError:
+                print("[vault] expired accounts could not be removed", flush=True)
         _sets_day_tick(state, time.strftime("%Y-%m-%d"), time.monotonic())
 
 
@@ -2377,22 +2493,28 @@ async def api_sse(request):
     resp.content_type = "text/event-stream"
     resp.headers["Cache-Control"] = "no-cache"
     resp.headers["X-Accel-Buffering"] = "no"
-    await resp.prepare(request)
-
-    q = asyncio.Queue()
-    sse_clients.add(q)
-
     # Send initial status immediately
     status = _keyboard_status()
     status["volume"] = current_volume
     status["mqtt_connected"] = display._mqtt_connected if display else False
     # the ping first: a page that has the status knows whether this server pings, whatever comes after it
-    await resp.write(f"{SSE_PING}event: status\ndata: {json.dumps(status)}\n\n".encode())
+    initial = f"{SSE_PING}event: status\ndata: {json.dumps(status)}\n\n".encode()
+    ai_accounts.check_output(initial)
+    await resp.prepare(request)
+    q = asyncio.Queue()
+    sse_clients.add(q)
 
     try:
+        payload = initial  # prepare() may have yielded across a credential change
         while True:
-            msg = await q.get()
-            await resp.write(msg.encode())
+            try:
+                ai_accounts.check_output(payload)
+            except aiaccounts.ProtectedData:
+                # The HTTP status is committed. Replace only this event.
+                error = json.dumps({"status": 500, "error": _PROTECTED})
+                payload = f"event: error\ndata: {error}\n\n".encode()
+            await resp.write(payload)
+            payload = (await q.get()).encode()
     except (asyncio.CancelledError, ConnectionResetError):
         pass
     finally:
@@ -2689,7 +2811,7 @@ def _state_set(s):
     return out
 
 
-set_backups = setbackup.SetBackups(os.path.join(DATA_DIR, "set-backups"), lambda s: _state_set(s))
+set_backups = setbackup.SetBackups(os.path.join(DATA_DIR, "set-backups"), lambda s: _state_set(s), check_output=_check_save)
 
 
 def _keep_sets(why):
@@ -2927,8 +3049,15 @@ async def api_export_set(request):
     if stored is None:
         return web.json_response(_NO_SET, status=404)
     data = _export_copy(stored)               # snapshot now; the ZIP is built off the event loop
-    body = await asyncio.get_running_loop().run_in_executor(
-        None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION)
+    # A key may become known while the worker is building the archive or
+    # waiting for the web loop. Only publish a ZIP checked for this revision.
+    while True:
+        secrets = ai_accounts.snapshot()
+        body = await asyncio.get_running_loop().run_in_executor(
+            None, setbundle.build_zip, set_id, data, SOUNDS_DIR, IMAGES_DIR, VERSION,
+            secrets.check)
+        if ai_accounts.snapshot() is secrets:
+            break
     fname = re.sub(r"[^A-Za-z0-9._-]+", "-", set_id)[:60] or "set"
     print(f"[sets] exported {set_id} ({len(body)} bytes)", flush=True)
     return web.Response(body=body, content_type="application/zip",
@@ -4390,18 +4519,19 @@ def _publish_new(src, folder, want, folders):
     raise FileExistsError(want)
 
 
-def _normalize_staged(raw):
+def _normalize_staged(raw, *, generated=False):
     """Normalize a staged sound into a second staged file. Returns (path to publish, normalized).
 
-    The raw file is complete, so when normalization does not run or fails, the raw file is
-    what gets published (FUNK-1: the caller always gets a usable file); a half-written
-    normalized file is never used. Storage errors outside normalize_mp3 propagate.
+    Uploads retain their original file on failure. A failed encode of provider
+    audio must stop the job before either file enters the library.
     """
     out = _staging(raw.rpartition(".")[2])
     try:
-        normed = normalize_mp3(raw, out)
+        normed = normalize_mp3(raw, out, generated=generated)
     except OSError:                         # its own fallback copy failed (disk full): the raw file is complete
         _remove_quiet(out)
+        if generated:
+            raise
         return raw, False
     except BaseException:
         _remove_quiet(out)
@@ -4420,14 +4550,16 @@ def _store_generated_sound(audio_data, filename):
     try:
         with open(raw, "xb") as f:
             f.write(audio_data)
-        src, normed = _normalize_staged(raw)
+        src, normed = _normalize_staged(raw, generated=True)
         os.makedirs(SOUNDS_DIR, exist_ok=True)
-        _publish_exact(src, os.path.join(SOUNDS_DIR, filename))
-        try:
-            os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
-            _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, filename))
-        except OSError:
-            pass
+        parts = (audio_data, Path(src).read_bytes()) if normed else (audio_data,)
+        with ai_accounts.provider_commit(*parts):
+            _publish_exact(src, os.path.join(SOUNDS_DIR, filename))
+            try:
+                os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
+                _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, filename))
+            except OSError:
+                pass
         return normed
     finally:
         _remove_quiet(raw)
@@ -5206,15 +5338,26 @@ def _safe_file(folder, name):
     return path
 
 
+def _safe_media(folder, name, kind):
+    """Only direct library files of the requested kind, including after resolution."""
+    if not isinstance(name, str) or os.path.basename(name) != name or "\\" in name:
+        return None
+    extensions = tuple("." + ext for ext in UPLOAD_EXTS[kind])
+    path = _safe_file(folder, name)
+    if (path and name.lower().endswith(extensions) and path.lower().endswith(extensions)
+            and os.path.dirname(path) == os.path.realpath(folder)):
+        return path
+
+
 async def serve_sound(request):
-    path = _safe_file(SOUNDS_DIR, request.match_info["filename"])
+    path = _safe_media(SOUNDS_DIR, request.match_info["filename"], "sound")
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path)
 
 
 async def serve_image(request):
-    path = _safe_file(IMAGES_DIR, request.match_info["filename"])
+    path = _safe_media(IMAGES_DIR, request.match_info["filename"], "image")
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path)
@@ -5260,7 +5403,7 @@ async def serve_thumb(request):
     name = request.match_info["filename"]
     if size not in THUMB_SIZES or not isinstance(name, str) or not _MEDIA_NAME.fullmatch(name) or name.startswith("."):
         return web.Response(status=404)
-    orig, lib = _safe_file(AI_IMAGES_ORIG_DIR, name), _safe_file(IMAGES_DIR, name)   # FUNK-73 containment
+    orig, lib = _safe_media(AI_IMAGES_ORIG_DIR, name, "image"), _safe_media(IMAGES_DIR, name, "image")   # FUNK-73 containment
     if orig and lib and os.path.getmtime(lib) - os.path.getmtime(orig) > 60:
         orig = None                             # the library picture was replaced later (a set import): it wins
     if orig:
@@ -5278,7 +5421,10 @@ async def serve_thumb(request):
     except Exception as e:                       # not a picture PIL reads: the file itself, as it is
         print(f"[thumbs] {name}: {e}", flush=True)
         return web.FileResponse(src)
-    resp = web.FileResponse(dst)
+    safe = _safe_media(os.path.dirname(dst), os.path.basename(dst), "image")
+    if not safe:
+        return web.Response(status=404)
+    resp = web.FileResponse(safe)
     resp.headers["Cache-Control"] = "no-cache"   # revalidated each time (304 if unchanged): a replaced picture shows at once
     return resp
 
@@ -5391,11 +5537,11 @@ def _normalize_target_lufs():
         return -16.0
 
 
-def normalize_mp3(in_path, out_path):
+def normalize_mp3(in_path, out_path, *, generated=False):
     """Apply EBU R128 loudnorm with ffmpeg. Returns True on success.
 
-    Falls back to `shutil.copy2` if ffmpeg is absent, normalization is
-    disabled, or the encode fails — the caller always gets a usable file.
+    Copy when disabled or unavailable. Only user files may fall back to
+    the original after FFmpeg rejects the input.
     """
     import shutil
     if not _normalize_enabled():
@@ -5419,6 +5565,8 @@ def normalize_mp3(in_path, out_path):
             ],
             timeout=60,
         )
+        if generated and (code != 0 or not os.path.isfile(out_path) or not os.path.getsize(out_path)):
+            raise aiaccounts.InvalidAudio
         if code != 0:
             err = err.decode("utf-8", errors="replace")[:300]
             print(f"[norm] ffmpeg failed on {in_path}: {err}", flush=True)
@@ -5430,6 +5578,8 @@ def normalize_mp3(in_path, out_path):
         shutil.copy2(in_path, out_path)
         return False
     except subprocess.TimeoutExpired:
+        if generated:
+            raise aiaccounts.InvalidAudio from None
         print(f"[norm] ffmpeg timeout on {in_path}", flush=True)
         try:
             shutil.copy2(in_path, out_path)
@@ -5437,6 +5587,8 @@ def normalize_mp3(in_path, out_path):
             pass
         return False
     except Exception as e:
+        if generated:
+            raise
         print(f"[norm] unexpected error on {in_path}: {e}", flush=True)
         try:
             shutil.copy2(in_path, out_path)
@@ -5479,27 +5631,62 @@ def _get_suggest_prompt():
     return _ai_prompt("suggest", FALLBACK_SUGGEST_PROMPT)
 
 
-_AI_LOG_KEYS = ("timestamp", "action", "model", "prompt", "response", "status")
+_LOG_ERROR = {
+    Failure.QUOTA: "Das Kontingent ist aufgebraucht.",
+    Failure.PAYMENT: "Das Guthaben oder das Abo reicht nicht aus.",
+    Failure.ACCOUNT_GONE: "Das gewählte Konto wurde während der Arbeit entfernt oder ist nicht mehr verfügbar.",
+    Failure.KEY_INVALID: "Der Anbieter hat den Schlüssel abgelehnt.",
+    Failure.PERMISSION: "Dem Schlüssel fehlt eine Berechtigung.",
+    Failure.RATE_LIMIT: "Es gab zu viele Anfragen. Versuch es später nochmal.",
+    Failure.VALIDATION: "Der Anbieter hat die Anfrage abgelehnt.",
+    Failure.NETWORK: "Keine Verbindung zum Anbieter.",
+    Failure.INVALID_RESPONSE: "Die Antwort war unlesbar.",
+    Failure.OTHER: "Die Anfrage ist fehlgeschlagen.",
+}
 
 
-def _ai_log_text(v):
-    """A string that is valid UTF-8 (a lone surrogate becomes "?"), at most 500 characters."""
-    v = v if isinstance(v, str) else "" if v is None else str(v)
-    return v[:500].encode("utf-8", "replace").decode("utf-8")
-
-
-def _ai_log_clean(e):
-    """One stored entry as the page expects it, or None (FUNK-90: a broken line is skipped, never an error)."""
+def _log_kind(e):
     try:
-        if not isinstance(e, dict) or isinstance(e.get("timestamp"), bool) or not isinstance(e.get("timestamp"), (int, float)):
+        return Failure(e.get("error_kind"))
+    except (ValueError, TypeError):
+        pass
+    if e.get("status") == "parse_error":
+        return Failure.INVALID_RESPONSE
+    # Before FUNK-152 we prefixed the provider text with the HTTP status.
+    code = e.get("error_code")
+    response = e.get("response")
+    if type(code) is not int:
+        prefix = response[:4].strip() if isinstance(response, str) else ""
+        code = int(prefix) if len(prefix) == 3 and prefix.isdecimal() else None
+    return aiaccounts.HTTP_KIND.get(code, Failure.OTHER)
+
+
+def _ai_log_text(v, secrets):
+    v = v if isinstance(v, str) else "" if v is None else str(v)
+    v = v.encode("utf-8", "replace").decode("utf-8")
+    return "" if secrets.contains(v) else v[:500]
+
+
+def _ai_log_clean(e, secrets=None):
+    """Project a stored or new entry onto the public log schema."""
+    try:
+        if not isinstance(e, dict) or type(e.get("timestamp")) not in (int, float):
             return None
-        ts = float(e["timestamp"])                        # a huge integer raises OverflowError: skipped below
+        ts = float(e["timestamp"])
         if not math.isfinite(ts):
             return None
+        if secrets is None:
+            secrets = ai_accounts.snapshot()
         out = {"timestamp": ts}
-        for k in _AI_LOG_KEYS[1:]:
-            out[k] = _ai_log_text(e.get(k))
-        usd, chars = _cost_num(e.get("cost_usd")), _cost_num(e.get("chars"))    # FUNK-52: what this call cost
+        for k in ("action", "model", "status"):
+            out[k] = _ai_log_text(e.get(k), secrets)
+        if e.get("status") in ("error", "parse_error"):
+            kind = _log_kind(e)
+            out.update(prompt="", response=_LOG_ERROR[kind], error_kind=kind)
+        else:
+            for k in ("prompt", "response"):
+                out[k] = _ai_log_text(e.get(k), secrets)
+        usd, chars = _cost_num(e.get("cost_usd")), _cost_num(e.get("chars"))
         if usd is not None:
             out["cost_usd"] = round(float(usd), 6)
         if chars is not None:
@@ -5509,29 +5696,86 @@ def _ai_log_clean(e):
         return None
 
 
+def _clean_history(entries, secrets):
+    return [clean for entry in entries if (clean := _ai_log_clean(entry, secrets))]
+
+
+def _ai_secrets_changed(secrets):
+    # The account lock orders this with admission of new log entries. Never
+    # perform disk I/O here. Only the single writer owns the persisted buffer.
+    with _ai_log_lock:
+        ai_log[:] = _clean_history(ai_log, secrets)
+        if not (ai_log or _ai_log_lines):
+            return
+        _ai_log_refresh.set()
+        _ai_log_start_writer()
+        try:
+            _ai_log_queue.put_nowait(_COSTS_SAVE)  # wake the writer even when idle
+        except queue.Full:
+            pass  # the writer also checks the event on every queued item
+
+
+def _log_snapshot():
+    secrets = ai_accounts.snapshot()
+    ai_accounts.on_secrets_changed = _ai_secrets_changed
+    return secrets
+
+
+def _log_lines(f):
+    """Skip a whole oversized record, including any JSON-looking suffix."""
+    while line := f.readline(AI_LOG_LINE_MAX + 1):
+        if len(line) > AI_LOG_LINE_MAX:
+            while line and not line.endswith(b"\n"):
+                line = f.readline(AI_LOG_LINE_MAX + 1)
+            yield None
+        else:
+            yield line
+
+
+def _replace_log(path, entries, mode, secrets):
+    payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode()
+    secrets.check(payload)
+    atomicwrite.replace(path, payload, mode=mode, require_atomic=True)
+
+
 def _ai_log_load(path=None):
-    """The newest AI_LOG_MAX entries from the file (at start). Never raises: the log is only diagnostics."""
+    """Scan all lines once. Retain only the newest AI_LOG_MAX safe entries."""
+    # FUNK-152 release: both backups use
+    # FILES="settings.json .vault/ai-accounts.json ai-log.jsonl"
+    # Protect historical logs as secrets. Keep the sanitized log on rollback.
+    # Preserve .corrupt-* files, verify 0700/0600 and recover the master separately.
     global _ai_log_lines
     path = path or AI_LOG_PATH
-    entries, lines = [], 0
+    entries = deque(maxlen=AI_LOG_MAX)
+    lines, dirty = 0, False
+    secrets = _log_snapshot()
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            for line in f:
+        with open(path, "rb") as f:
+            mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+            for line in _log_lines(f):
                 lines += 1
+                if line is None:
+                    dirty = True
+                    continue
                 try:
-                    e = _ai_log_clean(json.loads(line))
-                except Exception:
-                    e = None
+                    raw = json.loads(line)
+                    e = _ai_log_clean(raw, secrets)
+                    dirty |= not e or any(k not in e or e[k] != v for k, v in raw.items())
+                except (ValueError, RecursionError):
+                    dirty = True
+                    continue
                 if e:
                     entries.append(e)
+        if dirty:
+            _replace_log(path, entries, mode, secrets)
+            lines = len(entries)
     except FileNotFoundError:
         pass
-    except Exception as e:
-        print(f"[ai-log] not read: {e}", flush=True)
-    # file order is write order (as the queue and compaction keep it): never re-sorted by a clock that may jump
+    except Exception:
+        print("[ai-log] Log konnte nicht vollständig geladen oder erneuert werden.", flush=True)
     with _ai_log_lock:
-        ai_log[:] = entries[-AI_LOG_MAX:]
-    _ai_log_saved[:] = entries[-AI_LOG_MAX:]
+        ai_log[:] = entries
+    _ai_log_saved[:] = entries
     _ai_log_lines = lines
 
 
@@ -5552,21 +5796,31 @@ def _ai_log_persist(entry):
     """Writer thread: append one entry; past 2 × AI_LOG_MAX lines, rewrite the file to the newest entries."""
     global _ai_log_lines, _ai_log_tail_checked
     try:
-        if _ai_log_lines >= 2 * AI_LOG_MAX:
-            # what the file already holds plus this entry, never the page's list: entries still queued append
-            # themselves, and a long queue can never empty the file
-            newest = (_ai_log_saved + [entry])[-AI_LOG_MAX:]
-            payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in newest).encode("utf-8", "replace")
-            atomicwrite.replace(AI_LOG_PATH, payload)
+        secrets = ai_accounts.snapshot()
+        if entry is None or _ai_log_lines >= 2 * AI_LOG_MAX:
+            # Compact from the writer's buffer only. Entries still queued will
+            # be checked against the current snapshot before their own append.
+            try:
+                mode = stat.S_IMODE(os.stat(AI_LOG_PATH).st_mode)
+            except FileNotFoundError:
+                mode = 0o600
+                _ai_log_lines, _ai_log_tail_checked = 0, False
+                _ai_log_saved.clear()
+            _ai_log_saved[:] = _clean_history(_ai_log_saved, secrets)
+            newest = (_ai_log_saved + ([entry] if entry is not None else []))[-AI_LOG_MAX:]
+            _replace_log(AI_LOG_PATH, newest, mode, secrets)
+            _ai_log_saved[:] = newest
             _ai_log_lines = len(newest)
             _ai_log_tail_checked = True
+            return
         else:
             line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", "replace")
+            secrets.check(line)
             if not _ai_log_tail_checked:                  # never glue an entry onto an unfinished last line
                 if _ai_log_needs_newline():
                     line = b"\n" + line
                 _ai_log_tail_checked = True
-            with open(AI_LOG_PATH, "ab") as f:
+            with open(AI_LOG_PATH, "ab", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
                 f.write(line)
             _ai_log_lines += 1
         _ai_log_saved.append(entry)
@@ -5580,6 +5834,9 @@ def _ai_log_write_loop():
     while True:
         entry = _ai_log_queue.get()
         try:
+            if _ai_log_refresh.is_set():
+                _ai_log_refresh.clear()
+                _ai_log_persist(None)
             if entry is not _COSTS_SAVE:
                 _ai_log_persist(entry)
             _costs_persist()                              # FUNK-52: the ledger, whenever it has unsaved changes
@@ -5662,6 +5919,39 @@ def _or_cost(d):
         return _cost_num(((d or {}).get("usage") or {}).get("cost"))
     except AttributeError:
         return None
+
+
+def _provider_object(value):
+    if not isinstance(value, dict) or value.get("error") is not None:
+        raise ValueError
+    return value
+
+
+class _MissingImage(ValueError):
+    pass
+
+
+def _generation(response, *, image=False):
+    """Keep billing even on invalid envelopes. None denotes a protocol
+    failure, distinct from a string the suggestion parser can retry.
+    """
+    data = json.load(response)
+    cost = _or_cost(data)
+    try:
+        choices = _provider_object(data).get("choices")
+        if not isinstance(choices, list) or not choices:
+            return cost, None
+        message = _provider_object(_provider_object(choices[0]).get("message"))
+        if image:
+            images = message.get("images")
+            if not isinstance(images, list) or not images:
+                return cost, None
+            value = _provider_object(_provider_object(images[0]).get("image_url")).get("url")
+        else:
+            value = message.get("content")
+        return cost, value if isinstance(value, str) else None
+    except ValueError:
+        return cost, None
 
 
 def _el_units(resp, fallback):
@@ -5924,23 +6214,25 @@ async def api_put_ai_costs_config(request):
     return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
 
 
-def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None):
+def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None, error_kind=None):
     """Log an AI request/response for the KI & Dienste page (kept across restarts, FUNK-90).
     Never raises and never touches the disk here: workers call it before their own error handling."""
     try:
-        entry = _ai_log_clean({"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
-                               "response": response_text or "", "status": status, "cost_usd": cost_usd, "chars": chars})
-        if entry is None:
-            return
-        _ai_log_start_writer()
-        with _ai_log_lock:                                # one order for the list and the writer's queue
-            ai_log.append(entry)
-            if len(ai_log) > AI_LOG_MAX:
-                del ai_log[:len(ai_log) - AI_LOG_MAX]
-            try:
-                _ai_log_queue.put_nowait(entry)
-            except queue.Full:                            # the disk is stuck: the page still has the entry
-                print("[ai-log] writer behind: entry kept in memory only", flush=True)
+        raw = {"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
+               "response": response_text or "", "status": status, "error_kind": error_kind, "cost_usd": cost_usd, "chars": chars}
+        with _settings_write_lock:
+            entry = _ai_log_clean(raw, _log_snapshot())
+            if entry is None:
+                return
+            _ai_log_start_writer()
+            with _ai_log_lock:                                # one order for the list and the writer's queue
+                ai_log.append(entry)
+                if len(ai_log) > AI_LOG_MAX:
+                    del ai_log[:len(ai_log) - AI_LOG_MAX]
+                try:
+                    _ai_log_queue.put_nowait(entry)
+                except queue.Full:                            # the disk is stuck: the page still has the entry
+                    print("[ai-log] writer behind: entry kept in memory only", flush=True)
     except Exception as e:
         print(f"[ai-log] entry dropped: {e}", flush=True)
         return
@@ -5950,67 +6242,55 @@ def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_u
 _PROVIDER_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
 
 
-def _provider_error(provider, exc):
-    """A failed AI call as (message for the parent, HTTP status or None, the provider's own words).
+def _http_message(provider, code, kind=None):
+    name = _PROVIDER_NAMES[provider]
+    kind = kind or aiaccounts.HTTP_KIND.get(code)
+    if kind == Failure.QUOTA and provider == "elevenlabs":
+        msg = "Das ElevenLabs-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand."
+    elif kind == Failure.QUOTA:
+        msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
+    elif kind == Failure.KEY_INVALID:
+        msg = f"{name} hat den Schlüssel abgelehnt (ungültig oder abgelaufen). Prüfe ihn unter KI & Dienste."
+    elif code == 402 and provider == "openrouter":
+        msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
+    elif code == 402:
+        msg = (f"{name} verlangt dafür ein bezahltes Abo (zum Beispiel für diese Stimme). "
+               "Prüfe unter KI & Dienste, zu welchem Konto der Schlüssel von funkeykid gehört.")
+    elif kind == Failure.PERMISSION:
+        msg = f"{name} erlaubt diesem Schlüssel das nicht. Prüfe seine Berechtigungen bei {name}."
+    elif kind == Failure.RATE_LIMIT:
+        msg = f"{name} bekommt gerade zu viele Anfragen. Versuch es in einer Minute nochmal."
+    elif 500 <= code < 600:
+        msg = f"{name} hat gerade ein Problem (Fehler {code}). Versuch es gleich nochmal."
+    elif code in (400, 422):
+        msg = f"{name} hat die Anfrage abgelehnt."
+    else:
+        msg = f"{name} hat mit Fehler {code} geantwortet."
+    return msg
 
-    FUNK-72: the page showed "HTTP Error 402: Payment Required". The message says what
-    happened and what to do, in German; the provider's text stays for the log and the
-    details line. An error body is read at most 4 KiB and never echoed in full.
-    """
+
+def _provider_error(provider, exc):
+    """Only our sentences and structured classifications leave the provider boundary."""
     import urllib.error
-    name = _PROVIDER_NAMES.get(provider, provider)
+    name = _PROVIDER_NAMES[provider]
+    if isinstance(exc, aiaccounts.AccountUnavailable):
+        return _LOG_ERROR[Failure.ACCOUNT_GONE], None, Failure.ACCOUNT_GONE
     if isinstance(exc, urllib.error.HTTPError):
-        code, detail = exc.code, ""
-        try:
-            raw = exc.read(4096).decode("utf-8", "replace")
-        except Exception:
-            raw = ""
-        try:
-            body = json.loads(raw) if raw else None
-        except ValueError:
-            body = None
-        if isinstance(body, dict):
-            d, err = body.get("detail"), body.get("error")
-            if isinstance(d, dict):
-                detail = str(d.get("message") or d.get("status") or "")
-            elif isinstance(d, str):
-                detail = d
-            elif isinstance(err, dict):
-                detail = str(err.get("message") or "")
-            elif isinstance(err, str):
-                detail = err
-        elif raw and not raw.lstrip().startswith("<"):
-            detail = raw
-        detail = " ".join(detail.split())[:300]
-        low = detail.lower()
-        if provider == "elevenlabs" and "quota" in low:
-            msg = (f"Das {name}-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand; "
-                   "es füllt sich zum nächsten Abrechnungszeitraum wieder auf.")
-        elif code == 401:
-            msg = f"{name} hat den Schlüssel abgelehnt (ungültig oder abgelaufen). Prüfe ihn unter KI & Dienste."
-        elif code == 402 and provider == "openrouter":
-            msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
-        elif code == 402:
-            msg = (f"{name} verlangt dafür ein bezahltes Abo (zum Beispiel für diese Stimme). "
-                   "Prüfe unter KI & Dienste, zu welchem Konto der Schlüssel von funkeykid gehört.")
-        elif code == 403:
-            msg = f"{name} erlaubt diesem Schlüssel das nicht. Prüfe seine Berechtigungen bei {name}."
-        elif code == 429:
-            msg = f"{name} bekommt gerade zu viele Anfragen. Versuch es in einer Minute nochmal."
-        elif 500 <= code < 600:
-            msg = f"{name} hat gerade ein Problem (Fehler {code}). Versuch es gleich nochmal."
-        elif code in (400, 422):
-            msg = f"{name} hat die Anfrage abgelehnt" + (f": {detail}" if detail else ".")
-        else:
-            msg = f"{name} hat mit Fehler {code} geantwortet."
-        return msg, code, detail
+        kind = getattr(exc, "kind", aiaccounts.HTTP_KIND.get(exc.code, Failure.OTHER))
+        return _http_message(provider, exc.code, kind), exc.code, kind
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
-        return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, str(exc)[:300]
+        return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, Failure.NETWORK
+    if isinstance(exc, aiaccounts.TTSInputError):
+        return str(exc), None, Failure.VALIDATION
+    if isinstance(exc, aiaccounts.InvalidAudio):
+        return "ElevenLabs hat keine lesbare Audiodatei geliefert.", None, Failure.INVALID_RESPONSE
+    if isinstance(exc, _MissingImage):
+        return "OpenRouter: Keine Bilddaten erhalten", None, Failure.INVALID_RESPONSE
     if isinstance(exc, _Refused):                   # our own checks: empty result, no image data
-        return f"{name}: {exc}", None, str(exc)[:300]
-    if isinstance(exc, ValueError):                 # not the JSON or the picture it should be
-        return f"{name} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal.", None, str(exc)[:300]
-    return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, str(exc)[:300]
+        return f"{name}: {exc}", None, Failure.OTHER
+    if isinstance(exc, ValueError):
+        return f"{name} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal.", None, Failure.INVALID_RESPONSE
+    return f"Bei {name} ist ein unerwarteter Fehler aufgetreten.", None, Failure.OTHER
 
 
 JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Schreibrechte?). Versuch es gleich nochmal."
@@ -6018,30 +6298,30 @@ JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Sc
 
 def _job_prep_failed(job_id, exc, action, model, prompt):
     """FUNK-146: a job that failed before its provider was asked: nothing was sent, nothing is paid."""
-    detail = f"{type(exc).__name__}: {exc}"[:300]
+    detail = JOB_NOT_PREPARED
     gen_jobs[job_id].update({"status": "error", "error": JOB_NOT_PREPARED, "error_code": None,
                              "error_detail": detail, "finished": time.time()})
     _diag(f"[gen] {job_id}: not prepared: {detail}")
     try:
-        _ai_log_entry(action, model, prompt, f"nicht gesendet: {detail}", "error")
+        _ai_log_entry(action, model, prompt, detail, "error")
     except Exception as e:
         _diag(f"[gen] {job_id}: not logged: {e!r}")
 
 
 def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
-    """Mark a generation job failed with the parent-facing reason, and log the provider's words.
+    """Report a local message and record only the classification in the log.
 
     FUNK-146: a job whose file is already made and stored (_done) keeps its result: what fails
     after that is only its own "ok" log line, and the file is paid and there."""
-    msg, code, detail = _provider_error(provider, exc)
+    msg, code, kind = _provider_error(provider, exc)
     job = gen_jobs[job_id]
     if job.get("_done"):
-        _diag(f"[gen] {job_id}: failed after its result, which stays: {exc!r}")
+        _diag(f"[gen] {job_id}: failed after its result, which stays: {kind}")
         return
     job.update({"status": "error", "error": msg, "error_code": code,
-                "error_detail": detail, "finished": time.time()})
+                "error_detail": msg, "error_kind": kind, "finished": time.time()})
     try:
-        _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
+        _ai_log_entry(action, model, prompt, msg, "error", error_kind=kind, cost_usd=cost_usd)
     except Exception as e:
         _diag(f"[gen] {job_id}: failure not logged: {e!r}")
 
@@ -6061,18 +6341,16 @@ def _job_run(job_id, worker, *args):
     """A job's thread (FUNK-146): whatever escapes the worker ends the job as failed (unless it
     already has a result), and a job whose end was not handed on yet is handed on once here
     (_job_finished), so no job stays "generating" for good and nothing waits for it forever."""
-    why = None
     try:
         worker(job_id, *args)
     except Exception as e:
-        why = f"{type(e).__name__}: {e}"[:300]
-        _diag(f"[gen] {job_id}: worker broke off: {e!r}")
+        _diag(f"[gen] {job_id}: worker broke off: {type(e).__name__}")
     job = gen_jobs.get(job_id)
     if job is None or job.get("_ended"):     # handed on by the worker (this thread): the loop may be finishing it now
         return
     if not job.get("_done") and job.get("status") not in ("done", "error"):
         job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,        # also one that returned
-                    "error_detail": why or "ended without a result", "finished": time.time()})   # without an end
+                    "error_detail": JOB_BROKE_OFF, "finished": time.time()})   # without an end
     try:
         _job_finished(job_id)
     except Exception as e:
@@ -6086,7 +6364,7 @@ def _job_start(job_id, worker, *args):
         return True
     except RuntimeError as e:
         gen_jobs[job_id].update({"status": "error", "error": "Konnte nicht starten. Versuch es gleich nochmal.", "error_code": None,
-                                 "error_detail": str(e)[:300], "finished": time.time()})
+                                 "error_detail": "Konnte nicht starten. Versuch es gleich nochmal.", "finished": time.time()})
         print(f"[gen] {job_id}: no thread: {e}", flush=True)
         sse_broadcast("gen_update", gen_jobs[job_id])
         return False
@@ -6290,12 +6568,15 @@ _EN_CACHE_KEEP = 500
 _en_cache = {}                 # (what, text) → English
 
 
-def _to_english(text, what="sound"):
+def _to_english(text, what="sound", bound=None):
     """Short, concrete English for a sound or picture description, or None (see _to_english_ex)."""
-    return _to_english_ex(text, what)[0]
+    result, error = _to_english_ex(text, what, bound)
+    if isinstance(error, aiaccounts.AccountUnavailable):
+        raise error
+    return result
 
 
-def _to_english_ex(text, what="sound"):
+def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
     """(English, None) via OpenRouter, unchanged if it already is English; or (None, the exception) so a
     caller can tell the parent why (credit, key, connection). Blocking: call from a worker thread or an
     executor."""
@@ -6303,74 +6584,83 @@ def _to_english_ex(text, what="sound"):
     if not isinstance(text, str) or not text.strip():
         return None, _Refused("leere Anweisung")
     key = (what, text.strip())
-    if key in _en_cache:
-        return _en_cache[key], None
-    api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    if not api_key:
-        return None, _Refused(_no_key("OpenRouter"))
+    cached = _en_cache.get(key)
+    if cached is not None and not ai_accounts.contains_secret(cached):
+        return cached, None
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     kind = "a sound effect (for a sound-effect generator)" if what == "sound" else "a picture (for an image generator)"
     prompt = (f"Rewrite this description of {kind} as short, concrete English. If it is already English, "
               f"return it unchanged. Answer with the text only, no quotes, no explanation.\n\n{text.strip()}")
     try:
         payload = json.dumps({"model": TRANSLATE_MODEL, "messages": [{"role": "user", "content": prompt}],
-                              "temperature": 0.2}).encode()
-        req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=payload,
-                                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            d = json.load(resp)
-        cost = _or_cost(d)
+                              "temperature": 0.2, "max_tokens": 200}).encode()
+        req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=payload)
+        auth = ai_accounts.openrouter_auth(bound)
+        if not auth:
+            return None, _Refused(_no_key("OpenRouter"))
+        with auth.open(req, timeout=20, prerequisites=bound if needs_voice else None) as resp:
+            cost, content = _generation(resp)
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
-        out = (d["choices"][0]["message"]["content"] or "").strip().strip('"').strip("„“").strip()
+        if content is None:
+            raise ValueError
+        out = auth.checked(content).strip().strip('"').strip("„“").strip()
     except Exception as e:
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, f"failed: {type(e).__name__}", "error", cost_usd=cost)
+        msg, _, failure = _provider_error("openrouter", e)
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure)
         return None, e
     if not out or len(out) > 400:
         return None, _Refused("keine brauchbare Übersetzung erhalten")
-    if len(_en_cache) >= _EN_CACHE_KEEP:
-        _en_cache.pop(next(iter(_en_cache)))
-    _en_cache[key] = out
+    try:
+        with ai_accounts.provider_commit(out):
+            if len(_en_cache) >= _EN_CACHE_KEEP:
+                _en_cache.pop(next(iter(_en_cache)))
+            _en_cache[key] = out
+    except aiaccounts.ProtectedData as error:
+        return None, error
     if out != text.strip():
         _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok", cost_usd=cost)
     return out, None
 
 
-def _english_sfx_prompt(prompt):
+def _english_sfx_prompt(prompt, bound):
     """(text to send, exception): English via _to_english_ex. Without an OpenRouter key the text goes as it
     is (nothing to translate with); with a key, a failed rewrite stops the job with OpenRouter's own reason
     (credit, key, connection) instead of paying for a prompt the sound model does not understand."""
-    if not os.environ.get("OPENROUTER_API_KEY"):
+    if not bound["openrouter"]:
         return prompt, None
-    return _to_english_ex(prompt, "sound")
+    return _to_english_ex(prompt, "sound", bound, needs_voice=True)
 
 
-def _gen_sound_worker(job_id, word, prompt, duration, filename):
+def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
     """Background worker for sound generation."""
     import urllib.request, shutil
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
-    api_key = os.environ.get("ELEVENLABS_API_KEY", "")
+    bound = bound or ai_accounts.bind()
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
-        sent, err = _english_sfx_prompt(prompt)         # FUNK-83: the sound model understands English
+        ai_accounts.preflight_sound(bound)
+        sent, err = _english_sfx_prompt(prompt, bound)         # FUNK-83: the sound model understands English
         if err is not None:                             # the rewrite failed: nothing is paid for, the reason shows
             _job_failed(job_id, "openrouter", err, "translate", TRANSLATE_MODEL, prompt)
             gen_jobs[job_id]["error"] = "Übersetzung ins Englische: " + gen_jobs[job_id]["error"]
             _job_finished(job_id)
             return
         if sent != prompt:
-            gen_jobs[job_id]["prompt_sent"] = sent
+            with ai_accounts.provider_commit(sent):
+                gen_jobs[job_id]["prompt_sent"] = sent
         prompt = sent
         _ai_log_entry("sound", "elevenlabs/sfx", prompt, None, "sending")
         payload = json.dumps({"text": prompt, "duration_seconds": duration, "prompt_influence": 0.6}).encode()
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
-            data=payload, headers={"xi-api-key": api_key, "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
+            data=payload)
+        auth = ai_accounts.elevenlabs_auth(bound)
+        if not auth:
+            raise _Refused(_no_key("ElevenLabs"))
+        with auth.open(req, timeout=30, prerequisites=bound, limit=aiaccounts.AUDIO_LIMIT) as resp:
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
-            audio_data = resp.read()
-        if len(audio_data) < 1000:
-            raise _Refused("Generierung fehlgeschlagen (zu klein)")
+            audio_data = auth.audio(resp)
         normed = _store_generated_sound(audio_data, filename)      # FUNK-73: staged, published exclusively
         gen_jobs[job_id].update({"_done": True, "size": len(audio_data), "path": f"/sounds/{filename}",
                                  "normalized": normed, "finished": time.time()})
@@ -6388,26 +6678,29 @@ async def api_generate_sound(request):
     word = data.get("word", "")
     prompt = data.get("prompt", _get_sound_prompt().format(word=word))
     duration = data.get("duration", 4)
-    filename = _claim_media_name(data.get("filename"), _slugify(word), "mp3", SOUND_DIRS)
+    filename = _claim_generation_name(data.get("filename"), _slugify(word), "sound")
     if not filename:
-        return _bad_request("invalid filename")
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
+    bound = ai_accounts.bind()
+    if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"snd_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename):     # FUNK-146
+    if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename, bound):     # FUNK-146
         return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
 
-def _gen_image_worker(job_id, word, prompt, filename, model=None):
+def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
     """Background worker for image generation."""
-    import urllib.request, base64, shutil
+    import urllib.request, base64
+    from io import BytesIO
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
-    api_key = os.environ.get("OPENROUTER_API_KEY", "")
+    bound = bound or ai_accounts.bind()
     try:                                    # FUNK-146: before anything is sent: no call, no cost
+        from PIL import Image
         model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
         os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
         os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
@@ -6423,38 +6716,37 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
             "messages": [{"role": "user", "content": f"Generate a 512x512 image: {prompt}"}],
         }).encode()
         req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions",
-            data=payload, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            d = json.load(resp)
-        cost = _or_cost(d)
+            data=payload)
+        auth = ai_accounts.openrouter_auth(bound)
+        if not auth:
+            raise _Refused(_no_key("OpenRouter"))
+        with auth.open(req, timeout=90, limit=aiaccounts.IMAGE_LIMIT) as resp:
+            cost, url = _generation(resp, image=True)
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
-        images = d["choices"][0]["message"].get("images", [])
-        if not images:
-            raise _Refused("Keine Bilddaten erhalten")
-        b64 = images[0]["image_url"]["url"].split(",", 1)[1]
-        img_data = base64.b64decode(b64)
+        if not url or "," not in url:
+            raise _MissingImage
+        b64 = url.split(",", 1)[1]
+        img_data = auth.checked(base64.b64decode(b64))
         # FUNK-73: staged first, then published exclusively (never over a file, never through a link)
-        orig = _staging(filename.rpartition(".")[2] or "png")
-        small = _staging(filename.rpartition(".")[2] or "png")
+        orig, small = _staging("png"), _staging("png")
         try:
-            with open(orig, "xb") as f:
-                f.write(img_data)
-            try:
-                from PIL import Image
-                from io import BytesIO
-                img = Image.open(BytesIO(img_data))
-                img = img.resize((64, 64), Image.LANCZOS)
-                img.save(small, format=img.format or "PNG")
-            except ImportError:
-                with open(small, "wb") as f:
+            with Image.open(BytesIO(img_data)) as image:
+                if image.format != "PNG":
+                    encoded = BytesIO()
+                    image = image.convert("RGBA")
+                    image.save(encoded, format="PNG")
+                    img_data = auth.checked(encoded.getvalue())
+                with open(orig, "xb") as f:
                     f.write(img_data)
+                image.resize((64, 64), Image.LANCZOS).save(small, format="PNG")
             os.makedirs(IMAGES_DIR, exist_ok=True)
-            _publish_exact(small, os.path.join(IMAGES_DIR, filename))
-            for src, dst in ((orig, AI_IMAGES_ORIG_DIR), (small, AI_IMAGES_RESIZED_DIR)):
-                try:
-                    _publish_exact(src, os.path.join(dst, filename))
-                except OSError:
-                    pass
+            with ai_accounts.provider_commit(img_data, Path(small).read_bytes()):
+                _publish_exact(small, os.path.join(IMAGES_DIR, filename))
+                for src, dst in ((orig, AI_IMAGES_ORIG_DIR), (small, AI_IMAGES_RESIZED_DIR)):
+                    try:
+                        _publish_exact(src, os.path.join(dst, filename))
+                    except OSError:
+                        pass
         finally:
             _remove_quiet(orig)
             _remove_quiet(small)
@@ -6509,22 +6801,23 @@ async def api_generate_image(request):
     word = data.get("word", "")
     description = data.get("description", word)
     prompt = data.get("prompt", _get_image_prompt().format(description=description))
-    filename = _claim_media_name(data.get("filename"), _slugify(word), "png", IMAGE_DIRS)
+    filename = _claim_generation_name(data.get("filename"), _slugify(word), "image")
     if not filename:
-        return _bad_request("invalid filename")
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .png."}, status=400)
     model = data.get("model")
     try:
         target = _job_target(data.get("target"), "IMG")
     except _TargetError as e:
         return web.json_response({"error": e.msg}, status=e.status)
-    if not os.environ.get("OPENROUTER_API_KEY"):
+    bound = ai_accounts.bind()
+    if not bound["openrouter"]:
         return web.json_response({"error": _no_key("OpenRouter")}, status=500)
     job_id = f"img_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "image", "kind": "IMG", "word": word, "filename": filename,
                    "status": "queued", "started": time.time(), "target": target})
     _job_takes(op, gen_jobs[job_id])
     sse_broadcast("gen_update", gen_jobs[job_id])
-    if not _job_start(job_id, _gen_image_worker, word, prompt, filename, model):
+    if not _job_start(job_id, _gen_image_worker, word, prompt, filename, model, bound):
         return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
@@ -6540,22 +6833,23 @@ def _tts_request(text, profile):
     return urllib.request.Request(
         f"https://api.elevenlabs.io/v1/text-to-speech/{profile['voice_id']}",
         data=json.dumps(body).encode(),
-        headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", ""),
-                 "Content-Type": "application/json", "Accept": "audio/mpeg"},
+        headers={"Accept": "audio/mpeg"},
     )
 
 
-def _tts_bytes(text, profile, timeout=30):
+def _tts_bytes(text, profile, timeout=30, *, bound=None):
     """MP3 bytes for text in the profile's voice (blocking)."""
-    import urllib.request
-    with urllib.request.urlopen(_tts_request(text, profile), timeout=timeout) as resp:
+    aiaccounts.check_tts_input(text, profile["model"])
+    req = _tts_request(text, profile)
+    auth = ai_accounts.elevenlabs_auth(bound)
+    if not auth:
+        raise _Refused(_no_key("ElevenLabs"))
+    with auth.open(req, timeout=timeout, limit=aiaccounts.AUDIO_LIMIT) as resp:
         # FUNK-52: billed by characters once the answer starts (counted before the body, which may break off);
         # ElevenLabs' own figure if it sends one, else Flash models at half price (documented)
         est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)
         _cost_record("elevenlabs", "tts", chars=len(text), units=_el_units(resp, est))
-        audio = resp.read()
-    if len(audio) < 1000:
-        raise _Refused("TTS-Ausgabe zu klein")
+        audio = auth.audio(resp)
     return audio
 
 
@@ -6588,7 +6882,7 @@ def _voice_meta_record(filename, profile):
                           "model": profile["model"], "lang": profile.get("lang", ""), "at": int(time.time())}
         try:
             os.makedirs(AI_DIR, exist_ok=True)
-            atomicwrite.replace(_voice_meta_path(), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
+            ai_accounts.save_provider_file(_voice_meta_path(), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
         except Exception as e:
             print(f"[voices] record for {filename} not saved: {e}", flush=True)
             return
@@ -6596,7 +6890,7 @@ def _voice_meta_record(filename, profile):
         _voice_meta_cache = meta
 
 
-def _gen_tts_worker(job_id, text, voice, filename):
+def _gen_tts_worker(job_id, text, voice, filename, bound=None):
     """Background worker for ElevenLabs TTS. voice is a profile (_voice_profile) or, for old callers,
     a bare voice id (then the German profile's model and language)."""
     profile = voice if isinstance(voice, dict) else dict(_voice_profile("de"), voice_id=voice,
@@ -6608,7 +6902,7 @@ def _gen_tts_worker(job_id, text, voice, filename):
     _ai_log_entry("tts", label, text, None, "sending")
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
-        audio_data = _tts_bytes(text, profile)
+        audio_data = _tts_bytes(text, profile, bound=bound)
         normed = _store_generated_sound(audio_data, filename)      # FUNK-73: staged, published exclusively
         _voice_meta_record(filename, profile)
         gen_jobs[job_id].update({"_done": True, "size": len(audio_data), "path": f"/sounds/{filename}",
@@ -6622,24 +6916,29 @@ def _gen_tts_worker(job_id, text, voice, filename):
 
 
 async def api_generate_tts(request):
-    """Start TTS generation — returns job ID immediately. Uses ElevenLabs multilingual v2."""
+    """Start TTS generation using the German voice profile."""
     data = await _json_object(request)
     text = (data.get("text") or "").strip()
     if not text:
         return _bad_request("text missing")
     profile = _voice_profile("de")                  # FUNK-85: the German voice, not numbers_tts
+    try:
+        aiaccounts.check_tts_input(text, profile["model"])
+    except aiaccounts.TTSInputError as e:
+        return _refused(e)
     if data.get("voice_id") and _VOICE_ID_RE.match(str(data["voice_id"])):
         profile = dict(profile, voice_id=data["voice_id"], voice_name=KNOWN_VOICE_NAMES.get(data["voice_id"], ""))
-    filename = _claim_media_name(data.get("filename"), _slugify(text), "mp3", SOUND_DIRS)
+    filename = _claim_generation_name(data.get("filename"), _slugify(text), "sound")
     if not filename:
-        return _bad_request("invalid filename")
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
     word = data.get("word", text)
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    bound = ai_accounts.bind()
+    if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"tts_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
-    if not _job_start(job_id, _gen_tts_worker, text, profile, filename):               # FUNK-146
+    if not _job_start(job_id, _gen_tts_worker, text, profile, filename, bound):               # FUNK-146
         return _job_again(job_id)                   # with what went wrong
     return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
@@ -6691,12 +6990,23 @@ async def api_generate_track(request):
         if running is not None:
             _job_takes(op, running)
             return _job_again(running["id"])
-    filename = _claim_media_name(data.get("filename"), base, "mp3", SOUND_DIRS)
+    if meta["generator"] == "tts":
+        # For TTS the `prompt` IS the text to speak. If caller didn't pass one,
+        # fall back to the word (works for DE; EN callers should send an English word).
+        text = want
+        profile = _profile_for_kind(kind)               # FUNK-85: the language's voice, model and code
+        try:
+            aiaccounts.check_tts_input(text, profile["model"])
+        except aiaccounts.TTSInputError as e:
+            return _refused(e)
+
+    filename = _claim_generation_name(data.get("filename"), base, "sound")
     if not filename:
-        return _bad_request("invalid filename")
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
 
     if meta["generator"] == "sfx":
-        if not os.environ.get("ELEVENLABS_API_KEY"):
+        bound = ai_accounts.bind()
+        if not bound["elevenlabs"]:
             return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
         prompt = want
         duration = data.get("duration", 4)
@@ -6705,17 +7015,14 @@ async def api_generate_track(request):
                        "status": "queued", "started": time.time(), "target": target, "text": want})
         _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
-        if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename):
+        if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename, bound):
             return _job_again(job_id)               # with what went wrong
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     if meta["generator"] == "tts":
-        if not os.environ.get("ELEVENLABS_API_KEY"):
+        bound = ai_accounts.bind()
+        if not bound["elevenlabs"]:
             return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
-        # For TTS the `prompt` IS the text to speak. If caller didn't pass one,
-        # fall back to the word (works for DE; EN callers should send an English word).
-        text = want
-        profile = _profile_for_kind(kind)               # FUNK-85: the language's voice, model and code
         if data.get("bulk") and not _voice_approved(profile):
             # FUNK-87: many words at once only in a voice the parent heard and approved (another page may have
             # switched the voice since this page looked)
@@ -6728,7 +7035,7 @@ async def api_generate_track(request):
                        "status": "queued", "started": time.time(), "target": target, "text": want})
         _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
-        if not _job_start(job_id, _gen_tts_worker, text, profile, filename):
+        if not _job_start(job_id, _gen_tts_worker, text, profile, filename, bound):
             return _job_again(job_id)               # with what went wrong
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
@@ -6738,7 +7045,7 @@ async def api_generate_track(request):
 # ── Voices per language: list, picker, test (FUNK-85) ───────────────────────
 VOICE_TEST_TEXT = {"de": "Bär. Eis. Ball. Bagger.", "en": "Bear. Ice. Ball. Digger.", "fr": "Ours. Glace. Balle. Pelleteuse."}
 VOICE_LIST_TTL = 600
-_voice_list_cache = {}                  # query → (time, payload)
+_voice_list_cache = {}                  # account and query → (time, payload)
 _voice_test_inflight = {}               # cache file name → the running generation, shared (one paid call)
 
 
@@ -6757,6 +7064,12 @@ def _voice_language_view():
 
 async def api_voice_languages(request):
     return web.json_response(_voice_language_view())
+
+
+def _voice_name(value):
+    name = str(value or "")
+    ai_accounts.check_output(name)
+    return name[:80]
 
 
 async def api_patch_voice_language(request):
@@ -6780,7 +7093,7 @@ async def api_patch_voice_language(request):
         if not _VOICE_ID_RE.match(vid):
             return web.json_response({"error": "Ungültige Stimmen-ID"}, status=400)
         cfg["voice_id"] = vid
-        cfg["voice_name"] = str(data.get("voice_name") or KNOWN_VOICE_NAMES.get(vid, ""))[:80]
+        cfg["voice_name"] = _voice_name(data.get("voice_name") or KNOWN_VOICE_NAMES.get(vid, ""))
         # FUNK-89: the language the voice itself speaks (from the library or account), if known
         vlang = _voice_lang_code(data.get("voice_language"))
         if vlang:
@@ -6811,24 +7124,41 @@ async def api_patch_voice_language(request):
     return web.json_response(_voice_language_view())
 
 
-def _eleven_get(path, timeout=20):
+def _eleven_get(path, auth, timeout=20):
     import urllib.request
-    req = urllib.request.Request("https://api.elevenlabs.io" + path,
-                                 headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+    req = urllib.request.Request("https://api.elevenlabs.io" + path)
+    with auth.open(req, timeout=timeout) as resp:
+        return _provider_object(json.load(resp))
 
 
 def _voice_row(v, shared):
-    labels = v.get("labels") or {}
-    rate = v.get("rate")
-    return {"voice_id": v.get("voice_id"), "name": (v.get("name") or "")[:80],
-            "description": (v.get("descriptive") or labels.get("descriptive") or v.get("description") or "")[:140],
-            "accent": v.get("accent") or labels.get("accent") or "", "locale": v.get("locale") or "",
-            "language": v.get("language") or labels.get("language") or "",
-            "gender": v.get("gender") or labels.get("gender") or "", "age": v.get("age") or labels.get("age") or "",
-            "preview_url": v.get("preview_url") or "", "category": v.get("category") or "",
-            "rate": rate if isinstance(rate, (int, float)) else None, "shared": shared}
+    """Keep only the typed picker fields. Never forward a nested provider object."""
+    if not isinstance(v, dict) or not isinstance(v.get("voice_id"), str) or not v["voice_id"]:
+        return None
+    labels = v.get("labels")
+    labels = labels if isinstance(labels, dict) else {}
+
+    def text(key, fallback=False):
+        value = v.get(key)
+        if fallback and not value:
+            value = labels.get(key)
+        return value if isinstance(value, str) else ""
+
+    return {"voice_id": text("voice_id"), "name": text("name"),
+            "description": text("descriptive", True) or text("description"),
+            "accent": text("accent", True), "locale": text("locale"),
+            "language": text("language", True), "gender": text("gender", True), "age": text("age", True),
+            "preview_url": text("preview_url"), "category": text("category"),
+            "rate": _num(v.get("rate")), "shared": shared}
+
+
+def _voice_response(payload, auth):
+    # Keep complete fields in the cache. A key learned after fetching might
+    # straddle a display limit, making the shortened fragment unrecognizable.
+    rows = payload["voices"]
+    auth.check_output(*(v for row in rows for v in row.values() if isinstance(v, str)))
+    limited = [dict(row, name=row["name"][:80], description=row["description"][:140]) for row in rows]
+    return web.json_response(dict(payload, voices=limited))
 
 
 async def api_voice_list(request):
@@ -6837,7 +7167,8 @@ async def api_voice_list(request):
     q = request.query
     source = q.get("source", "library")
     lang = (q.get("lang") or "de").lower()[:3]
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    auth = ai_accounts.elevenlabs_auth()
+    if not auth:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     if source == "mine":
         path = "/v1/voices"
@@ -6850,22 +7181,28 @@ async def api_voice_list(request):
             params["search"] = q["search"][:60]
         import urllib.parse
         path = "/v1/shared-voices?" + urllib.parse.urlencode(params)
-    hit = _voice_list_cache.get(path)
+    cache_key = (auth.account_id, path)
+    hit = _voice_list_cache.get(cache_key)
     if hit and time.time() - hit[0] < VOICE_LIST_TTL:
-        return web.json_response(hit[1])
+        return _voice_response(hit[1], auth)
     try:
-        d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path)
+        d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path, auth)
+        voices = d.get("voices")
+        if not isinstance(voices, list):
+            raise ValueError
+        rows = [row for v in voices if (row := _voice_row(v, source != "mine"))]
     except Exception as e:
-        msg, code, detail = _provider_error("elevenlabs", e)
-        if code in (401, 403) and "voices_read" in (detail or ""):
+        msg, code, kind = _provider_error("elevenlabs", e)
+        if code in (401, 403) and kind == Failure.PERMISSION:
             msg = "Der ElevenLabs-Schlüssel darf keine Stimmen auflisten (Berechtigung „Voices: Read“ fehlt)."
         return web.json_response({"error": msg, "error_code": code}, status=502)
-    rows = [_voice_row(v, source != "mine") for v in (d.get("voices") or []) if v.get("voice_id")]
     if source == "mine":            # own voices first; premade ones are mostly American/British English
         rows.sort(key=lambda r: (r["category"] == "premade", r["name"]))
     payload = {"voices": rows, "source": source, "lang": lang}
-    _voice_list_cache[path] = (time.time(), payload)
-    return web.json_response(payload)
+    response = _voice_response(payload, auth)
+    with ai_accounts.provider_commit(*(v for row in rows for v in row.values() if isinstance(v, str))):
+        _voice_list_cache[cache_key] = (time.time(), payload)
+    return response
 
 
 def _voice_test_dir():
@@ -6886,7 +7223,7 @@ async def api_voice_test(request):
     if data.get("voice_id"):
         if not _VOICE_ID_RE.match(str(data["voice_id"])):
             return web.json_response({"error": "Ungültige Stimmen-ID"}, status=400)
-        profile = dict(profile, voice_id=data["voice_id"], voice_name=str(data.get("voice_name") or "")[:80])
+        profile = dict(profile, voice_id=data["voice_id"], voice_name=_voice_name(data.get("voice_name")))
     if data.get("model"):
         if data["model"] not in TTS_MODELS:
             return web.json_response({"error": "Unbekanntes Modell"}, status=400)
@@ -6898,12 +7235,13 @@ async def api_voice_test(request):
     used = {"voice_id": profile["voice_id"], "model": profile["model"], "lang": lang}   # what was spoken (FUNK-87)
     if _safe_file(_voice_test_dir(), name):
         return web.json_response({"ok": True, "url": url, "text": text, "cached": True, **used})
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    bound = ai_accounts.bind()
+    if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     task = _voice_test_inflight.get(name)
     shared = task is not None
     if task is None:                        # the same test already running (card and picker): wait for that one
-        task = asyncio.ensure_future(_voice_test_make(name, text, profile, lang))
+        task = asyncio.ensure_future(_voice_test_make(name, text, profile, lang, bound))
         _voice_test_inflight[name] = task
         task.add_done_callback(lambda _t, n=name: _voice_test_inflight.pop(n, None))
     err = await asyncio.shield(task)
@@ -6913,26 +7251,26 @@ async def api_voice_test(request):
     return web.json_response({"ok": True, "url": url, "text": text, "cached": shared, **used})
 
 
-async def _voice_test_make(name, text, profile, lang):
+async def _voice_test_make(name, text, profile, lang, bound):
     """Make one test file; None when it is there, else (message, code)."""
     if _safe_file(_voice_test_dir(), name):
         return None
     label = f"elevenlabs/tts/{profile['model']}/{lang}/{profile.get('voice_name') or profile['voice_id']}"
     _ai_log_entry("tts-test", label, text, None, "sending")
     try:
-        audio = await asyncio.get_running_loop().run_in_executor(None, _tts_bytes, text, profile)
+        audio = await asyncio.get_running_loop().run_in_executor(None, functools.partial(_tts_bytes, text, profile, bound=bound))
         os.makedirs(_voice_test_dir(), exist_ok=True)
-        atomicwrite.replace(os.path.join(_voice_test_dir(), name), audio)
+        await asyncio.to_thread(ai_accounts.save_provider_file, os.path.join(_voice_test_dir(), name), audio)
     except Exception as e:
-        msg, code, detail = _provider_error("elevenlabs", e)
-        _ai_log_entry("tts-test", label, text, f"{code or ''} {detail or e}".strip(), "error")
+        msg, code, kind = _provider_error("elevenlabs", e)
+        _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind)
         return msg, code
     _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text))
     return None
 
 
 async def api_voice_test_audio(request):
-    path = _safe_file(_voice_test_dir(), request.match_info["name"])
+    path = _safe_media(_voice_test_dir(), request.match_info["name"], "sound")
     if not path:
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
@@ -7006,7 +7344,7 @@ async def api_voice_meta(request):
 FILL_KINDS = ("DE",)
 FILL_MODES = ("missing", "redo")          # FUNK-87: make what is missing / redo what an older voice made
 FILL_SAMPLE_WAIT = 1800                   # seconds a run waits for the parent to hear its first word
-FILL_STOP_CODES = (401, 402, 403)          # the key or the plan: every further word would fail too
+FILL_STOP_KINDS = {Failure.KEY_INVALID, Failure.PAYMENT, Failure.PERMISSION, Failure.QUOTA, Failure.ACCOUNT_GONE}
 FILL_RETRY_429 = (10, 30)                  # seconds before the first and the second retry of a 429
 FILL_MAX_FAILS_IN_ROW = 3
 FILL_FAILED_WORDS_MAX = 50
@@ -7181,8 +7519,7 @@ def _fill_attach(set_id, letter, entry_id, kind, job):
 
 
 def _fill_fatal(job):
-    code = job.get("error_code")
-    return code in FILL_STOP_CODES or "quota" in (job.get("error_detail") or "").lower()
+    return job.get("error_kind") in FILL_STOP_KINDS
 
 
 async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, hold=False):
@@ -7200,13 +7537,14 @@ async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, ho
                    "target": target, **({"hold": True} if hold else {})})
     sse_broadcast("gen_update", gen_jobs[job_id])
     try:                                    # FUNK-146: through the same net as every other job
-        await asyncio.get_running_loop().run_in_executor(None, _job_run, job_id, _gen_tts_worker, text, profile, filename)
+        await asyncio.get_running_loop().run_in_executor(
+            None, _job_run, job_id, _gen_tts_worker, text, profile, filename, run.get("_accounts"))
     except Exception as ex:                 # not run at all: the job still ends, so its slot is free again
         job = gen_jobs.get(job_id)
         if job is not None and not job.get("_ended"):
             if not job.get("_done") and job.get("status") not in ("done", "error"):
                 job.update({"status": "error", "error": JOB_BROKE_OFF, "error_code": None,
-                            "error_detail": f"{type(ex).__name__}: {ex}"[:300], "finished": time.time()})
+                            "error_detail": JOB_BROKE_OFF, "finished": time.time()})
             _job_finished(job_id)           # failed: announced; stored: finalized on the event loop
     # a successful job becomes "done" on the event loop (_finalize_job, scheduled by the worker)
     for _ in range(400):
@@ -7254,7 +7592,7 @@ async def _fill_worker(run, items):
                 run["current"], run["current_letter"] = word, letter
                 _fill_broadcast(run)
                 job = await _fill_one(run, letter, entry_id, word, text, profile, replace=old, hold=held)
-                if job.get("status") == "error" and job.get("error_code") == 429 and waits and not run["stopping"]:
+                if job.get("status") == "error" and job.get("error_kind") == Failure.RATE_LIMIT and waits and not run["stopping"]:
                     await asyncio.sleep(waits.pop(0))
                     if not run["stopping"]:
                         continue                    # checked again from the top: the slot may be filled now
@@ -7306,7 +7644,7 @@ async def _fill_worker(run, items):
             _fill_broadcast(run)
     except Exception as ex:                         # never a run that says "running" forever
         print(f"[fill] {run['id']}: {type(ex).__name__}: {ex}", flush=True)
-        run["status"], run["error"] = "error", f"Unerwarteter Fehler ({type(ex).__name__})."
+        run["status"], run["error"] = "error", JOB_BROKE_OFF
     finally:
         run["phase"], run["sample"] = None, None
         if run["status"] == "running":
@@ -7395,7 +7733,8 @@ async def api_fill_start(request):
     if fill_run is not None and fill_run["status"] == "running":
         return web.json_response({"error": "Es werden schon Stimmen erzeugt.", "run": _fill_public(fill_run),
                                   "seq": _fill_seq}, status=409)
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    bound = ai_accounts.bind()
+    if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     profile = _profile_for_kind(kind)
     items = _fill_items(set_id, kind, mode, profile)
@@ -7404,7 +7743,7 @@ async def api_fill_start(request):
         for letter, entry_id in items:
             replace[f"{letter}\u0000{entry_id}"] = _slot_file(_slot_entry(set_id, letter, entry_id), kind)
     run = {"id": f"fill_{uuid.uuid4().hex[:8]}", "set_id": set_id, "set_name": sets[set_id].get("name") or set_id,
-           "kind": kind, "mode": mode, "phase": None, "sample": None, "_replace": replace,
+           "kind": kind, "mode": mode, "phase": None, "sample": None, "_replace": replace, "_accounts": bound,
            "voice_name": profile.get("voice_name") or profile["voice_id"], "approved": _voice_approved(profile),
            "status": "running" if items else "done", "stopping": False,
            "total": len(items), "done": 0, "skipped": 0, "failed": 0, "failed_words": [],
@@ -7497,8 +7836,8 @@ async def api_suggest_word(request):
     blacklist = _blacklist_words(letter)
     all_excluded = sorted(set(list(used_words) + blacklist))
 
-    api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    if not api_key:
+    bound = ai_accounts.bind()
+    if not bound["openrouter"]:
         return web.json_response({"error": _no_key("OpenRouter")}, status=500)
 
     excluded_str = ", ".join(all_excluded) if all_excluded else "keine"
@@ -7570,29 +7909,32 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                     {"role": "system", "content": system_msg},
                     {"role": "user", "content": user_msg + ("\n\n" + "\n".join(corrections) if corrections else "")},
                 ],
+                "max_tokens": 400,
                 "temperature": 1.0 + attempt * 0.1,  # increase randomness on retry
             }).encode()
             req = urllib.request.Request(
                 "https://openrouter.ai/api/v1/chat/completions",
                 data=payload,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             )
             def ask(req=req):                                      # off the event loop: everything else goes on (FUNK-130)
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    return json.load(resp)
-            d = await asyncio.get_running_loop().run_in_executor(None, ask)
-            cost = _or_cost(d)
+                auth = ai_accounts.openrouter_auth(bound)
+                with auth.open(req, timeout=15) as resp:
+                    return auth, _generation(resp)
+            auth, (cost, content) = await asyncio.get_running_loop().run_in_executor(None, ask)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
-            content = d["choices"][0]["message"]["content"]
-            json_match = re.search(r'\{[^}]+\}', content)
-            if not json_match:
-                _ai_log_entry("suggest", model, user_msg, content[:200], "parse_error", cost_usd=cost)
+            if content is None:
+                raise ValueError
+            if "{" not in content:
+                _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost)
                 continue
 
-            suggestion = json.loads(json_match.group())
+            suggestion, _ = json.JSONDecoder().raw_decode(content, content.index("{"))
+            suggestion = {k: suggestion[k] for k in ("word", "word_en", "sound_description", "image_description")
+                          if isinstance(suggestion.get(k), str)}
             suggested_word = _suggested_word(suggestion.get("word", ""))      # FUNK-84: NFC, no article
             suggestion["word"] = suggested_word
+            auth.check_fields(suggestion.values())
 
             if suggested_word.lower() in excluded_norm:     # FUNK-84: stored words compared the same way
                 _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost)
@@ -7611,18 +7953,20 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             loop = asyncio.get_running_loop()
             for field, what in (("sound_description", "sound"), ("image_description", "picture")):
                 if isinstance(suggestion.get(field), str) and suggestion[field].strip():
-                    en = await loop.run_in_executor(None, _to_english, suggestion[field], what)
+                    en = await loop.run_in_executor(None, _to_english, suggestion[field], what, bound)
                     if en:
                         suggestion[field] = en
-            return web.json_response(suggestion)
+            auth.check_fields(suggestion.values())  # account set may change during translation
+            with ai_accounts.provider_commit(*suggestion.values()):
+                return web.json_response(suggestion)
 
         except Exception as e:
-            msg, code, detail = _provider_error("openrouter", e)
-            _ai_log_entry("suggest", model, user_msg, f"{code or ''} {detail or e}".strip(), "error", cost_usd=cost)
-            return web.json_response({"error": msg, "error_code": code, "error_detail": detail}, status=502)
+            msg, code, kind = _provider_error("openrouter", e)
+            _ai_log_entry("suggest", model, user_msg, msg, "error", error_kind=kind, cost_usd=cost)
+            return web.json_response({"error": msg, "error_code": code, "error_detail": msg, "error_kind": kind}, status=502)
 
     # All 3 attempts returned excluded words or words for another letter: say so instead of showing one
-    _ai_log_entry("suggest", model, user_msg, f"FAILED after 3 attempts", "error")
+    _ai_log_entry("suggest", model, user_msg, None, "error")
     if wrong_letter:
         return web.json_response({
             "error": f"Die KI fand nach 3 Versuchen kein passendes Wort mit {letter}. Nochmal versuchen oder selbst eintippen.",
@@ -7634,86 +7978,115 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
 
 async def api_integrations_status(request):
     """Check health and credits for all AI integrations."""
-    import urllib.request
+    import urllib.error, urllib.request
     loop = asyncio.get_event_loop()
 
     def _check_elevenlabs():
-        api_key = os.environ.get("ELEVENLABS_API_KEY", "")
-        if not api_key:
-            return {"status": "not_configured", "error": _no_key("ElevenLabs")}
+        auth = ai_accounts.elevenlabs_auth(test=True)
+        if not auth:
+            return None
         try:
-            req = urllib.request.Request("https://api.elevenlabs.io/v1/user/subscription",
-                headers={"xi-api-key": api_key})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                d = json.load(resp)
-            used = d.get("character_count", 0)
-            limit = d.get("character_limit", 0)
+            d = _eleven_get("/v1/user/subscription", auth, timeout=8)
+            tier = d.get("tier")
+            used = d.get("character_count")
+            limit = d.get("character_limit")
+            if type(used) is not int or type(limit) is not int or min(used, limit) < 0:
+                raise ValueError
             remaining = limit - used
-            status = "warning" if (limit > 0 and remaining / limit < 0.05) else "ok"
-            return {
+            status = "warning" if limit > 0 and remaining / limit < 0.05 else "ok"
+            view = {
                 "status": status,
-                "tier": d.get("tier", "unknown"),
+                "tier": auth.checked(tier) if isinstance(tier, str) else "unknown",
                 "characters_used": used,
                 "characters_limit": limit,
                 "characters_remaining": remaining,
-                "next_reset": d.get("next_character_count_reset_unix"),
+                "next_reset": _num(d.get("next_character_count_reset_unix")),
             }
+            auth.tested(status, remaining, view=view)
         except Exception as e:
-            return {"status": "error", "error": _provider_error("elevenlabs", e)[0]}
+            message, code, _ = _provider_error("elevenlabs", e)
+            auth.tested("error", code=code, view={"status": "error", "error": message})
 
     def _check_openrouter():
-        api_key = os.environ.get("OPENROUTER_API_KEY", "")
-        if not api_key:
-            return {"status": "not_configured", "error": _no_key("OpenRouter")}
-        try:
-            req = urllib.request.Request("https://openrouter.ai/api/v1/auth/key",
-                headers={"Authorization": f"Bearer {api_key}"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                d = json.load(resp)
-            return _openrouter_view(d.get("data", {}))
-        except Exception as e:
-            return {"status": "error", "error": _provider_error("openrouter", e)[0]}
+        auth = ai_accounts.openrouter_auth(test=True)
+        if not auth:
+            return None
 
-    el, orr = await asyncio.gather(
+        def get_key(path):
+            with auth.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=8) as response:
+                return _openrouter_view(_provider_object(json.load(response)).get("data"))
+
+        try:
+            try:
+                view = get_key("key")
+            except urllib.error.HTTPError as error:
+                if error.code != 404:
+                    raise
+                error.close()
+                view = get_key("auth/key")
+            auth.tested(view["status"], view["credits_remaining"], view=view)
+        except Exception as e:
+            message, code, _ = _provider_error("openrouter", e)
+            auth.tested("error", code=code, view={"status": "error", "error": message})
+
+    def current(provider, state):
+        # The other check may have taken long enough for a later test or a
+        # paid denial to supersede this request. Publish only the stored view.
+        if state is None:
+            return {"status": "not_configured", "error": _no_key(_PROVIDER_NAMES[provider])}
+        view, code = state
+        if view is not None:
+            return view
+        if code in (401, 402):
+            return {"status": "error", "error": _http_message(provider, code)}
+        return {"status": "unknown"}
+
+    await asyncio.gather(
         loop.run_in_executor(None, _check_elevenlabs),
         loop.run_in_executor(None, _check_openrouter),
     )
-    return web.json_response({"elevenlabs": el, "openrouter": orr})
+    return web.json_response({p: current(p, state) for p, state in ai_accounts.current_status().items()})
 
 
 def _num(v):
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return float(v) if type(v) in (int, float) and math.isfinite(v) else None
+
+
+def _validate_openrouter_accounting(data):
+    # /key and /credits are display data. Leave gaps unknown and never reconcile periods or BYOK.
+    _provider_object(data)
+    if data.get("limit_reset") not in (None, "daily", "weekly", "monthly"):
+        raise ValueError
+    for field in ("usage", "usage_daily", "usage_weekly", "usage_monthly",
+                  "byok_usage", "byok_usage_daily", "byok_usage_weekly", "byok_usage_monthly",
+                  "total_credits", "total_usage"):
+        if field in data and _cost_num(data[field]) is None:
+            raise ValueError
+    for field in ("limit", "limit_remaining"):
+        if data.get(field) is not None and _cost_num(data[field]) is None:
+            raise ValueError
+    limit, remaining = data.get("limit"), data.get("limit_remaining")
+    if limit is not None and remaining is not None and remaining > limit + .0001:
+        raise ValueError
 
 
 def _openrouter_view(data):
-    """OpenRouter's GET /api/v1/key data as the KI page shows it (FUNK-90). usage is the key's ALL-TIME spend;
-    a limit applies per limit_reset period (daily/weekly/monthly, UTC; weekly = Monday–Sunday) or for ever (null),
-    and limit_remaining belongs to that period. So what is used is limit - limit_remaining (OpenRouter's own count,
-    BYOK included when it counts), else usage_<period> plus byok_usage_<period> if include_byok_in_limit; never the
-    all-time usage against a period limit, which once showed "$622.96 verwendet von $100.00"."""
-    data = data if isinstance(data, dict) else {}
-    usage, limit, remaining = _num(data.get("usage")) or 0.0, _num(data.get("limit")), _num(data.get("limit_remaining"))
-    reset = data.get("limit_reset") if data.get("limit_reset") in ("daily", "weekly", "monthly") else None
-    r4 = lambda v: round(v, 4) if v is not None else None
-    view = {"status": "ok", "label": str(data.get("label") or ""), "credits_total": r4(usage),
-            "today": r4(_num(data.get("usage_daily"))), "week": r4(_num(data.get("usage_weekly"))),
-            "month": r4(_num(data.get("usage_monthly"))), "limit_reset": reset,
-            "credits_limit": None, "credits_remaining": None, "credits_used": r4(usage)}
-    if limit is None:                                   # no limit on the key: pay as you go
-        return view
-    if remaining is not None:
-        used = limit - remaining                        # OpenRouter's own count against the limit (BYOK included if it counts)
-    else:
-        suffix = "_" + reset if reset else ""           # a lifetime limit counts all-time spend
-        used = _num(data.get("usage" + suffix))
-        if used is None:
-            used = 0.0
-        if data.get("include_byok_in_limit") is True:
-            used += _num(data.get("byok_usage" + suffix)) or 0.0
-        remaining = limit - used
-    view.update(credits_limit=r4(limit), credits_remaining=r4(max(0.0, remaining)), credits_used=r4(max(0.0, used)),
-                status="warning" if limit > 0 and remaining / limit < 0.10 else "ok")
-    return view
+    _validate_openrouter_accounting(data)
+    limit, remaining = data.get("limit"), data.get("limit_remaining")
+    used = None
+    status = "ok"
+    if limit is not None and remaining is not None:
+        used = max(0, limit - remaining)
+        if limit > 0 and remaining / limit < 0.10:
+            status = "warning"
+
+    def r4(value):
+        return round(value, 4) if value is not None else None
+
+    return {"status": status, "credits_total": r4(data.get("usage")),
+            "today": r4(data.get("usage_daily")), "week": r4(data.get("usage_weekly")),
+            "month": r4(data.get("usage_monthly")), "limit_reset": data.get("limit_reset"),
+            "credits_limit": r4(limit), "credits_remaining": r4(remaining), "credits_used": r4(used)}
 
 
 BLACKLIST_MAX = 1000         # words of a letter
@@ -8228,20 +8601,24 @@ async def api_list_archive(request):
 async def serve_archive_file(request):
     """An archived file, to hear or see it before it is brought back (FUNK-134); nothing outside the archive."""
     kind = request.match_info["kind"]
-    path = _safe_file(_archive_dir(kind[:-1]), request.match_info["filename"]) if kind in ("sounds", "images") else None
+    path = _safe_media(_archive_dir(kind[:-1]), request.match_info["filename"], kind[:-1]) if kind in ("sounds", "images") else None
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path, headers={"Cache-Control": "no-cache"})      # the name may be another file's tomorrow
 
 
 async def serve_ai_file(request):
-    """Serve a file from the ai-generated folder, and nothing outside it.
-
-    FUNK-73: aiohttp decodes %2f after routing, so /ai/..%2f..%2fetc reached any file the
-    process can read (/proc/self/environ holds the API keys). The resolved path must stay
-    inside the folder.
-    """
-    path = _safe_file(AI_DIR, request.match_info["path"])
+    """Only public media below ai-generated. Metadata goes through its API."""
+    relative = request.match_info["path"]
+    folder, _, name = relative.rpartition("/")
+    allowed = {"sounds": "sound", "voice-tests": "sound", "images-original": "image",
+               "images-resized": "image", **{f"thumbs/{size}": "image" for size in THUMB_SIZES}}
+    if folder not in allowed:
+        return web.Response(status=404)
+    root = os.path.join(AI_DIR, folder)
+    if os.path.realpath(root) != os.path.join(os.path.realpath(AI_DIR), folder):
+        return web.Response(status=404)
+    path = _safe_media(root, name, allowed[folder])
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path)
@@ -8300,6 +8677,20 @@ MEDIA_NAME_MAX = 200     # what set export/import and key maps accept (setbundle
 _MEDIA_NAME = re.compile(r"[^/\\\x00]{1,%d}" % MEDIA_NAME_MAX)
 
 
+def _claim_generation_name(requested, base, kind):
+    """Only claim names the library can serve. Uploads have separate conversion rules."""
+    if kind == "sound":
+        extension, allowed, folders = "mp3", ("mp3",), SOUND_DIRS
+    else:
+        extension, allowed, folders = "png", UPLOAD_EXTS["image"], IMAGE_DIRS
+    if isinstance(requested, str) and "." in requested:
+        stem, _, ext = requested.rpartition(".")
+        if ext.lower() not in allowed:
+            return None
+        requested = stem + "." + extension
+    return _claim_media_name(requested, base, extension, folders)
+
+
 def _claim_media_name(requested, base, ext, folders):
     """The file a generation job writes, or None if ``requested`` is not a plain file name.
 
@@ -8348,7 +8739,7 @@ def _reload_runtime():
 
 
 def create_app():
-    app = web.Application(middlewares=[_note_changes, _save_errors])
+    app = web.Application(middlewares=[_protect_response, _check_writes, _note_changes, _save_errors])
     app.cleanup_ctx.append(_sse_pings)
     # Status
     app.router.add_get("/api/events", api_sse)
@@ -8489,7 +8880,11 @@ def main():
         print(f"[quiz] jingles not written: {e}", flush=True)
     atomicwrite.purge_temp_files(SETTINGS_PATH)   # FUNK-67: a temp file a crash left before its rename
     atomicwrite.purge_temp_files(AI_LOG_PATH)
+    if not os.path.islink(AI_DIR):
+        atomicwrite.purge_temp_files(_voice_meta_path(), legacy_uuid_only=True)
+        atomicwrite.purge_audio_temps(_voice_test_dir())
     set_backups.purge_temp_files()
+    ai_accounts.load()
     _ai_log_load()                           # FUNK-90: the KI page keeps its requests across restarts
     atomicwrite.purge_temp_files(AI_COSTS_PATH)
     _costs_load()                            # FUNK-52: what the AI calls cost, per day
@@ -8509,7 +8904,7 @@ def main():
 
     # Display (MQTT). Every (re)connect re-publishes keyboard-info, which also
     # clears a retained last-will "offline" message.
-    display = Display(settings)
+    display = Display(settings, check_output=ai_accounts.check_output)
     display.on_connected = _publish_keyboard_status
     display.connect()
 

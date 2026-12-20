@@ -20,16 +20,21 @@ def test_a_period_limit_shows_the_period_spend_not_the_all_time_one():
     assert v["status"] == "ok"
 
 
-def test_a_lifetime_limit_counts_all_time_spend():
+def test_missing_counters_remain_unknown():
     v = server._openrouter_view({"limit": 100, "limit_reset": None, "usage": 95.5})
-    assert (v["credits_used"], v["credits_remaining"], v["status"]) == (95.5, 4.5, "warning")
+    assert v["credits_used"] is None and v["credits_remaining"] is None and v["status"] == "ok"
+    v = server._openrouter_view({"limit_remaining": 2})
+    assert v["credits_remaining"] == 2 and v["credits_limit"] is None and v["credits_used"] is None
+    assert server._openrouter_view({})["credits_total"] is None
+    assert server._openrouter_view({"limit": 10, "limit_remaining": 10.00001})["credits_used"] == 0
 
 
-def test_no_limit_and_odd_values():
-    v = server._openrouter_view({"limit": None, "usage": 12.3456789, "usage_daily": True, "limit_reset": "hourly"})
+def test_no_limit_and_exhausted_limit():
+    v = server._openrouter_view({"limit": None, "usage": 12.3456789, "limit_remaining": None})
     assert v["credits_limit"] is None and v["credits_total"] == 12.3457 and v["today"] is None and v["limit_reset"] is None
-    assert server._openrouter_view(None)["credits_total"] == 0.0
-    over = server._openrouter_view({"limit": 10, "limit_reset": "daily", "limit_remaining": -2, "usage_daily": 12})
+    with pytest.raises(ValueError):
+        server._openrouter_view(None)
+    over = server._openrouter_view({"limit": 10, "limit_reset": "daily", "limit_remaining": 0})
     assert over["credits_remaining"] == 0.0 and over["status"] == "warning"
 
 
@@ -201,12 +206,30 @@ def test_compaction_keeps_the_file_even_when_the_queue_is_long(log, monkeypatch)
     assert [e["prompt"] for e in server.ai_log] == ["new7", "new8", "new9"]
 
 
-def test_byok_spend_counts_when_the_limit_includes_it():
-    """Round 4: a $100 monthly limit with $90 BYOK counted in it is 95 % used, not 5 %."""
-    base = {"limit": 100, "limit_reset": "monthly", "usage_monthly": 5, "byok_usage_monthly": 90, "include_byok_in_limit": True, "usage": 500}
-    v = server._openrouter_view(dict(base, limit_remaining=5))
-    assert (v["credits_used"], v["credits_remaining"], v["status"]) == (95.0, 5.0, "warning")
-    v = server._openrouter_view(base)                         # without limit_remaining: BYOK added because it counts
-    assert (v["credits_used"], v["credits_remaining"]) == (95.0, 5.0)
-    v = server._openrouter_view(dict(base, include_byok_in_limit=False))
-    assert (v["credits_used"], v["credits_remaining"]) == (5.0, 95.0)
+def test_missing_log_during_compaction_restarts_private_writer(log):
+    log.write_text("".join(json.dumps({"timestamp": i, "prompt": "old"}) + "\n" for i in range(400)))
+    server._ai_log_load()
+    assert server._ai_log_lines == 400
+    log.unlink()
+    for i in range(3):
+        server._ai_log_entry("suggest", "m", f"new{i}", "answer")
+    assert server._ai_log_flush(5)
+    assert log.stat().st_mode & 0o777 == 0o600
+    assert server._ai_log_lines == 3 and server._ai_log_tail_checked
+    assert [json.loads(line)["prompt"] for line in log.read_text().splitlines()] == ["new0", "new1", "new2"]
+    assert len(server._ai_log_saved) == 3
+
+
+def test_oversized_history_record_is_drained_in_bounded_chunks(log, monkeypatch):
+    maximum = server.AI_LOG_LINE_MAX
+    log.write_bytes(b'{"timestamp":1}\n' + b"x" * (8 * 1024 * 1024) + b'{"timestamp":2}\n{"timestamp":3}\n')
+    loads = json.loads
+
+    def bounded(line):
+        assert len(line) <= maximum
+        return loads(line)
+
+    monkeypatch.setattr(json, "loads", bounded)
+    server._ai_log_load()
+    assert [entry["timestamp"] for entry in server.ai_log] == [1, 3]
+    assert log.stat().st_size < maximum

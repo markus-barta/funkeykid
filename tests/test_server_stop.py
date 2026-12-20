@@ -123,9 +123,8 @@ def test_normalizing_everything_runs_once_at_a_time(server, monkeypatch, tmp_pat
 
 
 def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch):
-    import urllib.request
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
     answered = threading.Event()
 
@@ -136,10 +135,10 @@ def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch)
         def __exit__(self, *a):
             pass
 
-    def model(req, timeout=None):                       # answers only after something else was answered
+    def model(_transfer, req, timeout=None):                       # answers only after something else was answered
         assert answered.wait(5), "the event loop is held up"
         return Resp(json.dumps({"choices": [{"message": {"content": '{"word": "Affe"}'}}]}).encode())
-    monkeypatch.setattr(urllib.request, "urlopen", model)
+    monkeypatch.setattr("aiaccounts._Transfer._open", model)
 
     async def both():
         first = asyncio.ensure_future(server.api_suggest_word(Req({"letter": "A"})))
@@ -217,8 +216,8 @@ def jobs(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
     monkeypatch.setattr(server, "sse_broadcast", lambda *a, **k: None)
     monkeypatch.setattr(server, "_job_target", lambda t, kind: t)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     running, threads = threading.Event(), []    # FUNK-146: a worker that returns without an end has failed;
     for w in ("_gen_image_worker", "_gen_sound_worker", "_gen_tts_worker"):    # these are still at work
         monkeypatch.setattr(server, w, lambda job_id, *a: (started.append(job_id), running.wait(10)))

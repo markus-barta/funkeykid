@@ -297,7 +297,7 @@ Since ß is spelled `ss` in slugs, "Busse" and "Buße" share one. So a generatio
 
 ```
 POST https://api.elevenlabs.io/v1/sound-generation
-Header: xi-api-key: $ELEVENLABS_API_KEY
+Header: xi-api-key: <active ElevenLabs key>
 Body: {"text": "prompt", "duration_seconds": 3-6, "prompt_influence": 0.6}
 Response: Binary MP3 audio (application/octet-stream)
 ```
@@ -333,7 +333,7 @@ Files generated for letter entries from the editor: `{letter}_{word}_{fx|de|en}.
 
 ```
 POST https://openrouter.ai/api/v1/chat/completions
-Header: Authorization: Bearer $OPENROUTER_API_KEY
+Header: Authorization: Bearer <active OpenRouter key>
 Body: {
   "model": "google/gemini-3-pro-image-preview",      (default; overridable through `settings.ai_prompts.image_model`, which the page has no field for)
   "messages": [{"role": "user", "content": "Generate a 512x512 image: ..."}]
@@ -618,7 +618,7 @@ Clicking a letter opens the editor: the letter's words on the left (picture, wor
   A finished job whose file did not go on (`applied: false`) waits for review. Every page (and a reloaded one) shows it as "current vs new". Taking, discarding or "Nochmal" detaches it (= reviewed), and the other pages drop it too.
 
   After a reconnect the page reads `/api/jobs` and catches up on ended jobs. The response carries `X-FK-Boot` (one id per server process): when it changed, jobs the page knew as running and the server no longer lists were lost, and they show "Unterbrochen …" with a retry.
-- **Errors in plain words.** `_provider_error()` turns a failed ElevenLabs/OpenRouter call into a German sentence: 401 key, 402 paid plan or credit, 403, 429, 5xx, no connection. The provider's own words go into `error_detail` (≤ 300 chars) and the AI log; an HTML error page is never echoed.
+- **Errors in plain words.** `_provider_error()` turns a failed ElevenLabs/OpenRouter call into a German sentence: 401 key, 402 paid plan or credit, 403, 429, 5xx, no connection. Provider error text is no longer shown or logged, including for 400/422. The app uses its own German messages and classifies failures by HTTP status and structured provider codes.
 - **Activity.** A button bottom right lists every AI job of the server (running, to check, failed) with "Prüfen" / "Öffnen". `/api/jobs` keeps the newest 300 finished jobs (`GEN_JOBS_KEEP`).
 - **Also:** suggest a word (accept → picture and every track the set plays are generated at once; reject → never suggested again), the suggestion prompt, rejected words, library picker with search and preview, upload, archive (files to the archive), remove.
 
@@ -670,15 +670,15 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 
 ### KI & Dienste: spending by period and a log that survives restarts (FUNK-90)
 
-- **OpenRouter** (`_openrouter_view`, from `GET /api/v1/auth/key`):
+- **OpenRouter** (`_openrouter_view`, from `GET /api/v1/key`, falling back to `GET /api/v1/auth/key` on 404):
   - `usage` is the key's **all-time** spend. A key `limit` applies per `limit_reset` period (daily / weekly / monthly in UTC, the week Monday–Sunday) or for ever (`null`), and `limit_remaining` belongs to that period.
-  - The card therefore shows what is used against the limit as `limit - limit_remaining`, which is OpenRouter's own count and includes BYOK spend when `include_byok_in_limit` is set. Without `limit_remaining` it uses `usage_<period>` (all-time `usage` for a lifetime limit), plus `byok_usage_<period>` when BYOK counts. Today / week / month / all-time spend are on one line.
+  - The card therefore shows what is used against the limit as `limit - limit_remaining`, which is OpenRouter's own count and includes BYOK spend when `include_byok_in_limit` is set. Without `limit_remaining`, the remaining balance and spend against the limit stay unknown. Today / week / month / all-time spend are on one line.
   - Before this, it showed "$622.96 verwendet von $100.00".
 - **AI log:**
   - Kept in `DATA_DIR/ai-log.jsonl`: one JSON object per line, the newest `AI_LOG_MAX` (200), read at start (`_ai_log_load`).
   - Appended under a lock, because worker threads log too. The file is rewritten to the newest entries at 2 × 200 lines.
   - Broken lines are skipped; a write error is printed and never fails the request.
-  - Entries hold prompts and short answers, never keys.
+  - Successful entries keep prompts and short answers. The app checks provider output against the exact credentials it holds. API, SSE and MQTT checks add best-effort protection. This excludes user content, request echoes, coincidental matches and data predating a key, apart from the log migration. Errors keep a classification and a local explanation. Startup rewrites changed logs and discards historical error text even when the vault is locked.
   - Writes run on one writer thread behind a bounded queue, never on the request path. Compaction starts from the writer's own copy of what is on disk, and a missing final newline is repaired before the next append.
 - **Stopping (SIGTERM):** the container runs `python3 server.py` as PID 1 without an init, so before FUNK-90 it ignored docker stop's SIGTERM and was SIGKILLed 10 s later (measured: 10.1 s, exit 137).
   - `_watch_sigterm` handles SIGTERM as an event-loop callback: it writes the queued log entries (at most 2 s) and ends with `os._exit(143)`.
@@ -776,7 +776,7 @@ All settings changes are auto-saved with 300ms debounce. No manual save button n
 Volume changes from the physical keyboard (+/- keys) are also persisted to settings.json.
 
 **Crash-safe writes (FUNK-67).** `save_settings()` serializes everything first and then calls `atomicwrite.replace()`, tested in `tests/test_atomicwrite.py`:
-1. it writes `.settings.json.<random>.tmp` beside the file, with the old file's owner and mode, and fsyncs it;
+1. it writes `.fk-<target tag>-<random>.tmp` beside the file, with the old file's owner and mode, and fsyncs it;
 2. it renames the temp file over `settings.json` and fsyncs the directory.
 
 A crash or power cut then leaves the old file or the new one, never a truncated one. A single-file bind mount cannot be renamed over (Linux answers `EBUSY`). In that case the file is rewritten in place with one write and fsync, and the process stays in that mode. The log says once which mode is in use: `[settings] settings.json is written atomically (temp file + rename)` or `… in place: …`. Temp files a crash left behind are removed at startup. The atomic mode needs the whole data folder mounted as `/data`, which hsb1 has done since FUNK-67 / OPS-701 (see DEPLOY.md).
@@ -1185,7 +1185,7 @@ ffmpeg -y -i in.mp3 \
        out.mp3
 ```
 
-Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s per clip. Falls back to `shutil.copy2` when ffmpeg is absent, disabled, times out, or exits non-zero — the caller always gets a usable file.
+Single-pass (not two-pass): accuracy is fine for toy-fidelity, finishes in ~1 s per clip. Falls back to `shutil.copy2` when ffmpeg is absent or normalization is disabled. A timeout or failed encode stops generated audio jobs. Uploads retain the original file.
 
 **Wiring:**
 

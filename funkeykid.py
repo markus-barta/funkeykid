@@ -6,6 +6,9 @@ Turns a dedicated Bluetooth keyboard into a learning tool:
 - Shows letters on Pixoo display via MQTT (pixdcon)
 - Optionally speaks words via TTS (ElevenLabs)
 """
+import aiaccounts
+import atomicwrite
+import urllib.request
 import evdev
 import subprocess
 import os
@@ -23,15 +26,9 @@ except ImportError:
     MQTT_AVAILABLE = False
     print("Warning: paho-mqtt not available, MQTT disabled")
 
-try:
-    import requests
-    REQUESTS_AVAILABLE = True
-except ImportError:
-    REQUESTS_AVAILABLE = False
-    print("Warning: requests not available, TTS disabled")
-
-
 # Global state
+# The standalone player uses host credentials only. It never opens the web server's vault.
+host_accounts = aiaccounts.Accounts(".", threading.RLock())
 last_key_time = {}
 last_any_key_time = 0
 active_processes = []
@@ -112,6 +109,11 @@ def play_sound(sound_file, device=None):
     mqtt_log(f"Playing: {os.path.basename(sound_file)}")
 
 
+def _publish(topic, payload, **options):
+    host_accounts.check_output(topic, payload)
+    mqtt_client.publish(topic, payload, **options)
+
+
 def mqtt_log(message, level="info"):
     """Send debug log to MQTT."""
     global mqtt_client
@@ -122,7 +124,7 @@ def mqtt_log(message, level="info"):
                 "level": level,
                 "message": message
             })
-            mqtt_client.publish(
+            _publish(
                 f"{mqtt_topic_prefix}/debug",
                 payload, qos=0
             )
@@ -141,7 +143,7 @@ def mqtt_publish_status(key_name=None, sound_file=None, word=None):
                 "word": word,
                 "sound_playing": os.path.basename(sound_file) if sound_file else None
             })
-            mqtt_client.publish(
+            _publish(
                 f"{mqtt_topic_prefix}/status",
                 payload, qos=0, retain=True
             )
@@ -160,7 +162,7 @@ def mqtt_publish_display(letter, word, color=None):
                 "color": color or random_color(),
                 "timestamp": time.time()
             })
-            mqtt_client.publish(
+            _publish(
                 pixoo_mqtt_topic,
                 payload, qos=0
             )
@@ -178,17 +180,27 @@ def random_color():
     return random.choice(colors)
 
 
+def _tts_cache_dir(config):
+    return config.get("tts", {}).get("cache_dir", "/var/lib/funkeykid-sounds/tts-cache")
+
+
 def tts_speak(text, config):
     """Speak text via ElevenLabs TTS with caching."""
-    if not REQUESTS_AVAILABLE:
+    model = "eleven_multilingual_v2"
+    try:
+        aiaccounts.check_tts_input(text, model)
+    except aiaccounts.TTSInputError as e:
+        mqtt_log(str(e), "warning")
         return
-
     tts_config = config.get("tts", {})
-    cache_dir = tts_config.get("cache_dir", "/var/lib/funkeykid-sounds/tts-cache")
+    cache_dir = _tts_cache_dir(config)
     os.makedirs(cache_dir, exist_ok=True)
 
     # Check cache first
     safe_name = text.replace(" ", "_").replace("/", "_")
+    if len(os.fsencode(safe_name)) > 250:
+        import hashlib
+        safe_name = hashlib.sha256(text.encode()).hexdigest()
     cache_file = os.path.join(cache_dir, f"{safe_name}.mp3")
 
     if os.path.exists(cache_file):
@@ -196,38 +208,30 @@ def tts_speak(text, config):
         return
 
     # Call ElevenLabs API
-    api_key = os.getenv("ELEVENLABS_API_KEY")
-    if not api_key:
-        mqtt_log("ELEVENLABS_API_KEY not set, skipping TTS", "warning")
+    auth = host_accounts.elevenlabs_auth()
+    if not auth:
+        mqtt_log("ElevenLabs not configured, skipping TTS", "warning")
         return
 
     voice_id = tts_config.get("voice_id", "21m00Tcm4TlvDq8ikWAM")  # default: Rachel
     try:
-        resp = requests.post(
+        req = urllib.request.Request(
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-            headers={
-                "xi-api-key": api_key,
-                "Content-Type": "application/json"
-            },
-            json={
+            data=json.dumps({
                 "text": text,
-                "model_id": "eleven_multilingual_v2",
-                "voice_settings": {
-                    "stability": 0.75,
-                    "similarity_boost": 0.75
-                }
-            },
-            timeout=10
+                "model_id": model,
+                "voice_settings": {"stability": 0.75, "similarity_boost": 0.75},
+            }).encode(),
         )
-        if resp.status_code == 200:
-            with open(cache_file, 'wb') as f:
-                f.write(resp.content)
-            play_sound(cache_file)
-            mqtt_log(f"TTS cached: {text}")
-        else:
-            mqtt_log(f"TTS API error {resp.status_code}: {resp.text[:100]}", "error")
-    except Exception as e:
-        mqtt_log(f"TTS error: {e}", "error")
+        with auth.open(req, timeout=10, limit=aiaccounts.AUDIO_LIMIT) as resp:
+            audio = auth.audio(resp)
+        host_accounts.save_provider_file(cache_file, audio)
+        play_sound(cache_file)
+        mqtt_log(f"TTS cached: {text}")
+    except aiaccounts.ProviderError as error:
+        mqtt_log(f"ElevenLabs hat die Sprachausgabe abgelehnt (Fehler {error.code}).", "error")
+    except Exception:
+        mqtt_log("Die Sprachausgabe ist fehlgeschlagen.", "error")
 
 
 def should_process_key(key_name, debounce_seconds):
@@ -266,6 +270,11 @@ def main():
     # Load configuration
     config_path = os.getenv('FUNKEYKID_CONFIG', '/etc/funkeykid/config.json')
     config = load_config(config_path)
+    modes = config.get("modes", {"sound": True, "display": True, "speak": False})
+    if modes.get("speak") and isinstance(config.get("tts", {}), dict):
+        cache_dir = _tts_cache_dir(config)
+        if isinstance(cache_dir, str) and cache_dir.strip():
+            atomicwrite.purge_audio_temps(cache_dir)
 
     # Load language pack
     lang_dir = os.getenv('FUNKEYKID_LANG_DIR', os.path.join(os.path.dirname(__file__), 'lang'))
@@ -275,7 +284,6 @@ def main():
     device_name = config.get("keyboard_device", "ACME BK03")
     sound_dir = config.get("sound_dir", "/var/lib/funkeykid-sounds")
     debounce = config.get("debounce_seconds", 1.0)
-    modes = config.get("modes", {"sound": True, "display": True, "speak": False})
 
     mqtt_config = config.get("mqtt", {})
     mqtt_topic_prefix = mqtt_config.get("topic_prefix", "home/hsb1/funkeykid")

@@ -20,6 +20,8 @@ RACHEL, ADAM, LEA = "21m00Tcm4TlvDq8ikWAM", "pNInz6obpgDQGcFmaJgB", "LeaVoice123
 
 
 class Resp(io.BytesIO):
+    headers = {"Content-Type": "audio/mpeg"}
+
     def __enter__(self):
         return self
 
@@ -46,7 +48,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
     monkeypatch.setattr(server, "sse_broadcast", lambda *a: None)
     monkeypatch.setattr(server, "_loop", None)
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     server._ensure_voice_languages()
     return tmp_path
 
@@ -71,11 +73,10 @@ def test_the_request_names_voice_model_and_language(env):
 
 
 def test_the_worker_speaks_with_the_profile_and_records_the_voice(env, monkeypatch):
-    import urllib.request
     sent = []
     monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "queued"}})
     monkeypatch.setattr(server, "_store_generated_sound", lambda data, name: False)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: sent.append(req) or Resp(b"x" * 2000))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: sent.append(req) or Resp(b"ID3" + b"x" * 1997))
     server.settings["voice_languages"]["de"].update(voice_id=LEA, voice_name="Lea")
     server._gen_tts_worker("j1", "Bär", server._profile_for_kind("DE"), "b_baer_de.mp3")
     assert sent[0].full_url.endswith("/" + LEA) and json.loads(sent[0].data)["language_code"] == "de"
@@ -105,7 +106,7 @@ def test_a_settings_put_cannot_overwrite_the_voice_copies(env, monkeypatch):
 def test_the_picker_lists_library_voices_and_caches_them(env, monkeypatch):
     calls = []
 
-    def fake(path, timeout=20):
+    def fake(path, auth, timeout=20):
         calls.append(path)
         return {"voices": [{"voice_id": LEA, "name": "Lea - Young female", "accent": "standard", "locale": "de-DE", "language": "de",
                             "gender": "female", "age": "young", "preview_url": "https://x/p.mp3", "rate": 1.0, "category": "professional",
@@ -121,17 +122,17 @@ def test_the_picker_lists_library_voices_and_caches_them(env, monkeypatch):
 def test_a_key_without_voices_read_says_so(env, monkeypatch):
     import urllib.error
 
-    def denied(path, timeout=20):
+    def denied(_transfer, req, timeout):
         raise urllib.error.HTTPError("u", 401, "x", {}, io.BytesIO(
-            b'{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."}}'))
-    monkeypatch.setattr(server, "_eleven_get", denied)
+            b'{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."},"quota":{"remaining":300}}'))
+    monkeypatch.setattr("aiaccounts._Transfer._open", denied)
     r = asyncio.run(server.api_voice_list(Req(query={"source": "mine"})))
     assert r.status == 502 and "Voices: Read" in body(r)["error"]
 
 
 def test_a_voice_test_is_made_once_then_served_from_the_cache(env, monkeypatch):
     made = []
-    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile, timeout=30: made.append((text, dict(profile))) or b"y" * 2000)
+    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile, timeout=30, bound=None: made.append((text, dict(profile))) or b"y" * 2000)
     r1 = body(asyncio.run(server.api_voice_test(Req({"lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
     r2 = body(asyncio.run(server.api_voice_test(Req({"lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
     assert r1["cached"] is False and r2["cached"] is True and r1["url"] == r2["url"] and len(made) == 1
@@ -181,7 +182,7 @@ def test_the_same_test_at_the_same_time_is_paid_once(env, monkeypatch):
     import time as _t
     made = []
 
-    def slow(text, profile, timeout=30):
+    def slow(text, profile, timeout=30, bound=None):
         made.append(1)
         _t.sleep(0.3)
         return b"z" * 2000

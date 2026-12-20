@@ -74,14 +74,14 @@ def st(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_issued_media_names", set())
     monkeypatch.setattr(server, "_loop", None)
     monkeypatch.setattr(server, "FILL_RETRY_429", (0, 0))
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     sent = []
     monkeypatch.setattr(server, "sse_broadcast", lambda ev, d: sent.append((ev, json.loads(json.dumps(d)))))
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
     calls = []
     plan = []          # per call: "ok", an HTTP status, or a function run before the outcome
 
-    def worker(job_id, text, voice_id, filename):
+    def worker(job_id, text, voice_id, filename, bound):
         calls.append({"job": job_id, "text": text, "file": filename, "voice": voice_id})
         if isinstance(voice_id, dict):          # like the real worker: the job says which voice made it (FUNK-87)
             server.gen_jobs[job_id]["voice"] = {k: voice_id.get(k) for k in ("voice_id", "voice_name", "model", "lang")}
@@ -187,9 +187,9 @@ def test_a_key_or_plan_error_stops_the_run_with_the_reason(st, code):
 
 
 def test_an_exhausted_quota_stops_the_run(st, monkeypatch):
-    def quota(job_id, text, voice_id, filename):
+    def quota(job_id, text, voice_id, filename, bound):
         st.calls.append(text)
-        server._job_failed(job_id, "elevenlabs", http_error(400, b'{"detail":{"status":"quota_exceeded","message":"quota exceeded"}}'), "tts", "m", text)
+        server._job_failed(job_id, "elevenlabs", server.aiaccounts.classify_http_error(http_error(400, b'{"detail":{"status":"quota_exceeded","message":"quota exceeded"}}')), "tts", "m", text)
         server._job_finished(job_id)
     monkeypatch.setattr(server, "_gen_tts_worker", quota)
     _, _, run = start()
@@ -524,3 +524,22 @@ def test_a_second_failed_save_on_attach_stops_the_run_again(st, monkeypatch):
     _, _, run = start()
     assert run["status"] == "error" and run["failed"] == 1 and len(st.calls) == 1
     assert de(st, "A", "affeid01") == ""
+
+
+@pytest.mark.parametrize("message", ["quota", "account_unavailable"])
+def test_validation_message_cannot_stop_fill(st, monkeypatch, message):
+    worker = server._gen_tts_worker
+
+    def first_invalid(job_id, text, voice, filename, bound):
+        if st.calls:
+            return worker(job_id, text, voice, filename, bound)
+        st.calls.append({"text": text})
+        payload = {"error": {"code": "invalid_input", "message": message}, "quota": {"remaining": 100}}
+        exc = http_error(422, json.dumps(payload).encode())
+        server._job_failed(job_id, "elevenlabs", exc, "tts", "m", text)
+        server._job_finished(job_id)
+
+    monkeypatch.setattr(server, "_gen_tts_worker", first_invalid)
+    _, _, run = start()
+    assert run["status"] == "done" and (run["done"], run["failed"]) == (2, 1)
+    assert len(st.calls) == 3 and message not in str(st.sent)

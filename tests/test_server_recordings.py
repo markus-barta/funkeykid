@@ -43,7 +43,7 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "SOUND_DIRS", (str(d / "sounds"), str(d / "ai-generated/sounds")))
     monkeypatch.setattr(server, "settings", {"sets": {}})
     monkeypatch.setattr(server, "_issued_media_names", set())
-    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst: False)     # "Gleiche Lautheit" off
+    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst, **kw: False)     # "Gleiche Lautheit" off
     return d
 
 
@@ -102,7 +102,7 @@ def test_a_taken_name_gets_the_next_free_one(data, tmp_path):
 def test_with_gleiche_lautheit_on_the_mp3_is_normalized_and_the_reference_stays_raw(data, tmp_path, monkeypatch):
     seen = []
 
-    def norm(src, dst):
+    def norm(src, dst, **kw):
         seen.append(src.rpartition(".")[2])
         with open(dst, "wb") as f:
             f.write(b"ID3-normalized")

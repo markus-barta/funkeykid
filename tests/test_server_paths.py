@@ -39,7 +39,7 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "IMAGE_DIRS", (str(d / "images"),))
     monkeypatch.setattr(server, "settings", {"sets": {}})
     monkeypatch.setattr(server, "_issued_media_names", set())
-    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst: False)
+    monkeypatch.setattr(server, "normalize_mp3", lambda src, dst, **kw: False)
     return d
 
 
@@ -135,7 +135,7 @@ def test_an_upload_never_writes_through_a_dangling_symlink(data, tmp_path):
 
 
 def test_the_normalized_file_is_what_gets_published(data, monkeypatch):
-    def norm(src, dst):
+    def norm(src, dst, **kw):
         with open(dst, "wb") as f:
             f.write(b"NORM")
         return True
@@ -299,3 +299,17 @@ def test_staging_is_outside_every_served_folder(data):
         assert os.path.commonpath([os.path.realpath(folder), os.path.realpath(path)]) != os.path.realpath(folder)
     name = os.path.basename(path)
     assert [s for s, _ in run([("GET", "/ai/..%2f.staging%2f" + name, {}), ("GET", "/sounds/..%2f.staging%2f" + name, {})])] == [404, 404]
+
+
+def test_media_routes_do_not_serve_json_or_other_private_files(data):
+    for name in ("ai-generated/voice_meta.json", "ai-generated/private/a.mp3", "ai-generated/sounds/x.json",
+                 "ai-generated/voice-tests/data.json", "ai-generated/images-original/x.mp3",
+                 "ai-generated/thumbs/160/x.json", "sounds/x.json", "images/x.json", "archive/sounds/x.json"):
+        path = data / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"private")
+    (data / "ai-generated/sounds/link.mp3").symlink_to(data / "ai-generated/voice_meta.json")
+    paths = ["/ai/voice_meta.json", "/ai/private/a.mp3", "/ai/sounds/x.json", "/ai/sounds/link.mp3",
+             "/ai/voice-tests/data.json", "/api/voices/test-audio/data.json", "/ai/images-original/x.mp3",
+             "/ai/thumbs/160/x.json", "/sounds/x.json", "/images/x.json", "/archive/sounds/x.json"]
+    assert [status for status, _ in run([("GET", p, {}) for p in paths])] == [404] * len(paths)

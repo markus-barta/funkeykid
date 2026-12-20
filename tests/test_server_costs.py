@@ -31,6 +31,7 @@ class Req:
 
 @pytest.fixture
 def ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     monkeypatch.setattr(server, "AI_COSTS_PATH", str(tmp_path / "ai-costs.json"))
     monkeypatch.setattr(server, "AI_LOG_PATH", str(tmp_path / "ai-log.jsonl"))
     monkeypatch.setattr(server, "_costs", {"days": {}, "since": None})
@@ -135,11 +136,14 @@ def test_a_failed_save_keeps_the_old_config(ledger, monkeypatch):
 
 
 class FakeResp:
+    headers = {"Content-Type": "audio/mpeg"}
+
     def __init__(self, body):
         self._b = body if isinstance(body, bytes) else json.dumps(body).encode()
 
-    def read(self, *a):
-        return self._b
+    def read(self, size):
+        data, self._b = self._b[:size], self._b[size:]
+        return data
 
     def __enter__(self):
         return self
@@ -149,18 +153,16 @@ class FakeResp:
 
 
 def test_a_voice_counts_its_characters(ledger, monkeypatch):
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp(b"\x00" * 2000))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(b"ID3" + b"\x00" * 1997))
     server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
     day = server._cost_day()
     assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 9.0, "units_n": 1}
 
 
 def test_a_translation_counts_openrouters_cost_and_logs_it(ledger, monkeypatch):
-    import urllib.request
-    monkeypatch.setenv("OPENROUTER_API_KEY", "lab-dummy")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_en_cache", {})
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp(
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(
         {"choices": [{"message": {"content": "barking dog"}}], "usage": {"cost": 0.00021}}))
     out, err = server._to_english_ex("bellender Hund", "sound")
     assert (out, err) == ("barking dog", None)
@@ -207,8 +209,7 @@ def test_a_save_that_fails_after_the_file_was_replaced_leaves_memory_as_on_disk(
 
 
 def test_flash_characters_count_half_for_the_estimate(ledger, monkeypatch):
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp(b"\x00" * 2000))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: FakeResp(b"ID3" + b"\x00" * 1997))
     server.settings["ai_costs"] = {"elevenlabs_usd_per_1k_chars": 0.3}
     server._tts_bytes("x" * 1000, {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
     server._tts_bytes("y" * 1000, {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
@@ -237,20 +238,18 @@ class BreakingResp(FakeResp):
 
 def test_a_voice_whose_download_breaks_off_is_still_counted(ledger, monkeypatch):
     """Round 2: the charge was recorded only after the whole body had arrived."""
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: BreakingResp())
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: BreakingResp())
     with pytest.raises(Exception):
         server._tts_bytes("Bär", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
     assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 3, "units": 3.0, "units_n": 1}
 
 
 def test_elevenlabs_own_figure_is_used_when_it_sends_one(ledger, monkeypatch):
-    import urllib.request
     class WithHeader(FakeResp):
         def __init__(self):
-            super().__init__(b"\x00" * 2000)
-            self.headers = {"character-cost": "7"}
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: WithHeader())
+            super().__init__(b"ID3" + b"\x00" * 1997)
+            self.headers = {**self.headers, "character-cost": "7"}
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: WithHeader())
     server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
     assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 7.0, "units_n": 1}
     assert server._el_units(type("R", (), {"headers": {"character-cost": "x"}})(), 4.5) == 4.5
@@ -258,10 +257,9 @@ def test_elevenlabs_own_figure_is_used_when_it_sends_one(ledger, monkeypatch):
 
 def test_a_rejected_request_is_not_counted(ledger, monkeypatch):
     import urllib.error
-    import urllib.request
-    def refuse(req, timeout=None):
+    def refuse(_transfer, req, timeout=None):
         raise urllib.error.HTTPError("https://api.elevenlabs.io", 402, "Payment Required", {}, None)
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr("aiaccounts._Transfer._open", refuse)
     with pytest.raises(urllib.error.HTTPError):
         server._tts_bytes("Bär", {"voice_id": "v1", "model": "eleven_v4", "lang": "de"})
     assert server._costs["days"] == {}

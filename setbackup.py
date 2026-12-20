@@ -90,7 +90,8 @@ def rows(states, now):
 class SetBackups:
     """The kept states in one folder. Thread-safe. ``normalize``: a set as stored → as compared."""
 
-    def __init__(self, folder, normalize=lambda s: s, now=time.time, log=print):
+    def __init__(self, folder, normalize=lambda s: s, now=time.time, log=print, check_output=None):
+        self._check_output = check_output
         self.folder, self._normalize, self._now, self._log = folder, normalize, now, log
         self._lock = threading.RLock()
         self._newest = None             # (file name, digest of its sets); None: not read yet
@@ -128,6 +129,8 @@ class SetBackups:
             name = f"sets-{ms:013d}-{why}.json"
             self._private()
             payload = json.dumps({"at": ms / 1000, "why": why, "active_set": active, "sets": sets}, ensure_ascii=True)
+            if self._check_output:
+                self._check_output(payload)
             atomicwrite.replace(os.path.join(self.folder, name), payload.encode("ascii"))
             self._newest = (name, digest)
             self._prune()
@@ -186,7 +189,7 @@ class SetBackups:
         except OSError:
             return
         for name in names:
-            if name.startswith(".sets-") and name.endswith(atomicwrite.TMP_SUFFIX):
+            if atomicwrite.TEMP_NAME.fullmatch(name) or (name.startswith(".sets-") and name.endswith(".tmp")):
                 try:
                     os.remove(os.path.join(self.folder, name))
                 except OSError:

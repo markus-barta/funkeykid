@@ -204,10 +204,10 @@ def body_routes():
 @pytest.mark.parametrize("method,path", sorted(set(body_routes())))
 @pytest.mark.parametrize("body", [b"{", b"[]", b'"x"', b"\xff", b"null"])
 def test_a_body_nobody_can_read_is_refused_in_german(st, monkeypatch, method, path, body):
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "lab")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "lab")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     paid = []
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: paid.append(a) or (_ for _ in ()).throw(OSError("lab")))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda *a, **kw: paid.append(a) or (_ for _ in ()).throw(OSError("lab")))
     monkeypatch.setattr(server, "_job_start", lambda *a: paid.append(a))
     for part, value in PARTS.items():
         path = re.sub(r"\{%s(:[^}]*)?\}" % part, value, path)
@@ -267,7 +267,7 @@ def test_the_page_goes_by_the_code():
 def test_a_program_reads_what_is_wrong_with_its_request(st):
     status, out = ask("PATCH", WORD + "/ballid01", json={"size": 3})
     assert (status, out) == (400, {"error": "Ungültige Anfrage. Bitte die Seite neu laden.", "detail": "unknown field: size"})
-    assert ask("POST", "/api/sets", data=b"{")[1]["detail"] == "body is not JSON"
+    assert ask("POST", "/api/sets", data=b"{", headers={"Content-Type": "application/json"})[1]["detail"] == "body is not JSON"
     assert ask("POST", "/api/generate/track", json={"op": 5})[1]["detail"] == "op must be an id"
 
 
@@ -409,12 +409,12 @@ def test_an_answer_that_is_no_json_is_not_shown_as_python_says_it():
     (json.JSONDecodeError("Expecting value", "", 0), "{} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal."),
 ])
 def test_the_services_page_says_in_german_what_a_service_answered(monkeypatch, exc, text):
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "lab")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "lab")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
 
     def urlopen(*a, **kw):
         raise exc
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("aiaccounts._Transfer._open", urlopen)
     out = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     assert out["elevenlabs"] == {"status": "error", "error": text.format("ElevenLabs")}
     assert out["openrouter"] == {"status": "error", "error": text.format("OpenRouter")}

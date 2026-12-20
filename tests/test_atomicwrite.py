@@ -74,7 +74,13 @@ def test_purge_removes_only_its_own_temp_files(target):
     folder = os.path.dirname(target)
     for name in (".settings.json.abc.tmp", ".settings.json.def.tmp", ".other.tmp", "settings.json.tmp", ".import-x.tmp"):
         open(os.path.join(folder, name), "wb").close()
-    assert aw.purge_temp_files(target) == 2
+    own = aw.tmp_prefix(target) + "0" * 16 + ".tmp"
+    other = aw.tmp_prefix("another.json") + "1" * 16 + ".tmp"
+    for name in (own, other):
+        open(os.path.join(folder, name), "wb").close()
+    assert aw.purge_temp_files(target) == 3
+    assert os.path.isfile(os.path.join(folder, other))
+    os.remove(os.path.join(folder, other))
     assert sorted(os.listdir(folder)) == [".import-x.tmp", ".other.tmp", "settings.json", "settings.json.tmp"]
 
 
@@ -109,3 +115,61 @@ def test_a_directory_that_cannot_be_opened_is_reported(target, monkeypatch):
     with pytest.raises(OSError) as e:
         aw.replace(target, b"x")
     assert e.value.errno == errno.EMFILE
+
+
+def test_private_mode_applies_from_creation_even_over_a_public_file(target, monkeypatch):
+    original = os.open
+    created = []
+
+    def observe(path, flags, *args):
+        fd = original(path, flags, *args)
+        if flags & os.O_CREAT:
+            created.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return fd
+
+    monkeypatch.setattr(aw.os, "open", observe)
+    for in_place in (False, True):
+        if in_place:
+            os.unlink(target)     # exercise creation, not the mode of a pre-existing inode
+        else:
+            os.chmod(target, 0o644)
+        aw.replace(target, b"private", in_place, mode=0o600)
+        assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
+    assert created == [0o600, 0o600]
+
+
+def test_required_rename_does_not_attempt_failing_fallback(target, monkeypatch):
+    before = open(target, "rb").read()
+    attempts = []
+
+    def busy(*args):
+        raise OSError(errno.EBUSY, "busy")
+
+    def failing_open(*args, **kwargs):
+        attempts.append(args)
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(aw.os, "replace", busy)
+    monkeypatch.setattr(aw, "open", failing_open, raising=False)
+    with pytest.raises(OSError) as exc:
+        aw.replace(target, b"private", require_atomic=True, mode=0o600)
+    assert exc.value.errno == errno.EBUSY and not attempts
+    with pytest.raises(OSError) as exc:
+        aw.replace(target, b"settings")
+    assert exc.value.errno == errno.ENOSPC and len(attempts) == 1
+    assert open(target, "rb").read() == before and not _leftovers(target)
+
+
+@pytest.mark.parametrize("size", [213, 214, 250, 251])
+def test_temporary_name_fits_even_for_long_media_names(tmp_path, monkeypatch, size):
+    target = tmp_path / ("a" * size + ".mp3")
+    rename = os.replace
+
+    def observe(src, dst):
+        assert os.path.dirname(src) == str(tmp_path)
+        assert len(os.fsencode(os.path.basename(src))) < 64
+        rename(src, dst)
+
+    monkeypatch.setattr(aw.os, "replace", observe)
+    aw.replace(target, b"sound", require_atomic=True)
+    assert target.read_bytes() == b"sound" and list(tmp_path.iterdir()) == [target]

@@ -23,6 +23,14 @@ def _isolated_ai_files(tmp_path_factory, monkeypatch):
         yield
         return
     d = tmp_path_factory.mktemp("ai-files")      # its own folder: tests that list tmp_path see nothing extra
+    def offline(*args, **kwargs):
+        pytest.fail("Use a fake provider response in tests")
+
+    monkeypatch.setattr("urllib.request.urlopen", offline)
+    monkeypatch.setattr("aiaccounts._ProviderConnection.connect", offline)
+    for var in ("OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "FUNKEYKID_VAULT_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(server, "ai_accounts", server.aiaccounts.Accounts(d, server._settings_write_lock))
     monkeypatch.setattr(server, "AI_COSTS_PATH", str(d / "ai-costs.json"))
     monkeypatch.setattr(server, "AI_LOG_PATH", str(d / "ai-log.jsonl"))
     monkeypatch.setattr(server.set_backups, "folder", str(d / "set-backups"))      # FUNK-114

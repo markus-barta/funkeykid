@@ -31,6 +31,8 @@ class Resp(io.BytesIO):
 
 class Req:
     def __init__(self, body=None, match=None, query=None):
+        if match and "voice_id" in (body or {}):
+            body = {**body, **server._voice_binding(server.ai_accounts.elevenlabs_auth())}
         self._body, self.match_info, self.query, self.headers = body, match or {}, query or {}, {}
 
     async def json(self):

@@ -89,11 +89,11 @@ def test_status_fallback_only_for_404_and_state_is_ephemeral(accounts, monkeypat
     assert calls == ["https://openrouter.ai/api/v1/key"] + (["https://openrouter.ai/api/v1/auth/key"] if code == 404 else [])
     assert "label" not in result["openrouter"]
     state = accounts.openrouter_auth().state
-    assert state.last_test and accounts.elevenlabs_auth().state.balance == 46
+    assert state.attempted_at and accounts.elevenlabs_auth().state.details["quota"]["remaining"] == 46
     if code in (200, 404):
-        assert state.health == "ok" and result["openrouter"]["credits_remaining"] == state.balance == 3
+        assert not state.invalid and result["openrouter"]["credits_remaining"] == state.details["limit"]["remaining"] == 3
     else:
-        assert state.health == "error" and state.error_code == code
+        assert state.check_error and state.invalid is (code == 401)
     assert accounts.path.read_bytes() == before
 
 
@@ -109,8 +109,9 @@ def test_real_denial_follows_the_request_even_after_a_switch(accounts, monkeypat
     monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     with pytest.raises(urllib.error.HTTPError):
         server._tts_bytes("Bär", {"voice_id": "v", "model": "m"})
-    assert first.state.error_code == code and first.state.health == "error"
-    assert accounts.elevenlabs_auth().state.health == "unknown"
+    assert first.state.last_errors["tts"]["kind"] == aiaccounts.HTTP_KIND[code]
+    assert first.state.invalid is (code == 401)
+    assert not accounts.elevenlabs_auth().state.last_errors
 
 
 class Keyboard:
@@ -411,17 +412,18 @@ def test_slow_subscription_cannot_erase_newer_paid_denial(accounts, monkeypatch,
             assert await asyncio.to_thread(started.wait, 5)
             with pytest.raises(urllib.error.HTTPError):
                 server._tts_bytes("Test", {"voice_id": "v", "model": "m"})
-            assert state.error_code == code
+            assert state.last_errors["tts"]["kind"] == aiaccounts.HTTP_KIND[code]
         finally:
             release.set()
             await task
     asyncio.run(run())
-    assert state.health == "error" and state.error_code == code and state.balance is None
-    older = accounts.elevenlabs_auth(test=True)
-    newer = accounts.elevenlabs_auth(test=True)
-    newer.tested("ok", 50)
-    older.tested("error", code=401)
-    assert state.health == "ok" and state.balance == 50 and state.error_code is None
+    assert state.invalid is (code == 401)
+    assert state.details["quota"]["remaining"] == 9
+    older, _ = accounts.begin_check(accounts.bind()["elevenlabs"], False, force=True)
+    newer, _ = accounts.begin_check(older.account_id, False, force=True)
+    accounts.finish_measurement(newer, dict(at=2, quota=dict(remaining=50)))
+    accounts.finish_measurement(older, dict(at=1, invalid=True, error="abgelehnt"))
+    assert not state.invalid and state.details["quota"]["remaining"] == 50
 
 
 @pytest.mark.parametrize("delete", [False, True])
@@ -633,8 +635,8 @@ def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
             result = (await (await slow).json())["elevenlabs"]
             if newer != "paid":
                 assert result == fast["elevenlabs"]
-            if newer == "success":
-                assert result["characters_remaining"] == 37
+            if newer in ("success", "paid"):
+                assert result["characters_remaining"] == (37 if newer == "success" else 9)
             else:
                 assert result["status"] == "error" and "characters_remaining" not in result
     asyncio.run(run())
@@ -711,7 +713,7 @@ def test_status_publishes_new_selection_during_check(accounts, monkeypatch, dele
                 release.set()
             assert (await (await slow).json())["elevenlabs"] == newer
     asyncio.run(run())
-    assert first.state.balance is None and accounts.elevenlabs_auth().state.error_code == 401
+    assert accounts.elevenlabs_auth().state.invalid and not first.state.invalid
 
 
 @pytest.mark.parametrize("when", ["cached", "translating", "no-router"])
@@ -759,7 +761,7 @@ def test_voice_limit_cannot_publish_or_store_partial_key(accounts, tmp_path, mon
         async with TestClient(TestServer(server.create_app())) as client:
             voices = await client.get("/api/voices")
             assert voices.status == 500 and (await voices.json()) == {"error": server._PROTECTED}
-            selected = await client.patch("/api/voice-languages/de", json={"voice_id": "voice1234", "voice_name": text})
+            selected = await client.patch("/api/voice-languages/de", json={"voice_id": "voice1234", "voice_name": text, **server._voice_binding(accounts.elevenlabs_auth())})
             assert selected.status == 500 and (await selected.json()) == {"error": server._PROTECTED}
     asyncio.run(run())
     assert Path(server.SETTINGS_PATH).read_bytes() == before and not server._voice_list_cache
@@ -852,6 +854,7 @@ def test_log_writer_rechecks_stale_queue_item(accounts, monkeypatch):
 
 
 @pytest.mark.parametrize("data", [
+    {"choices": [{"message": {"content": '{"word":'}}]},
     {"error": {"message": EL}}, {"choices": []}, {"choices": [None]},
     {"choices": [{"message": None}]}, {"choices": [{"message": {"content": None}}]},
     {"choices": [{"error": {"message": OR}, "message": {"content": "text"}}]},
@@ -869,6 +872,9 @@ def test_bad_generation_envelope_is_charged_once_and_never_retried(accounts, tmp
             result = await client.post("/api/suggest-word", json={"letter": "A"})
             assert result.status == 502 and (await result.json())["error_kind"] == "invalid_response"
             assert EL not in await result.text() and OR not in await result.text()
+            snap = await (await client.get("/api/ai-accounts")).json()
+            error = snap["ready"]["suggest"]["last_error"]
+            assert error["kind"] == "invalid_response" and error["at"] > 0
     asyncio.run(run())
     assert len(calls) == 1 and charges == [(("openrouter", "suggest"), {"usd": .012})]
     assert server.ai_log[-1]["cost_usd"] == .012 and server.ai_log[-1]["error_kind"] == "invalid_response"
@@ -902,15 +908,15 @@ def test_openrouter_week_crosses_month_boundary(accounts, monkeypatch, legacy, u
 
 def test_openrouter_displays_reported_balance_even_when_byok_disagrees(accounts, monkeypatch):
     state = accounts.openrouter_auth().state
-    state.denied(402)
+    accounts.refused(accounts.openrouter_auth(), "image", aiaccounts.Failure.PAYMENT, 402)
     data = {"usage": 100, "usage_monthly": 10, "byok_usage": 150, "byok_usage_monthly": 90,
             "include_byok_in_limit": True, "limit": 100, "limit_reset": "monthly", "limit_remaining": 99}
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout:
                         response({"data": data} if req.full_url.endswith("/key") else
                                  {"character_count": 1, "character_limit": 5}))
     result = json.loads(asyncio.run(server.api_integrations_status(None)).body)["openrouter"]
-    assert state.health == result["status"] == "ok"
-    assert result["credits_used"] == 1 and state.balance == result["credits_remaining"] == 99
+    assert not state.invalid and result["status"] == "ok"
+    assert result["credits_used"] == 1 and state.details["limit"]["remaining"] == result["credits_remaining"] == 99
 
 
 @pytest.mark.parametrize("data", [
@@ -921,13 +927,13 @@ def test_openrouter_displays_reported_balance_even_when_byok_disagrees(accounts,
 ])
 def test_bad_accounting_never_restores_health(accounts, monkeypatch, data):
     state = accounts.openrouter_auth().state
-    state.denied(401)
+    accounts.refused(accounts.openrouter_auth(), "image", aiaccounts.Failure.KEY_INVALID, 401)
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout:
                         response({"data": data} if req.full_url.endswith("/key") else
                                  {"character_count": 1, "character_limit": 5}))
     result = json.loads(asyncio.run(server.api_integrations_status(None)).body)["openrouter"]
-    assert state.health == result["status"] == "error"
-    assert "unlesbare" in result["error"] and state.balance is None
+    assert state.invalid and result["status"] == "error"
+    assert "unlesbare" in result["error"] and state.measured_at is None
 
 
 @pytest.mark.parametrize("router,voice", [
@@ -938,12 +944,12 @@ def test_bad_accounting_never_restores_health(accounts, monkeypatch, data):
 def test_invalid_health_envelopes_cannot_revive_denied_accounts(accounts, monkeypatch, router, voice):
     auths = (accounts.openrouter_auth(), accounts.elevenlabs_auth())
     for auth in auths:
-        auth.state.denied(401)
+        accounts.refused(auth, "tts" if auth.provider == "elevenlabs" else "image", aiaccounts.Failure.KEY_INVALID, 401)
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout:
                         response(router if req.full_url.endswith("/key") else voice))
     result = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     assert all(v["status"] == "error" and "unlesbare" in v["error"] for v in result.values())
-    assert all(auth.state.health == "error" for auth in auths)
+    assert all(auth.state.invalid for auth in auths)
 
 
 @pytest.mark.parametrize("route,body", [
@@ -1519,3 +1525,27 @@ def test_standalone_starts_without_usable_tts_cache(monkeypatch, enabled, tts):
     monkeypatch.setitem(player, "load_language_pack", stop_startup)
     with pytest.raises(StartupStopped):
         player["main"]()
+
+
+@pytest.mark.parametrize("data", ["!!invalid!!", "bm90IGFuIGltYWdl"])
+def test_malformed_image_is_action_error(accounts, tmp_path, monkeypatch, data):
+    setup_data(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "AI_IMAGES_RESIZED_DIR", str(tmp_path / "small"))
+    image = {"image_url": {"url": "data:image/png;base64," + data}}
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout: response(
+        {"choices": [{"message": {"images": [image]}}], "usage": {"cost": .10}}))
+    jobs = []
+    monkeypatch.setattr(server, "_job_start", lambda *args: jobs.append(args) or True)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            start = await client.post("/api/generate/image", json={"word": "Apfel"})
+            assert start.status == 200
+            job_id, worker, *args = jobs[0]
+            await asyncio.to_thread(worker, job_id, *args)
+            snap = await (await client.get("/api/ai-accounts")).json()
+            error = snap["ready"]["image"]["last_error"]
+            assert error["kind"] == "invalid_response" and error["at"] > 0
+            assert snap["ready"]["image"]["ok"] is None
+            assert snap["ready"]["suggest"]["last_error"] is None
+    asyncio.run(run())

@@ -72,7 +72,7 @@ def test_open_picker_discards_late_voice_and_stale_choice(component, next_accoun
     vm._call=async url=>{
       if(url.includes('ai-accounts')) return {ok:true,d:snapshot(2,%s)};
       if(++reads===1) return new Promise(r=>resolve=r);
-      return {ok:true,d:{voices:[fresh]}};
+      return {ok:true,d:{voices:[fresh],...vm.vpExpected()}};
     };
     const delayed=vm.vpLoad();
     await vm.accRequest();
@@ -87,7 +87,7 @@ def test_open_picker_discards_late_voice_and_stale_choice(component, next_accoun
 def test_lookup_never_posts_and_detached_receipt_is_displayed(component):
     component("""
     const a={id:'A',name:'Alt'}, receipt={receipt_id:'opaque',at:10,steps:[],cost:{}};
-    vm.accPending.A={op:'lost',name:a.name};
+    vm.accPending.A={op:'lost',name:a.name,boot:'server',generation:1};
     vm._call=async (url,options)=>{
       assert.equal(url,'/api/ai-accounts/A/receipts/lost');
       assert.equal(options.method,undefined);
@@ -100,4 +100,114 @@ def test_lookup_never_posts_and_detached_receipt_is_displayed(component):
     assert.equal(vm.accLast.receipt_id,'opaque');
     assert.ok(!vm.accMissing.A);
     assert.equal(vm.accCount(30,true,true),'≤ ≈ 30');
+    """)
+
+
+def test_announced_revision_rejects_late_mutation_and_retries_failed_reads(component):
+    component("""
+    let timer,reads=0;
+    global.setTimeout=fn=>{timer=fn;return 1};
+    vm.accNewest=3;
+    vm._call=async url=>{
+      if(url.endsWith('/activate'))return {ok:true,d:snapshot(2,'B')};
+      if(!reads++)return {ok:false,error:'offline'};
+      return {ok:true,d:snapshot(3)};
+    };
+    const response=await vm.accWrite('/B/activate');
+    assert.ok(response.superseded);
+    assert.equal(vm.acc.rev,1);
+    timer(); await vm.accQ;
+    assert.equal(vm.acc.rev,1);
+    assert.ok(vm.accBehind());
+    timer(); await vm.accQ;
+    assert.equal(vm.acc.rev,3);
+    assert.equal(vm.accActive('elevenlabs').id,'A');
+    assert.equal(reads,2);
+    """)
+
+
+@pytest.mark.parametrize("mismatch", ["account_id:'B'", "boot_id:'old'", "generation:3"])
+def test_picker_rejects_unseen_intermediate_account(component, mismatch):
+    component("""
+    const wrong={voice_id:'private'}, fresh={voice_id:'current'};
+    let reads=0;
+    vm.vp={source:'mine',code:'de',seq:0,voices:[]};
+    vm._call=async url=>{
+      assert.ok(!vm.vp.voices.includes(wrong));
+      if(url.endsWith('ai-accounts'))return {ok:true,d:snapshot(3)};
+      if(!reads++)return {ok:true,d:{...vm.vpExpected(),%s,voices:[wrong]}};
+      return {ok:true,d:{...vm.vpExpected(),voices:[fresh]}};
+    };
+    await vm.vpLoad();
+    assert.deepEqual(vm.vp.voices,[fresh]);
+    assert.equal(reads,2);
+    """ % mismatch)
+
+
+def test_picker_patch_conflict_reloads_and_releases_selection(component):
+    component("""
+    const old={voice_id:'old'}, fresh={voice_id:'new'};
+    vm.vp={source:'mine',code:'de',seq:0,voices:[old],binding:vm.vpBinding()};
+    vm._loadVoiceLangsNow=vm.showToast=()=>{};
+    vm._call=async (url,options)=>{
+      if(url.endsWith('ai-accounts'))return {ok:true,d:snapshot(2)};
+      if(url.includes('voice-languages')){
+        for(const [k,v] of Object.entries(vm.vpExpected())) assert.equal(options.json[k],v);
+        return {ok:false,status:409,answered:true,d:{error_code:'voice_binding'}};
+      }
+      return {ok:true,d:{...vm.vpExpected(),voices:[fresh]}};
+    };
+    await vm.vpChoose(old);
+    assert.deepEqual(vm.vp.voices,[fresh]);
+    assert.equal(vm.vp.choosing,false);
+    """)
+
+
+def test_picker_source_change_while_selection_is_saving(component):
+    component("""
+    const old={voice_id:'old'}, fresh={voice_id:'new'};
+    vm.vp={source:'mine',code:'de',seq:0,voices:[old],binding:vm.vpBinding()};
+    let finish;
+    vm._voicePatch=()=>new Promise(resolve=>finish=resolve);
+    vm._call=async()=>({ok:true,d:{...vm.vpExpected(),voices:[fresh]}});
+    const saving=vm.vpChoose(old);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(vm.vp.choosing);
+    vm.vp.source='library'; vm.vp.search='';
+    await vm.vpLoad();
+    finish(true); await saving;
+    assert.equal(vm.vp.choosing,false);
+    assert.ok(vm.vpContains(fresh));
+    """)
+
+
+@pytest.mark.parametrize("change", ["receipt", "generation"])
+def test_terminal_nonpaying_lookup_expires_with_new_evidence(component, change):
+    component("""
+    vm.accPending.A={op:'missing',name:'A',generation:1,boot:'server',previous:'old'};
+    vm.accActive('elevenlabs').test={receipt_id:'old'};
+    vm._call=async(url,options)=>{
+      assert.equal(options.method,undefined);
+      return {status:404,error:'Kein Test gelaufen, nichts berechnet.',d:{error_code:'not_run'}};
+    };
+    await vm.accLookup('A');
+    assert.equal(vm.accMissing.A.op,'missing');
+    assert.ok(!vm.accPending.A);
+    const next=snapshot(2,'A',%s);
+    next.providers.elevenlabs.accounts[0].test={receipt_id:'%s'};
+    vm._call=async()=>({ok:true,d:next});
+    await vm.accRequest();
+    assert.ok(!vm.accMissing.A);
+    """ % ((1, "new") if change == "receipt" else (2, "old")))
+
+
+def test_account_reach_reloads_when_local_order_queue_settles(component):
+    component("""
+    let loads=0;
+    vm.activeSetId='s'; vm.activeSet={track_order:[]};
+    vm.loadAccounts=()=>loads++;
+    vm._scheduleSetReload=vm._edOrderSoon=vm.statesFresh=()=>{};
+    global.fetch=async()=>({ok:true,json:async()=>({ok:true})});
+    await Promise.all([vm._saveTrackOrder(),vm._saveTrackOrder()]);
+    assert.equal(loads,1);
     """)

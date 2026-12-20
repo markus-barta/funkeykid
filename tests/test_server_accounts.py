@@ -878,3 +878,187 @@ def test_job_and_log_keep_enqueue_name_after_rename(lab, monkeypatch):
                 assert row["account_id"] == path[1:] and row["account_name"] == "Vorher"
             assert_clean(json.dumps([job, *server.ai_log]))
     asyncio.run(run())
+
+
+def test_legacy_status_rejects_empty_key_after_paid_401_and_updates_quota(lab, monkeypatch):
+    lab.errors["completions"] = 401
+    lab.used = 1000
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            async def snapshot():
+                return await (await client.get(BASE)).json()
+            snap = await snapshot()
+            result = await client.post(BASE + "/env-openrouter/test",
+                                       json=dict(op="invalid", rev=snap["rev"], boot_id=snap["boot_id"]))
+            assert account((await result.json())["snapshot"])["invalid"]
+            await client.post(BASE + "/env-elevenlabs/refresh", json=dict(rev=(await snapshot())["rev"]))
+            assert (await snapshot())["ready"]["tts"]["ok"] is False
+            lab.used = 100
+            original = lab.open
+            monkeypatch.setattr(lab, "open", lambda req: io.BytesIO(b'{"data":{}}')
+                                if req.full_url.endswith("/key") else original(req))
+            view = await (await client.get("/api/integrations/status")).json()
+            assert view["openrouter"]["status"] == "error"
+            assert view["elevenlabs"]["characters_remaining"] == 900
+            current = await snapshot()
+            assert account(current)["invalid"] and current["ready"]["image"]["ok"] is False
+            assert account(current, "elevenlabs")["quota"]["remaining"] == 900
+            assert current["ready"]["tts"]["ok"] is current["ready"]["sfx"]["ok"] is True
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("invalid", [True, False])
+def test_payment_error_cannot_supersede_concurrent_free_authentication(lab, invalid):
+    async def run():
+        async with routes() as send:
+            if not invalid:
+                lab.errors["key"] = 401
+                assert account(await send("/env-openrouter/refresh"))["invalid"]
+                server.ai_accounts.states["env-openrouter"].refreshed -= 15
+                lab.errors.clear()
+            else:
+                lab.errors["key"] = 401
+            lab.pause = ("key", threading.Event(), threading.Event())
+            checking = asyncio.create_task(send("/env-openrouter/refresh"))
+            assert await asyncio.to_thread(lab.pause[1].wait, 3)
+            lab.errors["completions"] = 402
+            assert server._to_english_ex("Ein Versuch mit wenig Guthaben")[1]
+            lab.pause[2].set()
+            a = account(await checking)
+            assert a["invalid"] is invalid
+            assert a["ready"]["translate"]["last_error"]["kind"] == "payment"
+            assert a["ready"]["image"]["ok"] is (not invalid)
+    asyncio.run(run())
+
+
+def test_management_removal_preserves_image_minimum_until_new_measurement(lab):
+    lab.balance = .8
+
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(mgmt_key=MGMT), status=201)
+            path = "/" + saved["created"]
+            before = account(saved)
+            removed = account(await send(path + "/key", dict(op="remove", mgmt_key=None), "PUT"))
+            assert not removed["identity"]["management_key"] and removed["balance"]["usd"] is None
+            assert removed["measured_at"] == before["measured_at"] > 0
+            assert removed["ready"]["image"]["why"] == "minimum"
+            assert removed["ready"]["suggest"]["ok"] is None
+            lab.balance = 12
+            assert account(await send(path + "/refresh"))["ready"]["image"]["ok"] is True
+    asyncio.run(run())
+
+
+def test_deleted_during_free_test_phase_has_terminal_unpaid_lookup(lab):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(provider="elevenlabs", key=EL), status=201)
+            path = "/" + saved["created"]
+            lab.pause = ("subscription", threading.Event(), threading.Event())
+            paid = asyncio.create_task(send(path + "/test", dict(op="interrupted"), status=409))
+            assert await asyncio.to_thread(lab.pause[1].wait, 3)
+            await send(path, method="DELETE")
+            lab.pause[2].set()
+            await paid  # ignore the lost response
+            await send(path + "/restore")
+            result = await send(path + "/receipts/interrupted", method="GET", status=404)
+            assert result == dict(error_code="not_run", error="Kein Test gelaufen, nichts berechnet.")
+            assert all(call[0] == "subscription" for call in lab.calls)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+def test_expiry_revisions_allow_immediate_key_reuse(lab, monkeypatch, read_first):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(), status=201)
+            deleted = await send("/" + saved["created"], method="DELETE")
+            monkeypatch.setattr(time, "time", lambda: deleted["trash"][0]["expires"] + 60)
+            if read_first:
+                fresh = await send(method="GET")
+                assert not fresh["trash"] and fresh["rev"] > deleted["rev"]
+                assert (await send(method="GET"))["rev"] == fresh["rev"]
+            else:
+                fresh = deleted
+            added = await send(data=add(rev=fresh["rev"]), raw=True, status=201)
+            assert not added["trash"] and added["created"] != saved["created"]
+    asyncio.run(run())
+
+
+def test_measured_decimal_unit_at_exact_key_ceiling(lab):
+    lab.balance = 5
+    lab.limit = {"limit": 1, "limit_remaining": .12}
+    for _ in range(30):
+        server._cost_record("openrouter", "image", usd=.12)
+
+    async def run():
+        async with routes() as send:
+            snap = await send("/env-openrouter/refresh")
+            assert snap["reach"]["items"][0]["unit"] == .12
+            assert snap["ready"]["image"]["reach"] == 1
+            lab.limit["limit_remaining"] = .12208
+            server.ai_accounts.states["env-openrouter"].refreshed -= 15
+            assert account(await send("/env-openrouter/refresh"))["words"] == 1
+    asyncio.run(run())
+
+
+def test_voice_list_and_cached_binding_checked_at_selection(lab, monkeypatch):
+    server._ensure_voice_languages()
+    monkeypatch.setattr(server, "save_settings", lambda: None)
+    monkeypatch.setattr(server, "_voice_list_cache", {})
+    calls = []
+
+    def voices(path, auth, timeout=20):
+        if path.endswith("subscription"):
+            return dict(character_limit=100, character_count=1)
+        calls.append(auth.account_id)
+        return {"voices": [dict(voice_id="VoiceID1234567890", name="Lea")]}
+    monkeypatch.setattr(server, "_eleven_get", voices)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            snap = await (await client.get(BASE)).json()
+
+            async def change(path, **body):
+                nonlocal snap
+                response = await client.post(BASE + path, json=dict(rev=snap["rev"], **body))
+                assert response.status in (200, 201)
+                snap = await response.json()
+
+            await change("", **add(provider="elevenlabs", key=EL))
+            other = snap["created"]
+            await change("/" + other + "/activate")
+            url = "/api/voices?source=mine"
+            first = await (await client.get(url)).json()
+            cached = await (await client.get(url)).json()
+            assert first == cached and calls == [other]
+            binding = dict(boot_id=snap["boot_id"], account_id=other, generation=account(snap, "elevenlabs")["generation"])
+            assert binding.items() <= first.items()
+            await change("/env-elevenlabs/activate")
+            target = "/api/voice-languages/de"
+            voice = dict(voice_id=first["voices"][0]["voice_id"])
+            before = server._voice_profile("de")
+            current = server._voice_binding(server.ai_accounts.elevenlabs_auth())
+            for wrong in (binding, {}, dict(current, boot_id="older"), dict(current, generation=0)):
+                response = await client.patch(target, json={**voice, **wrong})
+                assert response.status == 409 and (await response.json())["error_code"] == "voice_binding"
+                assert server._voice_profile("de") == before
+            assert (await client.patch(target, json={**voice, **current})).status == 200
+    asyncio.run(run())
+
+
+def test_receipt_survives_storage_failure_after_dispatch(lab, monkeypatch):
+    async def run():
+        async with routes() as send:
+            initial = await send(method="GET")
+            def unavailable():
+                raise PermissionError
+            monkeypatch.setattr(server, "_account_snapshot", unavailable)
+            body = dict(rev=initial["rev"], boot_id=initial["boot_id"], op="storage")
+            result = await send("/env-elevenlabs/test", body, status=409, raw=True)
+            assert result["error_code"] == "snapshot_unavailable"
+            assert result["receipt"]["cost"]["amount"] == 10
+            lookup = await send("/env-elevenlabs/receipts/storage", method="GET")
+            assert lookup["receipt"] == result["receipt"]
+    asyncio.run(run())

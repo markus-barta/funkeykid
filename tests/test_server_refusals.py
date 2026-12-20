@@ -415,6 +415,8 @@ def test_the_services_page_says_in_german_what_a_service_answered(monkeypatch, e
     def urlopen(*a, **kw):
         raise exc
     monkeypatch.setattr("aiaccounts._Transfer._open", urlopen)
+    if getattr(exc, "code", None) == 401:
+        text = "Der Anbieter hat den Schlüssel abgelehnt. Bitte prüfe ihn am Host."
     out = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     assert out["elevenlabs"] == {"status": "error", "error": text.format("ElevenLabs")}
     assert out["openrouter"] == {"status": "error", "error": text.format("OpenRouter")}

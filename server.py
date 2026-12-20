@@ -6481,7 +6481,7 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
         auth = ai_accounts.openrouter_auth(bound)
         if not auth:
             return None, _Refused(_no_key("OpenRouter"))
-        with auth.open(req, timeout=20, needs_voice=bound if needs_voice else None) as resp:
+        with auth.open(req, timeout=20, prerequisites=bound if needs_voice else None) as resp:
             cost, content = _generation(resp)
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
         out = auth.checked(content or "").strip().strip('"').strip("„“").strip()
@@ -6516,8 +6516,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
     bound = bound or ai_accounts.bind()
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
-        if not ai_accounts.elevenlabs_auth(bound):
-            raise _Refused(_no_key("ElevenLabs"))
+        ai_accounts.preflight_sound(bound)
         sent, err = _english_sfx_prompt(prompt, bound)         # FUNK-83: the sound model understands English
         if err is not None:                             # the rewrite failed: nothing is paid for, the reason shows
             _job_failed(job_id, "openrouter", err, "translate", TRANSLATE_MODEL, prompt)
@@ -6534,7 +6533,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
         auth = ai_accounts.elevenlabs_auth(bound)
         if not auth:
             raise _Refused(_no_key("ElevenLabs"))
-        with auth.open(req, timeout=30) as resp:
+        with auth.open(req, timeout=30, prerequisites=bound) as resp:
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
             audio_data = auth.checked(resp.read())
@@ -7857,7 +7856,6 @@ async def api_integrations_status(request):
         except Exception as e:
             message, code, _ = _provider_error("elevenlabs", e)
             auth.tested("error", code=code, view={"status": "error", "error": message})
-        return auth.state
 
     def _check_openrouter():
         auth = ai_accounts.openrouter_auth(test=True)
@@ -7880,25 +7878,24 @@ async def api_integrations_status(request):
         except Exception as e:
             message, code, _ = _provider_error("openrouter", e)
             auth.tested("error", code=code, view={"status": "error", "error": message})
-        return auth.state
 
     def current(provider, state):
         # The other check may have taken long enough for a later test or a
         # paid denial to supersede this request. Publish only the stored view.
         if state is None:
             return {"status": "not_configured", "error": _no_key(_PROVIDER_NAMES[provider])}
-        view, code = state.current()
+        view, code = state
         if view is not None:
             return view
         if code in (401, 402):
             return {"status": "error", "error": _http_message(provider, code)}
         return {"status": "unknown"}
 
-    el, orr = await asyncio.gather(
+    await asyncio.gather(
         loop.run_in_executor(None, _check_elevenlabs),
         loop.run_in_executor(None, _check_openrouter),
     )
-    return web.json_response({"elevenlabs": current("elevenlabs", el), "openrouter": current("openrouter", orr)})
+    return web.json_response({p: current(p, state) for p, state in ai_accounts.current_status().items()})
 
 
 def _num(v):

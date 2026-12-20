@@ -663,3 +663,70 @@ def test_bad_master_preserves_history_and_unlocks_on_restart(accounts, tmp_path,
     restored.load()
     assert not restored.locked and restored.openrouter_auth().key == OR
     assert restored.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("delete", [False, True])
+def test_status_publishes_new_selection_during_check(accounts, monkeypatch, delete):
+    import threading
+    started, release = threading.Event(), threading.Event()
+    first = accounts.elevenlabs_auth()
+
+    def fake(req, timeout):
+        if req.full_url.endswith("/key"):
+            return response({"data": {}})
+        if req.get_header("Xi-api-key") != EL:
+            raise rejected(401)
+        started.set()
+        assert release.wait(5)
+        return response({"character_count": 10, "character_limit": 100000})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            path = "/api/integrations/status"
+            slow = asyncio.ensure_future(client.get(path))
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                if delete:
+                    accounts.delete(first.account_id)
+                else:
+                    accounts.activate("env-elevenlabs")
+                newer = (await (await client.get(path)).json())["elevenlabs"]
+                assert newer["status"] == "error"
+            finally:
+                release.set()
+            assert (await (await slow).json())["elevenlabs"] == newer
+    asyncio.run(run())
+    assert first.state.balance is None and accounts.elevenlabs_auth().state.error_code == 401
+
+
+@pytest.mark.parametrize("when", ["cached", "translating", "no-router"])
+def test_sound_rechecks_translator_at_both_boundaries(accounts, tmp_path, monkeypatch, when):
+    setup_data(tmp_path, monkeypatch)
+    bound = accounts.bind()
+    calls = []
+    if when == "cached":
+        server._en_cache["sound", "Bellen"] = "barking"
+        accounts.delete(bound["openrouter"])
+    elif when == "no-router":
+        bound["openrouter"] = None
+
+    def fake(req, timeout):
+        if "openrouter" in req.full_url:
+            calls.append("translate")
+            accounts.delete(bound["openrouter"])
+            return response({"choices": [{"message": {"content": "barking"}}]})
+        calls.append(json.loads(req.data)["text"])
+        return io.BytesIO(b"a" * 2000)
+
+    monkeypatch.setattr(server, "_loop", None)
+    monkeypatch.setattr(server, "_store_generated_sound", lambda *a: False)
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    job = server.gen_jobs["j"] = {"id": "j"}
+    server._gen_sound_worker("j", "Hund", "Bellen", 4, "hund.mp3", bound)
+    if when == "no-router":
+        assert calls == ["Bellen"] and job["status"] == "done"
+    else:
+        assert calls == (["translate"] if when == "translating" else [])
+        assert job["error_kind"] == "account_gone"

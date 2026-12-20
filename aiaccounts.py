@@ -216,13 +216,13 @@ class Auth:
     test_sequence: int | None = None
 
     @contextmanager
-    def open(self, request, timeout, *, needs_voice=None):
+    def open(self, request, timeout, *, prerequisites=None):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
         for name, value in self.headers.items():
             request.add_unredirected_header(name, value)
         if request.data is not None:
             request.add_header("Content-Type", "application/json")
-        with self.store.reserve(self, needs_voice):
+        with self.store.reserve(self, prerequisites):
             try:
                 response = urllib.request.urlopen(request, timeout=timeout)
             except urllib.error.HTTPError as error:
@@ -243,7 +243,9 @@ class Auth:
         return content
 
     def tested(self, health, balance=None, code=None, view=None):
-        self.state.tested(self.test_sequence, health, balance, code, view)
+        with self.store._lock:
+            if self.store._selected(self.provider) == self.account_id:
+                self.state.tested(self.test_sequence, health, balance, code, view)
 
 
 class AccountUnavailable(Exception):
@@ -509,8 +511,26 @@ class Accounts:
             raise AccountUnavailable
         return key
 
+    def current_status(self):
+        """Take both active selections and their latest health views together."""
+        with self._lock:
+            result = {}
+            for provider in HOST:
+                ident = self._selected(provider)
+                result[provider] = self.states.setdefault(ident, State()).current() if ident else None
+            return result
+
+    def preflight_sound(self, bound):
+        """Both accounts stay prerequisites even when translation is cached.
+        Only jobs bound without OpenRouter may skip it.
+        """
+        with self._lock:
+            self._resolve("elevenlabs", bound["elevenlabs"])
+            if bound["openrouter"] is not None:
+                self._resolve("openrouter", bound["openrouter"])
+
     @contextmanager
-    def reserve(self, auth, needs_voice=None):
+    def reserve(self, auth, prerequisites=None):
         """Reservation starts dispatch. Deletion marks the account unavailable
         immediately for new reservations. Already reserved calls may finish,
         and purge waits for them. The settings lock never covers network I/O.
@@ -519,9 +539,8 @@ class Accounts:
         with self._lock:
             if self._resolve(auth.provider, ident) != auth.key:
                 raise AccountUnavailable
-            # A sound must still have its bound voice account before paying for translation.
-            if needs_voice is not None:
-                self._resolve("elevenlabs", needs_voice["elevenlabs"])
+            if prerequisites is not None:
+                self.preflight_sound(prerequisites)
             self._inflight[ident] = self._inflight.get(ident, 0) + 1
         try:
             yield

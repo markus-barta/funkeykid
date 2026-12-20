@@ -23,14 +23,21 @@ EL = "sk_CANARY-private"
 ENV = {"FUNKEYKID_VAULT_KEY": MASTER, "OPENROUTER_API_KEY": OR + "-host", "ELEVENLABS_API_KEY": EL + "-host"}
 
 
-def test_only_aiaccounts_handles_credentials_in_the_server_image():
-    root = Path(server.__file__).parent
-    modules = [name for line in (root / "Dockerfile").read_text().splitlines() if line.startswith("COPY ")
-               for name in line.split() if name.endswith(".py")]
-    assert {"aiaccounts.py", "server.py"} <= set(modules)
-    for name in set(modules) - {"aiaccounts.py"}:
+def test_only_aiaccounts_handles_credentials_in_app_sources():
+    root = Path(server.__file__).resolve().parent
+    allowed = {"aiaccounts.py", "scripts/generate-missing-sounds.sh"}  # unreferenced standalone shell utility
+    assert "aiaccounts.py" in (root / "Dockerfile").read_text()
+    for path in root.rglob("*"):
+        rel = path.relative_to(root)
+        if rel.parts[0] == "tests" or "vendor" in rel.parts or any(part.startswith(".") for part in rel.parts):
+            continue
+        if path.suffix not in (".py", ".sh", ".js", ".html") or str(rel) in allowed:
+            continue
+        source = path.read_text()
+        if path.suffix == ".html":  # static "nicht gesetzt" messages are not executable
+            source = re.sub(r"(OPENROUTER|ELEVENLABS)_API_KEY nicht gesetzt", "", source)
         assert not re.search(r"OPENROUTER_API_KEY|ELEVENLABS_API_KEY|FUNKEYKID_VAULT_KEY|xi-api-key|Authorization|Bearer ",
-                             (root / name).read_text(), re.I), name
+                             source, re.I), rel
     assert "integrations.openrouter.label" not in (root / "static/index.html").read_text()
 
 
@@ -268,3 +275,24 @@ def test_safe_validation_details_and_structured_error_classification(accounts, c
     assert detail({"message": "<html>error"}) == ""
     assert detail({"message": OR}) == ""
     assert not server._fill_fatal({"error_code": code, "error_detail": "invalid quota parameter"})
+
+
+def test_standalone_player_keeps_secrets_out_of_mqtt(tmp_path, monkeypatch):
+    import runpy
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "evdev", SimpleNamespace())
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(status_code=401, text=MASK + EL)
+
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(post=post))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", EL)
+    player = runpy.run_path(str(Path(server.__file__).with_name("funkeykid.py")))
+    logs = []
+    monkeypatch.setitem(player["tts_speak"].__globals__, "mqtt_log", lambda msg, *args: logs.append(msg))
+    player["tts_speak"]("Apfel", {"tts": {"cache_dir": str(tmp_path)}})
+    assert calls[0]["headers"] == {"xi-api-key": EL} and not calls[0]["allow_redirects"]
+    assert logs == ["TTS API error 401"]

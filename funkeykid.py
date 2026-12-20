@@ -6,6 +6,7 @@ Turns a dedicated Bluetooth keyboard into a learning tool:
 - Shows letters on Pixoo display via MQTT (pixdcon)
 - Optionally speaks words via TTS (ElevenLabs)
 """
+import aiaccounts
 import evdev
 import subprocess
 import os
@@ -32,6 +33,8 @@ except ImportError:
 
 
 # Global state
+# The standalone player uses host credentials only. It never opens the web server's vault.
+host_accounts = aiaccounts.Accounts(".", threading.RLock())
 last_key_time = {}
 last_any_key_time = 0
 active_processes = []
@@ -196,19 +199,17 @@ def tts_speak(text, config):
         return
 
     # Call ElevenLabs API
-    api_key = os.getenv("ELEVENLABS_API_KEY")
-    if not api_key:
-        mqtt_log("ELEVENLABS_API_KEY not set, skipping TTS", "warning")
+    auth = host_accounts.elevenlabs_auth()
+    if not auth:
+        mqtt_log("ElevenLabs not configured, skipping TTS", "warning")
         return
 
     voice_id = tts_config.get("voice_id", "21m00Tcm4TlvDq8ikWAM")  # default: Rachel
     try:
         resp = requests.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-            headers={
-                "xi-api-key": api_key,
-                "Content-Type": "application/json"
-            },
+            headers=auth.headers,
+            allow_redirects=False,
             json={
                 "text": text,
                 "model_id": "eleven_multilingual_v2",
@@ -220,14 +221,15 @@ def tts_speak(text, config):
             timeout=10
         )
         if resp.status_code == 200:
+            audio = auth.checked(resp.content)
             with open(cache_file, 'wb') as f:
-                f.write(resp.content)
+                f.write(audio)
             play_sound(cache_file)
             mqtt_log(f"TTS cached: {text}")
         else:
-            mqtt_log(f"TTS API error {resp.status_code}: {resp.text[:100]}", "error")
+            mqtt_log(f"TTS API error {resp.status_code}", "error")
     except Exception as e:
-        mqtt_log(f"TTS error: {e}", "error")
+        mqtt_log(f"TTS error: {type(e).__name__}", "error")
 
 
 def should_process_key(key_name, debounce_seconds):

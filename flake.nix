@@ -18,6 +18,7 @@
         pkgs = nixpkgs.legacyPackages.${system};
 
         pythonDeps = ps: [
+          ps.cryptography
           ps.evdev
           ps.paho-mqtt
           ps.requests
@@ -32,7 +33,7 @@
 
           installPhase = ''
             mkdir -p $out/bin $out/share/funkeykid/lang
-            cp funkeykid.py $out/share/funkeykid/
+            cp funkeykid.py aiaccounts.py atomicwrite.py $out/share/funkeykid/
             cp -r lang/* $out/share/funkeykid/lang/
 
             makeWrapper ${pkgs.python3.withPackages pythonDeps}/bin/python3 $out/bin/funkeykid \

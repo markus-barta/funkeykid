@@ -18,7 +18,7 @@ def test_installed_wheel_loads_default_language(tmp_path):
     wheel, = tmp_path.glob("funkeykid-*.whl")
     subprocess.run([*pip, "install", "--no-index", "--no-deps", "--target", "installed", str(wheel)],
                    cwd=tmp_path, check=True)
-    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "config.json").write_text('{"tts":{"cache_dir":"tts-cache"}}')
     subprocess.run([sys.executable, "-I", "-c", """
 from importlib.metadata import distribution
 import os, sys

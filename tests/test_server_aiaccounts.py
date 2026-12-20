@@ -1456,3 +1456,50 @@ def test_long_standalone_names_are_cached_once(size, tmp_path, monkeypatch):
         speak(text, {"tts": {"cache_dir": str(tmp_path)}})
     assert len(sockets) == 1 and len(played) == 2 and played[0] == played[1]
     assert list(tmp_path.iterdir()) == [Path(played[0])]
+
+
+class StartupStopped(Exception):
+    pass
+
+
+def stop_startup(*args):
+    raise StartupStopped
+
+
+def seed_voice_temps(folder, target):
+    import atomicwrite
+    folder.mkdir(parents=True, exist_ok=True)
+    keep = {target, "other.tmp", ".notes.mp3.save.tmp", ".fk-incomplete.tmp", ".other.json." + "a" * 32 + ".tmp"}
+    if target == "voice_meta.json":
+        keep.add(atomicwrite.tmp_prefix("other.json") + "b" * 16 + ".tmp")
+    for name in keep | {"." + target + "." + "a" * 32 + ".tmp", atomicwrite.tmp_prefix(target) + "b" * 16 + ".tmp"}:
+        (folder / name).write_bytes(b"fixture")
+    return keep
+
+
+def test_server_cleans_only_voice_temps_before_startup(accounts, tmp_path, monkeypatch):
+    folder = tmp_path / "ai-generated"
+    samples = folder / "voice-tests"
+    keep = seed_voice_temps(folder, "voice_meta.json")
+    keep_samples = seed_voice_temps(samples, "a" * 20 + ".mp3")
+    for name in ("AI_DIR", "SOUNDS_DIR", "IMAGES_DIR", "SETTINGS_PATH"):
+        monkeypatch.setattr(server, name, str(folder if name == "AI_DIR" else tmp_path / name))
+    monkeypatch.setattr(server, "_purge_import_dir_at_start", lambda: None)
+    monkeypatch.setattr(server, "_write_quiz_jingles", lambda: None)
+    monkeypatch.setattr(accounts, "load", stop_startup)
+    with pytest.raises(StartupStopped):
+        server.main()
+    assert {p.name for p in folder.iterdir()} == keep | {"voice-tests"}
+    assert {p.name for p in samples.iterdir()} == keep_samples
+
+
+def test_standalone_cleans_only_cache_temps_before_workers(tmp_path, monkeypatch):
+    speak, _ = standalone_player(monkeypatch)
+    cache = tmp_path / "tts"
+    keep = seed_voice_temps(cache, "Bär.mp3")
+    player = speak.__globals__
+    monkeypatch.setitem(player, "load_config", lambda *a: {"tts": {"cache_dir": str(cache)}})
+    monkeypatch.setitem(player, "load_language_pack", stop_startup)
+    with pytest.raises(StartupStopped):
+        player["main"]()
+    assert {p.name for p in cache.iterdir()} == keep

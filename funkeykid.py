@@ -7,6 +7,7 @@ Turns a dedicated Bluetooth keyboard into a learning tool:
 - Optionally speaks words via TTS (ElevenLabs)
 """
 import aiaccounts
+import atomicwrite
 import urllib.request
 import evdev
 import subprocess
@@ -179,6 +180,10 @@ def random_color():
     return random.choice(colors)
 
 
+def _tts_cache_dir(config):
+    return config.get("tts", {}).get("cache_dir", "/var/lib/funkeykid-sounds/tts-cache")
+
+
 def tts_speak(text, config):
     """Speak text via ElevenLabs TTS with caching."""
     model = "eleven_multilingual_v2"
@@ -188,7 +193,7 @@ def tts_speak(text, config):
         mqtt_log(str(e), "warning")
         return
     tts_config = config.get("tts", {})
-    cache_dir = tts_config.get("cache_dir", "/var/lib/funkeykid-sounds/tts-cache")
+    cache_dir = _tts_cache_dir(config)
     os.makedirs(cache_dir, exist_ok=True)
 
     # Check cache first
@@ -265,6 +270,7 @@ def main():
     # Load configuration
     config_path = os.getenv('FUNKEYKID_CONFIG', '/etc/funkeykid/config.json')
     config = load_config(config_path)
+    atomicwrite.purge_audio_temps(_tts_cache_dir(config))
 
     # Load language pack
     lang_dir = os.getenv('FUNKEYKID_LANG_DIR', os.path.join(os.path.dirname(__file__), 'lang'))

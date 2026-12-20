@@ -88,6 +88,19 @@ def purge_temp_files(path):
     return removed
 
 
+def purge_audio_temps(folder):
+    """Only for dedicated MP3 cache directories, before workers start."""
+    if os.path.islink(folder):
+        return
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if TEMP_NAME.fullmatch(name) or re.fullmatch(r"\..+\.mp3\.[0-9a-f]{32}\.tmp", name, re.DOTALL):
+            _remove(os.path.join(folder, name))
+
+
 def _match_owner(path, fd):
     """Give the temp file the target's mode and owner (best effort: only root may chown)."""
     try:

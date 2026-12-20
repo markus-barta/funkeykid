@@ -89,7 +89,8 @@ The options are `enable` (off: hsb1 uses Docker), `keyboardName`, `hardwareIsola
 
 | Path | Purpose | Persistent |
 |------|---------|-----------|
-| `~/docker/mounts/funkeykid/settings.json` | All config, sets, letter entries | ✅ |
+| `~/docker/mounts/funkeykid/settings.json` | Settings, sets, letter entries | ✅ |
+| `~/docker/mounts/funkeykid/.vault/ai-accounts.json` | AI accounts and encrypted keys (FUNK-152) | ✅ |
 | `~/docker/mounts/funkeykid/sounds/` | Active sound files (.mp3) | ✅ |
 | `~/docker/mounts/funkeykid/images/` | Active image files (.png, 64×64) | ✅ |
 | `~/docker/mounts/funkeykid/ai-generated/sounds/` | AI-generated sounds (preserved) | ✅ |
@@ -98,7 +99,7 @@ The options are `enable` (off: hsb1 uses Docker), `keyboardName`, `hardwareIsola
 | `~/docker/mounts/funkeykid/archive/sounds/` | Archived/unused sounds | ✅ since FUNK-67; `/data` is one directory mount. Before that, archived files stayed in the container and were lost on recreate |
 | `~/docker/mounts/funkeykid/archive/images/` | Archived/unused images | ✅ since FUNK-67 |
 | `~/docker/mounts/funkeykid/backup-v1.0/` | v1.0 backup (sounds + images + settings) | ✅ |
-| `/run/agenix/hsb1-funkeykid-api-env` | API keys (ElevenLabs + OpenRouter), agenix from nixcfg `secrets/` | ✅ (in nixcfg) |
+| `/run/agenix/hsb1-funkeykid-api-env` | Host API keys (ElevenLabs + OpenRouter) and optional `FUNKEYKID_VAULT_KEY` (OPS-1123), agenix from nixcfg `secrets/` | ✅ (in nixcfg) |
 | `/run/agenix/hsb1-smarthome-env` | MQTT credentials, agenix from nixcfg `secrets/` | ✅ (in nixcfg) |
 
 ---
@@ -450,7 +451,7 @@ GET  /api/files/usage Returns: {"sounds": {name: [use]}, "images": {name: [use]}
 | Einstellungen | Six cards (FUNK-82, FUNK-85): Tastatur (language, device with refresh, debounce, battery warning), Ton (volume, limit for the keys, random sounds, loudness normalization with target and normalize-all), Sprachen & Stimmen (voice and model per language), Pixoo-Anzeige (mode, IP), KI-Anweisungen (sound/picture prompts, suggestion model and prompt), Fortschritt (mastery, reset). For fields handled by `autoSave`: the page sends only the fields edited on it (`_setDirty`; edits are tracked, not guessed from values), one write at a time, never before the settings were loaded; what a failed save carried stays an edit and is sent again with the next one or by „Nochmal speichern“. Loading is retried until it works (FUNK-108). Another open page reads them again on the SSE event `settings` (FUNK-120) |
 | (Buchstaben, Zahlen, Sets, Dateien, Quiz, Tastatur) | A page whose data is not there says „Lade …“ or „Nicht geladen“ with the reason, tries again by itself and makes no claim about the content (FUNK-109): `pageNeed()` says what a page needs (library, quiz, keyboard), `pageWait()` whether it is missing. These loads, and those of files, costs, voices and diagnostics, check deadline, HTTP status and shape (`_getJson(url, check)`, `_okSet`, `_okQuiz`, `_okDrawing`, `_okCosts`), so an error answer never becomes data. Costs are loaded again on a live update or with „Nochmal versuchen“ |
 | Dateien | Töne and Bilder: what uses each file (click opens it), filters Alle, Benutzt and Unbenutzt, search, upload; archive only unused files (FUNK-78) |
-| KI & Dienste | AI log and integration status |
+| KI & Dienste | AI accounts, balances, reach estimates, costs and AI log |
 
 ### Quiz (FUNK-39)
 
@@ -561,6 +562,8 @@ The UI uses Server-Sent Events (`/api/events`) for instant updates:
 | `gen_update` | A generation job (`id`, `kind`, `status`, `filename`, `started`, `finished`, `error`, `error_code`, `error_detail`) | Every job state change; the entry editor routes its own jobs by id (FUNK-72) |
 | `letter` | `{set_id, letter, entry_id?}` | A letter was saved, or a finished file was put on an entry; the Buchstaben grid reloads the active set (FUNK-72) |
 | `fill_update` | The fill run (`id`, `set_id`, `status`, `total`, `done`, `skipped`, `failed`, `failed_words`, `current`, `stopping`, `error`, `seq`) | Every step of "Fehlende Stimmen erzeugen" (FUNK-75) |
+| `ai_accounts` | `{rev, boot_id, origin}` | Account state changed. Reload `/api/ai-accounts` |
+| `ai_test_step` | `{origin, id, progress_id, step}` | Progress of an explicit account test |
 | `ping` | `{}` | Right before the first `status` of a connection (so a page that has the status knows whether this server pings), then every 15 s (`SSE_PING_SECONDS`, FUNK-142) |
 
 **The page's connection (FUNK-142):** a connection can die without a goodbye (laptop asleep, phone on another Wi-Fi), and a browser has six per server for all its tabs together: the seventh tab stayed blank. `_esLook` runs every second, when the page is shown or hidden, and when it comes back from the back/forward cache. A page that is looked at connects again after 45 s without a `ping` (only if this connection had one: an older server sends none), after a try that takes 20 s (or opens without a first `status`), 3 s after the browser gave up, and when it is shown again. Before that it sends six short requests (2.5 s at most), because the browser's idle connections are probably dead as well and the first real requests would wait for them. A page that is hidden (from that moment: a tab the browser freezes could not close it later) or was opened in the background holds none and does not ask for the status. Every new connection reads what may have been missed (`es.onopen`; what fails is tried again, after 2 s up to every 30 s, as long as that connection is the one that counts), so an event a page needs must also be readable there. Nothing edited is lost, and a keyboard that came or went meanwhile is not told as news.
@@ -643,9 +646,17 @@ The Dateien tab shows these uses as chips. A click opens the word or digit in th
 
 Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archive` refuses a name that `_referenced_names()` still finds anywhere in the sets or key maps: 409, naming the first uses. So an entry, digit or key can no longer end up pointing at a missing file. The entry editor's own archive (FUNK-72) is unchanged: it archives only files nothing else uses.
 
+### AI accounts in KI & Dienste (FUNK-152)
+
+- **Vault.** `/data/.vault/ai-accounts.json` (v2, directory 0700, file 0600) stores host keys by environment variable name. Added API keys and optional OpenRouter management keys are encrypted individually with AES-256-GCM using a key derived by HKDF-SHA256 from `FUNKEYKID_VAULT_KEY` (32 bytes encoded as Base64). A missing or wrong master locks the vault. Available host keys keep working. See the threat model in the `aiaccounts.py` docstring.
+- **Accounts.** `GET /api/ai-accounts` returns the cached state. Use its `rev` for changes (see [API Reference](#api-reference)). Switching affects new jobs. Queued jobs keep their account IDs.
+- **Readiness.** Only an invalid API key or a fresh balance below the action's minimum blocks generation. A fresh zero balance or exhausted quota blocks all actions for that provider. OpenRouter requires at least 1 USD for pictures. Stale or unknown balances and reach estimates never block.
+- **One-click test.** `POST /api/ai-accounts/{id}/refresh` is free. “Echt testen” (`POST /api/ai-accounts/{id}/test`) also requests a short OpenRouter reply (about 0.00002 USD, no image) or ElevenLabs “Hallo.” and a 0.5 s sound (about 9–16 credits).
+- **Reach.** `aireach.py` uses the balance, applicable key limits and the average of at least three measured calls per action in the current and previous UTC months combined. Otherwise it uses list-price estimates. A whole word counts one suggestion, one picture, two translations, one sound and the active set's enabled voices. The tighter provider budget determines the count.
+
 ### AI costs per call and per month (FUNK-52)
 
-- **What is counted** (`_cost_record`, at every paid call):
+- **What is counted** (`_cost_record`, paid calls except account tests)
   - OpenRouter states each call's charge in its response (`usage.cost`, always included; read by `_or_cost`). It is recorded for every image, word suggestion (each attempt) and translation, even when the answer is unusable, because the call was paid anyway.
   - ElevenLabs documents no per-call cost in its API reference (only the account's monthly counter). So `_tts_bytes` (job, voice test, bulk fill) counts the characters, and the sound worker counts sounds and requested seconds.
   - ElevenLabs is counted as soon as its answer's headers arrive (it has charged by then), before the body, which can break off. A refused request (HTTP error) is not counted.
@@ -1037,9 +1048,10 @@ is for whoever wrote the request. The page never compares with a sentence: what 
 | GET | `/api/files/usage` | What uses each sound and picture: letter entries, digits, key maps (FUNK-78) |
 | GET/PUT | `/api/blacklist/{letter}` | Get blacklisted words / reject (`add`) or allow (`remove`) one |
 | GET | `/api/jobs` | List generation jobs |
+| GET | `/api/integrations/status` | Refresh the active accounts for older clients (free) |
 | GET/POST | `/api/ai-accounts` | Read the cached snapshot or check and store a new account. All account writes require the snapshot revision. Add, replace and test require an operation ID. Tests also require the boot ID from the snapshot. |
 | POST | `/api/ai-accounts/names` | Name imported host accounts once |
-| PATCH/DELETE | `/api/ai-accounts/{id}` | Rename or move an inactive vault account to the seven-day trash |
+| PATCH/DELETE | `/api/ai-accounts/{id}` | Rename an account or move an inactive vault account to the seven-day trash |
 | PUT | `/api/ai-accounts/{id}/key` | Replace the API key or set or remove the management key |
 | POST | `/api/ai-accounts/{id}/activate`, `/restore`, `/refresh`, `/test` | Switch, restore, read free metadata or explicitly run the paid mini test once per operation within this server run |
 | GET | `/api/ai-accounts/{id}/receipts/{op}` | Read a test receipt from the current server run. Never dispatches a provider request. |

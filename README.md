@@ -40,6 +40,7 @@ Educational keyboard toy for children. A dedicated Bluetooth keyboard becomes a 
 - **Akku-Warnung ab** (battery-low threshold, default 20 %, 0 = off) in Settings, because rechargeable NiMH cells report low levels early.
 
 ### AI content generation
+- **AI accounts (FUNK-152)** — In "KI & Dienste", add, test and switch OpenRouter and ElevenLabs accounts and see roughly how many pictures, sounds and words the balance will buy.
 - **ElevenLabs** for FX (`sound-generation`) and TTS (`text-to-speech`; voice and model per language, default model `eleven_v4`; Einstellungen › Sprachen & Stimmen).
 - **OpenRouter** for images (default `google/gemini-3-pro-image-preview`, Pixar-style prompt baked in, Pillow-resized to 64×64) and for word suggestion.
 - **Unified `/api/generate/track` endpoint** — FX / DE / EN dispatch behind one API call; returns a job id; completion streams over SSE.

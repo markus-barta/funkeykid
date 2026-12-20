@@ -58,19 +58,20 @@ This is a summary of the `funkeykid` service in `hosts/hsb1/docker/compose-spec.
 | image | `ghcr.io/markus-barta/funkeykid:latest` |
 | network / restart | `network_mode: host`, `restart: unless-stopped`, `privileged: true` (for `/dev/input`) |
 | environment | `TZ=Europe/Vienna`, `XDG_RUNTIME_DIR=/run/user/1001`, `PULSE_SERVER=unix:/run/user/1001/pulse/native`, `DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket`; plus `FUNKEYKID_KEYBOARD=<keyboardName>` from the configuration.nix overlay |
-| env_file (agenix) | `/run/agenix/hsb1-smarthome-env` (MQTT credentials), `/run/agenix/hsb1-funkeykid-api-env` (`ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`) |
+| env_file (agenix) | `/run/agenix/hsb1-smarthome-env` (MQTT credentials), `/run/agenix/hsb1-funkeykid-api-env` (`ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`, optional `FUNKEYKID_VAULT_KEY` per OPS-1123) |
 | volumes | `~/docker/mounts/funkeykid` → `/data`, one directory mount since FUNK-67 / OPS-701 (2026-11-26). Because settings.json is no longer a mount point of its own, it is written atomically (temp file + rename), and `archive/` persists; `/dev/input`; `/run/user/1001` (the whole runtime dir; see FAQ "No sound after reboot"); `/run/dbus`; plus the system CA bundle over certifi (OPS-430) |
 | labels | `com.centurylinklabs.watchtower.*`, leftovers only: watchtower is retired (OPS-125) |
 
 - **Keyboard pin:** because nixcfg sets `FUNKEYKID_KEYBOARD`, the web UI shows the keyboard as "vom Host festgelegt" and locks the device picker. udev and the container always use the same name.
-- **Secrets** live in nixcfg as `secrets/hsb1-*-env.age` and are decrypted by agenix to `/run/agenix/`. Changing one is an operator task in nixcfg, never an edit on the host.
+- **Host secrets** live in nixcfg as `secrets/hsb1-*-env.age` and are decrypted by agenix to `/run/agenix/`. Changing one is an operator task in nixcfg, never an edit on the host.
 - **Updates:** `compose-hsb1-update.timer` (Saturdays 05:00, with jitter) pulls every service and reconciles the stack. Since `:latest` only moves with a release, it only ever picks up released funkeykid images.
 
 ### File Locations on hsb1
 
 | Path | Purpose |
 |------|---------|
-| `~/docker/mounts/funkeykid/settings.json` | All config, sets, letter entries |
+| `~/docker/mounts/funkeykid/settings.json` | Settings, sets, letter entries |
+| `~/docker/mounts/funkeykid/.vault/ai-accounts.json` | AI accounts and encrypted keys (FUNK-152) |
 | `~/docker/mounts/funkeykid/place.json` | Where the keys are in the words and what Enter repeats (FUNK-139): written at most every 10 s while somebody plays and on SIGTERM. To begin anew: stop the container, move the file aside, start it again |
 | `~/docker/mounts/funkeykid/sounds/` | Active sound files (.mp3) |
 | `~/docker/mounts/funkeykid/images/` | Active image files (.png, 64×64), also mounted read-only into pixdcon2-edge |
@@ -79,7 +80,7 @@ This is a summary of the `funkeykid` service in `hosts/hsb1/docker/compose-spec.
 | `~/docker/mounts/funkeykid/archive/` | Files moved away with "Archivieren" (persistent since FUNK-67) |
 | `~/docker/mounts/funkeykid/import-staging/` | Set ZIP uploads waiting for commit (FUNK-43): at most 1 GiB, expire after 1 h, purged at start |
 | `/run/agenix/hsb1-smarthome-env` | MQTT credentials (agenix; never read or print it) |
-| `/run/agenix/hsb1-funkeykid-api-env` | `ELEVENLABS_API_KEY` + `OPENROUTER_API_KEY` (agenix) |
+| `/run/agenix/hsb1-funkeykid-api-env` | `ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY` and optional `FUNKEYKID_VAULT_KEY` (agenix, OPS-1123). Without it the vault stays locked and the host keys keep working. |
 | `/etc/compose/hsb1/docker-compose.yml` | The rendered compose file (read-only, from the closure) |
 
 ### The Pixoo scene (FUNK-102)

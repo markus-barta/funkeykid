@@ -258,6 +258,7 @@ class FreeCheck:
     proposal: "Auth | None" = None
     rejection: str | None = None
     detached: bool = False
+    phase: str = "check"
     progress: list = field(default_factory=list)
 
 

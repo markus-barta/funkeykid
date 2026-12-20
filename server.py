@@ -8184,24 +8184,32 @@ def _free_check(auth, management, steps, details, *, check=None):
     steps.append(dict(label="API-Schlüssel", state="ok", free=True))
     if check is not None:
         with ai_accounts.transaction():
+            check.phase = "credits"
             for origin, progress_id in check.progress:
                 _test_step(auth.account_id, progress_id, "credits", origin)
         # Keep the private identity local to the owner until all participants
         # have joined. It never enters the future, snapshot or receipt.
         return key
     balance = _balance(auth, management, key)
+    if _invalid_inference(balance):
+        raise aiaccounts.AccountRefusal(422, "key_rejected", balance["warning"])
     if management and balance.get("warning"):
         raise aiaccounts.AccountRefusal(422, "management", balance["warning"])
     details["balance"] = balance
 
 
-def _balance(auth, management, key, known=None):
+def _invalid_inference(balance):
+    return (balance.get("role") == "inference" and balance.get("code") == 401
+            and balance.get("failure") == Failure.KEY_INVALID)
+
+
+def _balance(auth, management, key):
+    role = "management" if management else "inference"
+    code, failure = None, Failure.VALIDATION
     warning = "Guthaben unbekannt. Für dieses Konto braucht OpenRouter einen Verwaltungsschlüssel."
     try:
         if management and not _management_matches(management, key):
             warning = "Guthaben unbekannt. Der API-Schlüssel lässt sich diesem Verwaltungsschlüssel nicht eindeutig zuordnen."
-        elif known and known.get("usd") is not None:
-            return known
         else:
             data = _or_metadata(management or auth, "credits")
             _validate_openrouter_accounting(data)
@@ -8211,12 +8219,16 @@ def _balance(auth, management, key, known=None):
             return dict(state="ok", usd=max(0, float(Decimal(str(purchased)) - Decimal(str(used)))),
                         purchased=purchased, used=used)
     except Exception as exc:
-        if isinstance(exc, aiaccounts.ProviderError) and exc.code in (401, 403):
+        _, code, failure = _provider_error(auth.provider, exc)
+        if code in (401, 403):
             if management:
                 warning = "Guthaben unbekannt. Verwaltungsschlüssel abgelaufen – ersetzen oder entfernen."
         else:
             warning = "Guthaben unbekannt. Der Kontostand konnte nicht abgerufen werden."
-    return dict(state="unknown", usd=None, warning=warning)
+    result = dict(state="unknown", usd=None, warning=warning, role=role, code=code, failure=failure)
+    if _invalid_inference(result):
+        result["warning"] = aireach.error_text(failure, None, auth.account_id.startswith("env-"))
+    return result
 
 
 def _mini_call(auth, kind, profile, step):
@@ -8321,12 +8333,12 @@ def _measure(check):
             check.rejection = balance["warning"]
             balance = _balance(auth, check.management, key)
         with ai_accounts.transaction():
-            if proposal is not None or not check.proposal:
+            if proposal is not None or not check.proposal or _invalid_inference(balance):
                 return _commit_check(check, details, steps, balance)
-            # Attachment joined during /credits. Verify its own membership,
-            # reusing this account's balance if it was already available.
+            # A late proposal needs its own /credits check. Membership
+            # alone says nothing about permission to read the balance.
             proposal = check.proposal
-        proposed = _balance(auth, proposal, key, balance)
+        proposed = _balance(auth, proposal, key)
         if proposed.get("warning"):
             check.rejection = proposed["warning"]
         else:
@@ -8341,7 +8353,11 @@ def _commit_check(check, details, steps, balance):
     """The revision pair lets a joiner distinguish this commit from unrelated writes."""
     if balance is not None:
         details["balance"] = balance
-        if balance.get("warning"):
+        if _invalid_inference(balance):
+            details.update(invalid=True, error=balance["warning"], code=401, failure=Failure.KEY_INVALID)
+            steps.append(dict(label="Kontoguthaben", state="fail", free=True,
+                              failure=Failure.KEY_INVALID, note=balance["warning"]))
+        elif balance.get("warning"):
             steps.append(dict(label="Guthaben unbekannt", state="warn", free=True, note=balance["warning"]))
         else:
             steps.append(dict(label="Kontoguthaben", state="ok", free=True))
@@ -8381,6 +8397,8 @@ def _check_account(ident, paid, rev, *, activating=None, generation=None, force=
         account_name = ai_accounts.display_name(ident)
         if paid:
             _test_step(ident, progress_id, "check")
+            if joined[1].phase == "credits":
+                _test_step(ident, progress_id, "credits")
     auth = joined[0]
     before, after, details, free_steps = _shared_check(*joined)
     with ai_accounts.transaction():

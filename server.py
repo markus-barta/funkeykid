@@ -5907,25 +5907,37 @@ def _or_cost(d):
         return None
 
 
+def _provider_object(value):
+    if not isinstance(value, dict) or value.get("error") is not None:
+        raise ValueError
+    return value
+
+
+class _MissingImage(ValueError):
+    pass
+
+
 def _generation(response, *, image=False):
-    """Project a generation onto charge and requested output, even for an empty answer."""
+    """Keep billing even on invalid envelopes. None denotes a protocol
+    failure, distinct from a string the suggestion parser can retry.
+    """
     data = json.load(response)
     cost = _or_cost(data)
-    choices = data.get("choices") if isinstance(data, dict) else None
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        return cost, None
-    message = choices[0].get("message")
-    if not isinstance(message, dict):
-        return cost, None
-    if image:
-        images = message.get("images")
-        if not isinstance(images, list) or not images or not isinstance(images[0], dict):
+    try:
+        choices = _provider_object(data).get("choices")
+        if not isinstance(choices, list) or not choices:
             return cost, None
-        image_url = images[0].get("image_url")
-        value = image_url.get("url") if isinstance(image_url, dict) else None
-    else:
-        value = message.get("content")
-    return cost, value if isinstance(value, str) else None
+        message = _provider_object(_provider_object(choices[0]).get("message"))
+        if image:
+            images = message.get("images")
+            if not isinstance(images, list) or not images:
+                return cost, None
+            value = _provider_object(_provider_object(images[0]).get("image_url")).get("url")
+        else:
+            value = message.get("content")
+        return cost, value if isinstance(value, str) else None
+    except ValueError:
+        return cost, None
 
 
 def _el_units(resp, fallback):
@@ -6274,6 +6286,8 @@ def _provider_error(provider, exc):
         return _http_message(provider, exc.code, kind), exc.code, kind
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
         return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, Failure.NETWORK
+    if isinstance(exc, _MissingImage):
+        return "OpenRouter: Keine Bilddaten erhalten", None, Failure.INVALID_RESPONSE
     if isinstance(exc, _Refused):                   # our own checks: empty result, no image data
         return f"{name}: {exc}", None, Failure.OTHER
     if isinstance(exc, ValueError):
@@ -6589,7 +6603,9 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
         with auth.open(req, timeout=20, prerequisites=bound if needs_voice else None) as resp:
             cost, content = _generation(resp)
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
-        out = auth.checked(content or "").strip().strip('"').strip("„“").strip()
+        if content is None:
+            raise ValueError
+        out = auth.checked(content).strip().strip('"').strip("„“").strip()
     except Exception as e:
         msg, _, failure = _provider_error("openrouter", e)
         _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure)
@@ -6705,7 +6721,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
             cost, url = _generation(resp, image=True)
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
         if not url or "," not in url:
-            raise _Refused("Keine Bilddaten erhalten")
+            raise _MissingImage
         b64 = url.split(",", 1)[1]
         img_data = auth.checked(base64.b64decode(b64))
         # FUNK-73: staged first, then published exclusively (never over a file, never through a link)
@@ -7102,7 +7118,7 @@ def _eleven_get(path, auth, timeout=20):
     import urllib.request
     req = urllib.request.Request("https://api.elevenlabs.io" + path)
     with auth.open(req, timeout=timeout) as resp:
-        return json.load(resp)
+        return _provider_object(json.load(resp))
 
 
 def _voice_row(v, shared):
@@ -7896,7 +7912,9 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             auth, (cost, content) = await asyncio.get_running_loop().run_in_executor(None, ask)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
-            if not content or "{" not in content:
+            if content is None:
+                raise ValueError
+            if "{" not in content:
                 _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost)
                 continue
 
@@ -7958,9 +7976,9 @@ async def api_integrations_status(request):
         try:
             d = _eleven_get("/v1/user/subscription", auth, timeout=8)
             tier = d.get("tier")
-            used = d.get("character_count", 0)
-            limit = d.get("character_limit", 0)
-            if type(used) is not int or type(limit) is not int:
+            used = d.get("character_count")
+            limit = d.get("character_limit")
+            if type(used) is not int or type(limit) is not int or min(used, limit) < 0:
                 raise ValueError
             remaining = limit - used
             status = "warning" if limit > 0 and remaining / limit < 0.05 else "ok"
@@ -7984,7 +8002,10 @@ async def api_integrations_status(request):
 
         def get_key(path):
             with auth.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=8) as response:
-                return _openrouter_view(json.load(response)["data"])
+                data = _provider_object(_provider_object(json.load(response)).get("data"))
+                if not any(_num(data.get(k)) is not None for k in ("usage", "limit", "limit_remaining")):
+                    raise ValueError
+                return _openrouter_view(data)
 
         try:
             try:

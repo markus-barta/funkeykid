@@ -251,7 +251,7 @@ def test_only_typed_voice_and_subscription_metadata_is_published(accounts, monke
 
     def fake(req, timeout):
         if req.full_url.endswith("/key"):
-            return response({"data": {"label": MASK, "usage": nested, "limit_reset": EL}})
+            return response({"data": {"label": MASK, "usage": 0, "usage_daily": nested, "limit_reset": EL}})
         if req.full_url.endswith("/subscription"):
             return response({"tier": nested, "character_count": 3, "character_limit": 10, "extra": EL})
         return response({"voices": [None, {"voice_id": nested}, {"voice_id": "v", "name": "Lea",
@@ -839,3 +839,42 @@ def test_log_writer_rechecks_stale_queue_item(accounts, monkeypatch):
     before = path.read_bytes()
     server._ai_log_persist({"timestamp": 2, "response": OR})
     assert path.read_bytes() == before and OR not in str(server._ai_log_saved)
+
+
+@pytest.mark.parametrize("data", [
+    {"error": {"message": EL}}, {"choices": []}, {"choices": [None]},
+    {"choices": [{"message": None}]}, {"choices": [{"message": {"content": None}}]},
+    {"choices": [{"error": {"message": OR}, "message": {"content": "text"}}]},
+    {"error": {"code": 402}, "choices": [{"message": {"content": "text"}}]},
+])
+def test_bad_generation_envelope_is_charged_once_and_never_retried(accounts, tmp_path, monkeypatch, data):
+    setup_data(tmp_path, monkeypatch)
+    calls, charges = [], []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: calls.append(req) or
+                        response({**data, "usage": {"cost": .012}}))
+    monkeypatch.setattr(server, "_cost_record", lambda *a, **k: charges.append((a, k)))
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            result = await client.post("/api/suggest-word", json={"letter": "A"})
+            assert result.status == 502 and (await result.json())["error_kind"] == "invalid_response"
+            assert EL not in await result.text() and OR not in await result.text()
+    asyncio.run(run())
+    assert len(calls) == 1 and charges == [(("openrouter", "suggest"), {"usd": .012})]
+    assert server.ai_log[-1]["cost_usd"] == .012 and server.ai_log[-1]["error_kind"] == "invalid_response"
+
+
+@pytest.mark.parametrize("router,voice", [
+    ({"data": None}, {"error": {"message": EL}}), ({"data": {}}, {}),
+    ({"error": {}, "data": {"usage": 3}}, {"error": {}, "character_count": 1, "character_limit": 3}),
+    ({"data": {"error": {}, "usage": 3}}, {"character_count": 10}),
+])
+def test_invalid_health_envelopes_cannot_revive_denied_accounts(accounts, monkeypatch, router, voice):
+    auths = (accounts.openrouter_auth(), accounts.elevenlabs_auth())
+    for auth in auths:
+        auth.state.denied(401)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout:
+                        response(router if req.full_url.endswith("/key") else voice))
+    result = json.loads(asyncio.run(server.api_integrations_status(None)).body)
+    assert all(v["status"] == "error" and "unlesbare" in v["error"] for v in result.values())
+    assert all(auth.state.health == "error" for auth in auths)

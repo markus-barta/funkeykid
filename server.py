@@ -464,6 +464,12 @@ GEN_OPS_KEEP = 3000
 GEN_JOBS_KEEP = 300        # finished jobs kept for the activity list (FUNK-72); running ones always stay
 
 
+def _attribution(bound, provider):
+    if not bound or not bound.get(provider):
+        return {}
+    return {"account_id": bound[provider], "account_name": bound.get("_names", {}).get(provider)}
+
+
 def _register_job(job):
     """Add a generation job; forget the oldest finished ones beyond GEN_JOBS_KEEP."""
     gen_jobs[job["id"]] = job
@@ -5696,6 +5702,8 @@ def _ai_log_clean(e, secrets=None):
         if (isinstance(ident, str) and re.fullmatch(r"env-(?:openrouter|elevenlabs)|[0-9a-f]{32}", ident)
                 and not secrets.contains(ident)):
             out["account_id"] = ident
+            if isinstance(e.get("account_name"), str):
+                out["account_name"] = _ai_log_text(e["account_name"], secrets)
         if out["action"] == "test" and _cost_num(e.get("test_credits")) is not None:
             out.update(test_credits=e["test_credits"], estimated=e.get("estimated") is True,
                        minimum=e.get("minimum") is True)
@@ -6003,11 +6011,10 @@ def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=Non
             a["n"] += 1
             if _cost_num(usd) is not None:
                 a["usd"] = round(a.get("usd", 0.0) + float(usd), 6)
-            elif provider == "openrouter":
-                a["usd_missing"] = a.get("usd_missing", 0) + 1
-            if estimated and units is not None:
-                a["estimated_n"] = a.get("estimated_n", 0) + 1
-                a["estimated_units"] = a.get("estimated_units", 0) + units
+            measured = usd if provider == "openrouter" else units
+            if not estimated and _cost_num(measured) is not None:
+                a["measured_n"] = a.get("measured_n", 0) + 1
+                a["measured"] = round(a.get("measured", 0) + measured, 12)
             if _cost_num(chars) is not None:
                 a["chars"] = a.get("chars", 0) + int(chars)
             if _cost_num(units) is not None:
@@ -6077,10 +6084,10 @@ def _costs_load(path=None):
                 if isinstance(n, bool) or not isinstance(n, int) or n < 0:
                     continue
                 rec = {"n": n}
-                for k in ("usd", "chars", "units", "units_n", "seconds", "usd_missing", "estimated_units", "estimated_n"):
+                for k in ("usd", "chars", "units", "units_n", "seconds", "measured", "measured_n"):
                     x = _cost_num(v.get(k))
                     if x is not None:
-                        rec[k] = int(x) if k in ("chars", "units_n", "estimated_n", "usd_missing") else float(x)
+                        rec[k] = int(x) if k in ("chars", "units_n", "measured_n") else float(x)
                 days.setdefault(day, {}).setdefault(prov, {})[act] = rec
     # FUNK-97: when counting began. Kept from the file; else the earliest recorded day (a FUNK-52 file had no
     # start); else now, the first start of this version. Saved at once, so a restart never moves it forward.
@@ -6229,13 +6236,13 @@ async def api_put_ai_costs_config(request):
     return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
 
 
-def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None, error_kind=None, test_cost=None, account_id=None):
+def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None, error_kind=None, test_cost=None, account_id=None, account_name=None):
     """Log an AI request/response for the KI & Dienste page (kept across restarts, FUNK-90).
     Never raises and never touches the disk here: workers call it before their own error handling."""
     try:
         raw = {"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
                "response": response_text or "", "status": status, "error_kind": error_kind, "cost_usd": cost_usd, "chars": chars}
-        raw["account_id"] = account_id
+        raw.update(account_id=account_id, account_name=account_name)
         if test_cost and test_cost["unit"] == "Credits":
             raw.update(test_credits=test_cost["amount"], estimated=test_cost["basis"] == "estimate",
                        minimum=test_cost["basis"] == "minimum")
@@ -6277,6 +6284,8 @@ def _http_message(provider, code, kind=None):
     elif code == 402:
         msg = (f"{name} verlangt dafür ein bezahltes Abo (zum Beispiel für diese Stimme). "
                "Prüfe unter KI & Dienste, zu welchem Konto der Schlüssel von funkeykid gehört.")
+    elif kind == Failure.PERMISSION and provider == "openrouter":
+        msg = aireach.error_text(kind, "suggest")
     elif kind == Failure.PERMISSION:
         msg = f"{name} erlaubt diesem Schlüssel das nicht. Prüfe seine Berechtigungen bei {name}."
     elif kind == Failure.RATE_LIMIT:
@@ -6320,21 +6329,27 @@ JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Sc
 def _job_prep_failed(job_id, exc, action, model, prompt):
     """FUNK-146: a job that failed before its provider was asked: nothing was sent, nothing is paid."""
     detail = JOB_NOT_PREPARED
-    gen_jobs[job_id].update({"status": "error", "error": JOB_NOT_PREPARED, "error_code": None,
+    job = gen_jobs[job_id]
+    job.update({"status": "error", "error": JOB_NOT_PREPARED, "error_code": None,
                              "error_detail": detail, "finished": time.time()})
     _diag(f"[gen] {job_id}: not prepared: {detail}")
     try:
-        _ai_log_entry(action, model, prompt, detail, "error")
+        _ai_log_entry(action, model, prompt, detail, "error", account_id=job.get("account_id"),
+                      account_name=job.get("account_name"))
     except Exception as e:
         _diag(f"[gen] {job_id}: not logged: {e!r}")
 
 
-def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None, account_id=None):
+def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None, account_id=None, account_name=None):
     """Report a local message and record only the classification in the log.
 
     FUNK-146: a job whose file is already made and stored (_done) keeps its result: what fails
     after that is only its own "ok" log line, and the file is paid and there."""
     msg, code, kind = _provider_error(provider, exc)
+    if action == "image" and kind == Failure.PAYMENT:
+        msg = aireach.error_text(kind, action)
+    if kind == Failure.KEY_INVALID:
+        msg = aireach.error_text(kind, action, (account_id or "").startswith("env-"))
     job = gen_jobs[job_id]
     if job.get("_done"):
         _diag(f"[gen] {job_id}: failed after its result, which stays: {kind}")
@@ -6342,7 +6357,7 @@ def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None, acc
     job.update({"status": "error", "error": msg, "error_code": code,
                 "error_detail": msg, "error_kind": kind, "finished": time.time()})
     try:
-        _ai_log_entry(action, model, prompt, msg, "error", error_kind=kind, cost_usd=cost_usd, account_id=account_id)
+        _ai_log_entry(action, model, prompt, msg, "error", error_kind=kind, cost_usd=cost_usd, account_id=account_id, account_name=account_name)
     except Exception as e:
         _diag(f"[gen] {job_id}: failure not logged: {e!r}")
 
@@ -6608,7 +6623,7 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
     cached = _en_cache.get(key)
     if cached is not None and not ai_accounts.contains_secret(cached):
         return cached, None
-    bound = bound or ai_accounts.bind()
+    bound = bound or ai_accounts.bind(names=True)
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     kind = "a sound effect (for a sound-effect generator)" if what == "sound" else "a picture (for an image generator)"
     prompt = (f"Rewrite this description of {kind} as short, concrete English. If it is already English, "
@@ -6622,25 +6637,27 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
             return None, _Refused(_no_key("OpenRouter"))
         with auth.open(req, timeout=20, prerequisites=bound if needs_voice else None, action="translate") as resp:
             cost, content = _generation(resp)
-        _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
-        if content is None:
-            raise ValueError
-        out = auth.checked(content).strip().strip('"').strip("„“").strip()
+            _cost_record("openrouter", "translate", usd=cost)      # FUNK-52: paid, whatever comes back
+            if content is None:
+                raise ValueError
+            out = auth.checked(content).strip().strip('"').strip("„“").strip()
     except Exception as e:
         msg, _, failure = _provider_error("openrouter", e)
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure, account_id=bound["openrouter"])
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure, **_attribution(bound, "openrouter"))
         return None, e
     if not out or len(out) > 400:
+        ai_accounts.refused(auth, "translate", Failure.INVALID_RESPONSE)
         return None, _Refused("keine brauchbare Übersetzung erhalten")
     try:
         with ai_accounts.provider_commit(out):
+            auth.succeeded("translate")
             if len(_en_cache) >= _EN_CACHE_KEEP:
                 _en_cache.pop(next(iter(_en_cache)))
             _en_cache[key] = out
     except aiaccounts.ProtectedData as error:
         return None, error
     if out != text.strip():
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok", cost_usd=cost, account_id=bound["openrouter"])
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok", cost_usd=cost, **_attribution(bound, "openrouter"))
     return out, None
 
 
@@ -6658,13 +6675,13 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
     import urllib.request, shutil
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
-    bound = bound or ai_accounts.bind()
+    bound = bound or ai_accounts.bind(names=True)
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
         ai_accounts.preflight_sound(bound)
         sent, err = _english_sfx_prompt(prompt, bound)         # FUNK-83: the sound model understands English
         if err is not None:                             # the rewrite failed: nothing is paid for, the reason shows
-            _job_failed(job_id, "openrouter", err, "translate", TRANSLATE_MODEL, prompt, account_id=bound["openrouter"])
+            _job_failed(job_id, "openrouter", err, "translate", TRANSLATE_MODEL, prompt, **_attribution(bound, "openrouter"))
             gen_jobs[job_id]["error"] = "Übersetzung ins Englische: " + gen_jobs[job_id]["error"]
             _job_finished(job_id)
             return
@@ -6672,7 +6689,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
             with ai_accounts.provider_commit(sent):
                 gen_jobs[job_id]["prompt_sent"] = sent
         prompt = sent
-        _ai_log_entry("sound", "elevenlabs/sfx", prompt, None, "sending", account_id=bound["elevenlabs"])
+        _ai_log_entry("sound", "elevenlabs/sfx", prompt, None, "sending", **_attribution(bound, "elevenlabs"))
         payload = json.dumps({"text": prompt, "duration_seconds": duration, "prompt_influence": 0.6}).encode()
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
             data=payload)
@@ -6683,14 +6700,15 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
             audio_data = auth.audio(resp)
+        auth.succeeded("sfx")
         normed = _store_generated_sound(audio_data, filename)      # FUNK-73: staged, published exclusively
         gen_jobs[job_id].update({"_done": True, "size": len(audio_data), "path": f"/sounds/{filename}",
                                  "normalized": normed, "finished": time.time()})
         _ai_log_entry("sound", "elevenlabs/sfx", prompt,
                       f"OK: {len(audio_data)} bytes → {filename}" + (" (normalized)" if normed else ""),
-                      "ok", account_id=bound["elevenlabs"])
+                      "ok", **_attribution(bound, "elevenlabs"))
     except Exception as e:
-        _job_failed(job_id, "elevenlabs", e, "sound", "elevenlabs/sfx", prompt, account_id=bound["elevenlabs"])
+        _job_failed(job_id, "elevenlabs", e, "sound", "elevenlabs/sfx", prompt, **_attribution(bound, "elevenlabs"))
     _job_finished(job_id)
 
 
@@ -6703,11 +6721,11 @@ async def api_generate_sound(request):
     filename = _claim_generation_name(data.get("filename"), _slugify(word), "sound")
     if not filename:
         return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
-    bound = ai_accounts.bind()
+    bound = ai_accounts.bind(names=True)
     if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"snd_{uuid.uuid4().hex[:8]}"
-    _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
+    _register_job({**_attribution(bound, "elevenlabs"), "id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
     if not _job_start(job_id, _gen_sound_worker, word, prompt, duration, filename, bound):     # FUNK-146
         return _job_again(job_id)                   # with what went wrong
@@ -6720,7 +6738,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
     from io import BytesIO
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
-    bound = bound or ai_accounts.bind()
+    bound = bound or ai_accounts.bind(names=True)
     try:                                    # FUNK-146: before anything is sent: no call, no cost
         from PIL import Image
         model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
@@ -6730,7 +6748,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
         _job_prep_failed(job_id, e, "image", model or "openrouter/image", prompt)
         _job_finished(job_id)
         return
-    _ai_log_entry("image", model, prompt, None, "sending", account_id=bound["openrouter"])
+    _ai_log_entry("image", model, prompt, None, "sending", **_attribution(bound, "openrouter"))
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     try:
         payload = json.dumps({
@@ -6746,6 +6764,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
             cost, url = _generation(resp, image=True)
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
         if not url or "," not in url:
+            ai_accounts.refused(auth, "image", Failure.INVALID_RESPONSE)
             raise _MissingImage
         b64 = url.split(",", 1)[1]
         img_data = auth.checked(base64.b64decode(b64))
@@ -6772,11 +6791,12 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
         finally:
             _remove_quiet(orig)
             _remove_quiet(small)
+        auth.succeeded("image")
         gen_jobs[job_id].update({"_done": True, "size": len(img_data), "path": f"/images/{filename}",
                                  "finished": time.time()})
-        _ai_log_entry("image", model, prompt, f"OK: {len(img_data)}b → {filename}", "ok", cost_usd=cost, account_id=bound["openrouter"])
+        _ai_log_entry("image", model, prompt, f"OK: {len(img_data)}b → {filename}", "ok", cost_usd=cost, **_attribution(bound, "openrouter"))
     except Exception as e:
-        _job_failed(job_id, "openrouter", e, "image", model, prompt, cost_usd=cost, account_id=bound["openrouter"])
+        _job_failed(job_id, "openrouter", e, "image", model, prompt, cost_usd=cost, **_attribution(bound, "openrouter"))
     _job_finished(job_id)
 
 
@@ -6831,11 +6851,11 @@ async def api_generate_image(request):
         target = _job_target(data.get("target"), "IMG")
     except _TargetError as e:
         return web.json_response({"error": e.msg}, status=e.status)
-    bound = ai_accounts.bind()
+    bound = ai_accounts.bind(names=True)
     if not bound["openrouter"]:
         return web.json_response({"error": _no_key("OpenRouter")}, status=500)
     job_id = f"img_{uuid.uuid4().hex[:8]}"
-    _register_job({"id": job_id, "type": "image", "kind": "IMG", "word": word, "filename": filename,
+    _register_job({**_attribution(bound, "openrouter"), "id": job_id, "type": "image", "kind": "IMG", "word": word, "filename": filename,
                    "status": "queued", "started": time.time(), "target": target})
     _job_takes(op, gen_jobs[job_id])
     sse_broadcast("gen_update", gen_jobs[job_id])
@@ -6866,7 +6886,7 @@ def _tts_bytes(text, profile, timeout=30, *, bound=None):
     auth = ai_accounts.elevenlabs_auth(bound)
     if not auth:
         raise _Refused(_no_key("ElevenLabs"))
-    with auth.open(req, timeout=timeout, limit=aiaccounts.AUDIO_LIMIT, action="tts", voice=profile["voice_id"]) as resp:
+    with auth.open(req, timeout=timeout, limit=aiaccounts.AUDIO_LIMIT, action="tts") as resp:
         # FUNK-52: billed by characters once the answer starts (counted before the body, which may break off);
         # ElevenLabs' own figure if it sends one, else Flash models at half price (documented)
         est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)
@@ -6874,6 +6894,7 @@ def _tts_bytes(text, profile, timeout=30, *, bound=None):
         _cost_record("elevenlabs", "tts", chars=len(text), units=est if charged is None else charged,
                      estimated=charged is None)
         audio = auth.audio(resp)
+    auth.succeeded("tts")
     return audio
 
 
@@ -6921,10 +6942,10 @@ def _gen_tts_worker(job_id, text, voice, filename, bound=None):
                                                             voice_name=KNOWN_VOICE_NAMES.get(voice, ""))
     label = f"elevenlabs/tts/{profile['model']}/{profile.get('lang', '')}/{profile.get('voice_name') or profile['voice_id']}"
     gen_jobs[job_id]["status"] = "generating"
-    bound = bound or ai_accounts.bind()
+    bound = bound or ai_accounts.bind(names=True)
     gen_jobs[job_id]["voice"] = {k: profile.get(k) for k in ("voice_id", "voice_name", "model", "lang")}
     sse_broadcast("gen_update", gen_jobs[job_id])
-    _ai_log_entry("tts", label, text, None, "sending", account_id=bound["elevenlabs"])
+    _ai_log_entry("tts", label, text, None, "sending", **_attribution(bound, "elevenlabs"))
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
         audio_data = _tts_bytes(text, profile, bound=bound)
@@ -6934,9 +6955,9 @@ def _gen_tts_worker(job_id, text, voice, filename, bound=None):
                                  "normalized": normed, "finished": time.time()})
         _ai_log_entry("tts", label, text,
                       f"OK: {len(audio_data)}b → {filename}" + (" (normalized)" if normed else ""),
-                      "ok", chars=len(text), account_id=bound["elevenlabs"])
+                      "ok", chars=len(text), **_attribution(bound, "elevenlabs"))
     except Exception as e:
-        _job_failed(job_id, "elevenlabs", e, "tts", label, text, account_id=bound["elevenlabs"])
+        _job_failed(job_id, "elevenlabs", e, "tts", label, text, **_attribution(bound, "elevenlabs"))
     _job_finished(job_id)
 
 
@@ -6957,11 +6978,11 @@ async def api_generate_tts(request):
     if not filename:
         return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
     word = data.get("word", text)
-    bound = ai_accounts.bind()
+    bound = ai_accounts.bind(names=True)
     if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"tts_{uuid.uuid4().hex[:8]}"
-    _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
+    _register_job({**_attribution(bound, "elevenlabs"), "id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
     sse_broadcast("gen_update", gen_jobs[job_id])
     if not _job_start(job_id, _gen_tts_worker, text, profile, filename, bound):               # FUNK-146
         return _job_again(job_id)                   # with what went wrong
@@ -7030,13 +7051,13 @@ async def api_generate_track(request):
         return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .mp3."}, status=400)
 
     if meta["generator"] == "sfx":
-        bound = ai_accounts.bind()
+        bound = ai_accounts.bind(names=True)
         if not bound["elevenlabs"]:
             return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
         prompt = want
         duration = data.get("duration", 4)
         job_id = f"trk_{uuid.uuid4().hex[:8]}"
-        _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
+        _register_job({**_attribution(bound, "elevenlabs"), "id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
                        "status": "queued", "started": time.time(), "target": target, "text": want})
         _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
@@ -7045,7 +7066,7 @@ async def api_generate_track(request):
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     if meta["generator"] == "tts":
-        bound = ai_accounts.bind()
+        bound = ai_accounts.bind(names=True)
         if not bound["elevenlabs"]:
             return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
         if data.get("bulk") and not _voice_approved(profile):
@@ -7056,7 +7077,7 @@ async def api_generate_track(request):
         if data.get("voice_id") and _VOICE_ID_RE.match(str(data["voice_id"])):
             profile = dict(profile, voice_id=data["voice_id"], voice_name=KNOWN_VOICE_NAMES.get(data["voice_id"], ""))
         job_id = f"trk_{uuid.uuid4().hex[:8]}"
-        _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
+        _register_job({**_attribution(bound, "elevenlabs"), "id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
                        "status": "queued", "started": time.time(), "target": target, "text": want})
         _job_takes(op, gen_jobs[job_id])
         sse_broadcast("gen_update", gen_jobs[job_id])
@@ -7263,7 +7284,7 @@ async def api_voice_test(request):
     used = {"voice_id": profile["voice_id"], "model": profile["model"], "lang": lang}   # what was spoken (FUNK-87)
     if _safe_file(_voice_test_dir(), name):
         return web.json_response({"ok": True, "url": url, "text": text, "cached": True, **used})
-    bound = ai_accounts.bind()
+    bound = ai_accounts.bind(names=True)
     if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     task = _voice_test_inflight.get(name)
@@ -7284,16 +7305,16 @@ async def _voice_test_make(name, text, profile, lang, bound):
     if _safe_file(_voice_test_dir(), name):
         return None
     label = f"elevenlabs/tts/{profile['model']}/{lang}/{profile.get('voice_name') or profile['voice_id']}"
-    _ai_log_entry("tts-test", label, text, None, "sending", account_id=bound["elevenlabs"])
+    _ai_log_entry("tts-test", label, text, None, "sending", **_attribution(bound, "elevenlabs"))
     try:
         audio = await asyncio.get_running_loop().run_in_executor(None, functools.partial(_tts_bytes, text, profile, bound=bound))
         os.makedirs(_voice_test_dir(), exist_ok=True)
         await asyncio.to_thread(ai_accounts.save_provider_file, os.path.join(_voice_test_dir(), name), audio)
     except Exception as e:
         msg, code, kind = _provider_error("elevenlabs", e)
-        _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind, account_id=bound["elevenlabs"])
+        _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind, **_attribution(bound, "elevenlabs"))
         return msg, code
-    _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text), account_id=bound["elevenlabs"])
+    _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text), **_attribution(bound, "elevenlabs"))
     return None
 
 
@@ -7560,7 +7581,7 @@ async def _fill_one(run, letter, entry_id, word, text, profile, replace=None, ho
     target = {"set_id": run["set_id"], "letter": letter, "entry_id": entry_id, "kind": kind}
     if replace:
         target["replace"] = replace
-    _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
+    _register_job({**_attribution(run.get("_accounts"), "elevenlabs"), "id": job_id, "type": "sound", "word": word, "filename": filename, "kind": kind,
                    "status": "queued", "started": time.time(), "batch": run["id"], "text": text,
                    "target": target, **({"hold": True} if hold else {})})
     sse_broadcast("gen_update", gen_jobs[job_id])
@@ -7761,7 +7782,7 @@ async def api_fill_start(request):
     if fill_run is not None and fill_run["status"] == "running":
         return web.json_response({"error": "Es werden schon Stimmen erzeugt.", "run": _fill_public(fill_run),
                                   "seq": _fill_seq}, status=409)
-    bound = ai_accounts.bind()
+    bound = ai_accounts.bind(names=True)
     if not bound["elevenlabs"]:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     profile = _profile_for_kind(kind)
@@ -7864,7 +7885,7 @@ async def api_suggest_word(request):
     blacklist = _blacklist_words(letter)
     all_excluded = sorted(set(list(used_words) + blacklist))
 
-    bound = ai_accounts.bind()
+    bound = ai_accounts.bind(names=True)
     if not bound["openrouter"]:
         return web.json_response({"error": _no_key("OpenRouter")}, status=500)
 
@@ -7920,7 +7941,7 @@ STRENG VERBOTEN sind diese Wörter — du darfst sie NIEMALS vorschlagen:
 
 Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen."""
 
-    _ai_log_entry("suggest", model, f"SYSTEM: {system_msg[:200]}...\nUSER: {user_msg}", None, "sending", account_id=bound["openrouter"])
+    _ai_log_entry("suggest", model, f"SYSTEM: {system_msg[:200]}...\nUSER: {user_msg}", None, "sending", **_attribution(bound, "openrouter"))
 
     # Auto-retry up to 3 times if the model returns an excluded word or one for another letter;
     # each retry tells the model what was wrong (FUNK-84)
@@ -7951,10 +7972,12 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             auth, (cost, content) = await asyncio.get_running_loop().run_in_executor(None, ask)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
+            if content is None or "{" not in content:
+                ai_accounts.refused(auth, "suggest", Failure.INVALID_RESPONSE)
             if content is None:
                 raise ValueError
             if "{" not in content:
-                _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost, account_id=bound["openrouter"])
+                _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost, **_attribution(bound, "openrouter"))
                 continue
 
             suggestion, _ = json.JSONDecoder().raw_decode(content, content.index("{"))
@@ -7963,20 +7986,22 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             suggested_word = _suggested_word(suggestion.get("word", ""))      # FUNK-84: NFC, no article
             suggestion["word"] = suggested_word
             auth.check_fields(suggestion.values())
+            if suggested_word:
+                auth.succeeded("suggest")
 
             if suggested_word.lower() in excluded_norm:     # FUNK-84: stored words compared the same way
-                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost, account_id=bound["openrouter"])
+                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost, **_attribution(bound, "openrouter"))
                 corrections.append(f"NICHT „{suggested_word}“: das ist verboten. Schlage ein anderes Wort vor.")
                 continue  # auto-retry
             if not _fits_letter(suggested_word, letter):
                 wrong_letter += 1
-                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word} (Buchstabe {letter})", "rejected", cost_usd=cost, account_id=bound["openrouter"])
+                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word} (Buchstabe {letter})", "rejected", cost_usd=cost, **_attribution(bound, "openrouter"))
                 first = (suggested_word.strip()[:1] or "?").upper()
                 corrections.append(f"NICHT „{suggested_word}“: es enthält kein ß." if letter == "ß" else
                                    f"NICHT „{suggested_word}“: es beginnt mit {first}, nicht mit {letter}.")
                 continue  # auto-retry
 
-            _ai_log_entry("suggest", model, user_msg, f"OK: {suggested_word} (attempt {attempt+1})", "ok", cost_usd=cost, account_id=bound["openrouter"])
+            _ai_log_entry("suggest", model, user_msg, f"OK: {suggested_word} (attempt {attempt+1})", "ok", cost_usd=cost, **_attribution(bound, "openrouter"))
             # FUNK-83: both descriptions as short English (unchanged if they already are); kept if that fails
             loop = asyncio.get_running_loop()
             for field, what in (("sound_description", "sound"), ("image_description", "picture")):
@@ -7984,17 +8009,17 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                     en = await loop.run_in_executor(None, _to_english, suggestion[field], what, bound)
                     if en:
                         suggestion[field] = en
-            auth.check_fields(suggestion.values())  # account set may change during translation
+            auth.check_fields(suggestion.values())
             with ai_accounts.provider_commit(*suggestion.values()):
                 return web.json_response(suggestion)
 
         except Exception as e:
             msg, code, kind = _provider_error("openrouter", e)
-            _ai_log_entry("suggest", model, user_msg, msg, "error", error_kind=kind, cost_usd=cost, account_id=bound["openrouter"])
+            _ai_log_entry("suggest", model, user_msg, msg, "error", error_kind=kind, cost_usd=cost, **_attribution(bound, "openrouter"))
             return web.json_response({"error": msg, "error_code": code, "error_detail": msg, "error_kind": kind}, status=502)
 
     # All 3 attempts returned excluded words or words for another letter: say so instead of showing one
-    _ai_log_entry("suggest", model, user_msg, None, "error", account_id=bound["openrouter"])
+    _ai_log_entry("suggest", model, user_msg, None, "error", **_attribution(bound, "openrouter"))
     if wrong_letter:
         return web.json_response({
             "error": f"Die KI fand nach 3 Versuchen kein passendes Wort mit {letter}. Nochmal versuchen oder selbst eintippen.",
@@ -8009,23 +8034,19 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
 def _account_snapshot():
     with ai_accounts.transaction():
         tracks = _get_active_track_order()
-        enabled = tuple(t["kind"].lower() for t in tracks if t["enabled"] and t["kind"] != "FX")
-        languages = {k: _voice_profile(k)["voice_id"] for k in {"de", *enabled}}
+        voices = sum(1 for t in tracks if t["enabled"] and t["kind"] != "FX")
         month = _cost_day()[:7]
         months = {month, _month_before(month)}
         flash = "flash" in _voice_profile("de")["model"]
-        with _ai_log_lock:
-            history = [e for e in ai_log if 0 <= e.get("timestamp", 0) <= 253402300799
-                       and _cost_day(e.get("timestamp"))[:7] in months]
         with _costs_lock:
             days = [d for date, d in _costs["days"].items() if date[:7] in months]
-            items = aireach.unit_costs(days, history, flash)
+            items = aireach.unit_costs(days, flash)
         # Keep the pre-projection costs separate from reach fields.
-        signature = (enabled, languages, tuple((v["unit"], v["sample"], v["basis"]) for v in items.values()))
+        signature = (voices, tuple((v["unit"], v["sample"], v["basis"]) for v in items.values()))
         if ai_accounts.reach_signature is not None and ai_accounts.reach_signature != signature:
             ai_accounts.changed()
         ai_accounts.reach_signature = signature
-        return aireach.snapshot(ai_accounts, items, languages, enabled)
+        return aireach.snapshot(ai_accounts, items, voices)
 
 
 def _or_metadata(auth, path):
@@ -8052,12 +8073,10 @@ def _subscription(auth):
 def _management_matches(management, key):
     """Match only inside this check. Never copy list rows into state or errors."""
     import urllib.request
-    offset = matches = 0
-    # Prefer the stable provider ID where present. The current-key endpoint
-    # also has a variant with only a masked label and creator ID.
-    primary = next((k for k in ("hash", "id") if isinstance(key.get(k), str) and key[k]), None)
-    if not primary and not (key.get("label") and (key.get("creator_user_id") or key.get("organization_id"))):
+    fields = [k for k in ("hash", "id") if isinstance(key.get(k), str) and key[k].strip()]
+    if not fields:
         return False
+    offset = 0
     for _ in range(10):
         path = "keys" + (f"?offset={offset}" if offset else "")
         with management.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=5) as response:
@@ -8070,20 +8089,16 @@ def _management_matches(management, key):
             if any(key.get(k) and row.get(k) and row[k] != key[k]
                    for k in ("creator_user_id", "organization_id", "workspace_id")):
                 continue
-            if primary:
-                if row.get(primary) == key[primary]:
-                    return True
-            elif (isinstance(key["label"], str) and row.get("label") == key["label"]
-                  and any(isinstance(key.get(k), str) and key[k] and key[k] == row.get(k)
-                          for k in ("creator_user_id", "organization_id"))):
-                matches += 1
+            shared = [k for k in fields if k in row]
+            if shared and all(key[k] == row[k] for k in shared):
+                return True
         if not rows or len(rows) < 100:
-            return matches == 1
+            return False
         offset += len(rows)
     return False
 
 
-def _free_check(auth, management, steps, details):
+def _free_check(auth, management, steps, details, *, progress=False):
     if auth.provider == "elevenlabs":
         details.update(_subscription(auth))
         steps.append(dict(label="Tarif und Kontingent", state="ok", free=True))
@@ -8108,6 +8123,8 @@ def _free_check(auth, management, steps, details):
                    remaining=0 if key.get("limit") == 0 else key.get("limit_remaining"),
                    reset=view["limit_reset"], budget=remaining))
     steps.append(dict(label="API-Schlüssel", state="ok", free=True))
+    if progress:
+        sse_broadcast("ai_test_step", {"id": auth.account_id, "step": "credits"})
     warning = "Guthaben unbekannt. Für dieses Konto braucht OpenRouter einen Verwaltungsschlüssel."
     try:
         if management and not _management_matches(management, key):
@@ -8146,16 +8163,18 @@ def _mini_call(auth, kind, profile, step):
             if not content or not content.strip():
                 raise ValueError
             auth.checked(content)
+        auth.succeeded("translate")
         return
     if kind == "tts":
         req = _tts_request("Hallo.", profile)
     else:
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
                                      data=json.dumps(dict(text="A soft pop", duration_seconds=.5)).encode())
-    with auth.open(req, timeout=30, limit=aiaccounts.AUDIO_LIMIT, action=kind, voice=profile["voice_id"] if kind == "tts" else None) as response:
+    with auth.open(req, timeout=30, limit=aiaccounts.AUDIO_LIMIT, action=kind) as response:
         units = _el_units(response, None)
         step["amount"] = units if units is not None and units < 10**12 else None
         auth.audio(response)  # validate and discard, never play or store
+    auth.succeeded(kind)
 
 
 def _paid_check(auth, details, steps):
@@ -8163,7 +8182,7 @@ def _paid_check(auth, details, steps):
     profile = _voice_profile("de")
     calls = [("chat", "Kurze Textantwort")] if router else [("tts", "Deutsche Stimme · Hallo."), ("sfx", "Geräusch · 0,5 s")]
     charges = []
-    skip = "error" in details and steps[-1].get("failure") != Failure.PERMISSION
+    skip = "error" in details and steps[0].get("failure") != Failure.PERMISSION
     for kind, label in calls:
         if skip:
             steps.append(dict(kind=kind, label=label, state="skip", note="Übersprungen"))
@@ -8175,6 +8194,8 @@ def _paid_check(auth, details, steps):
             _mini_call(auth, kind, profile, step)
         except Exception as exc:
             message, code, failure = _provider_error(auth.provider, exc)
+            if failure == Failure.KEY_INVALID:
+                message = aireach.error_text(failure, kind, auth.account_id.startswith("env-"))
             step.update(state="fail", note=message, failure=failure)
             skip = failure not in (Failure.PERMISSION, Failure.PAYMENT, Failure.VOICE) and code != 404
         if "amount" in step:
@@ -8185,23 +8206,17 @@ def _paid_check(auth, details, steps):
         if router:
             amount, basis = None, "unknown"
         else:
-            try:
-                before = details["quota"]["used"]
-                after = _subscription(auth)
-                delta = after["quota"]["used"] - before
-            except Exception:
-                delta = 0
-            if delta > amount:
-                amount, basis = delta, "counter"
-                details.update(after)
-            else:
-                basis = "estimate"
-                estimates = {"tts": 3 if "flash" in profile["model"] else 6, "sfx": 10}
-                amount += sum(estimates[s["kind"]] for s in charges if s["amount"] is None)
-    if any("amount" not in step and step.get("failure") in (Failure.NETWORK, Failure.INVALID_RESPONSE)
-           and step.get("kind") for step in steps):
-        known = sum(s["amount"] or 0 for s in charges)
-        amount, basis = (known, "minimum") if known else (None, "unknown")
+            # Account counters can include other callers. Estimate only the
+            # steps with missing headers, never infer a charge from a delta.
+            estimates = {"tts": 3 if "flash" in profile["model"] else 6, "sfx": 10}
+            for step in charges:
+                if step["amount"] is None:
+                    step["estimate"] = estimates[step["kind"]]
+                    amount += step["estimate"]
+            basis = "estimate"
+    if basis == "provider" and any("amount" not in step and step.get("kind") and
+                                  step.get("failure") in (Failure.NETWORK, Failure.INVALID_RESPONSE) for step in steps):
+        amount, basis = (amount, "minimum") if amount else (None, "unknown")
     return dict(amount=amount, unit="USD" if router else "Credits", basis=basis)
 
 
@@ -8214,44 +8229,45 @@ def _check_account(ident, paid, rev, *, activating=None, generation=None):
         pair = ai_accounts.begin_check(ident, paid, force=activating is not None or generation is not None)
         if not pair:
             return _account_snapshot()
+        account_name = ai_accounts.display_name(ident)
     auth, management = pair
-    steps, details, result = [], {}, None
+    steps, details = [], {}
     if paid:
         sse_broadcast("ai_test_step", {"id": ident, "step": "check"})
     try:
-        _free_check(auth, management, steps, details)
+        _free_check(auth, management, steps, details, progress=paid)
     except Exception as exc:
         message, code, failure = _provider_error(auth.provider, exc)
         if isinstance(exc, aiaccounts.AccountRefusal):
-            message, code, failure = exc.args[0], 401, Failure.KEY_INVALID
+            message, code, failure = exc.args[0], None, Failure.VALIDATION
+        if code == 401 and failure == Failure.KEY_INVALID:
+            details["invalid"] = True
+            message = aireach.error_text(failure, None, ident.startswith("env-"))
         details.update(error=message, code=code)
-        if failure in (Failure.KEY_INVALID, Failure.QUOTA):
-            details["refusal"] = failure
-        steps.append(dict(label="Kontoguthaben" if steps else "Konto prüfen", state="fail", note=message, failure=failure))
-    if paid:
-        cost = _paid_check(auth, details, steps)
-        failure = next((s["failure"] for s in steps if s["state"] == "fail"), None)
-        ok = failure is None
-        result = dict(ok=ok, steps=steps, cost=cost, at=int(time.time()))
-        _ai_log_entry("test", _PROVIDER_NAMES[auth.provider], "Kontotest", "Test abgeschlossen.",
-                      "ok" if ok else "error", cost_usd=cost["amount"] if cost["unit"] == "USD" else None,
-                      error_kind=failure, test_cost=cost, account_id=ident)
+        steps.append(dict(label="Konto prüfen", state="fail", note=message, failure=failure))
+        if auth.provider == "openrouter":
+            steps.append(dict(label="Kontoguthaben", state="skip", note="Übersprungen"))
     details["at"] = int(time.time())
     with ai_accounts.transaction(rev if activating is not None else None):
-        try:
-            ai_accounts.finish_check(auth, details, result)
-        except aiaccounts.AccountUnavailable:
-            if paid:
-                # The receipt must still consume the operation ID, even when
-                # deletion or rotation prevents publishing it on the card.
-                return {"gone": True}
-            raise
+        ai_accounts.finish_measurement(auth, details)
         if activating is not None:
             if auth.measurement != auth.state.measurement:
                 raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
             return _activate_checked(ident, activating)
-        snapshot = _account_snapshot()
-        return dict(result, snapshot=snapshot) if paid else snapshot
+        if not paid:
+            return _account_snapshot()
+
+    cost = _paid_check(auth, details, steps)
+    failure = next((s["failure"] for s in steps if s["state"] == "fail"), None)
+    ok = failure is None
+    receipt = dict(receipt_id=uuid.uuid4().hex, ok=ok, steps=steps, cost=cost, at=int(time.time()))
+    _ai_log_entry("test", _PROVIDER_NAMES[auth.provider], "Kontotest", "Test abgeschlossen.",
+                  "ok" if ok else "error", cost_usd=cost["amount"] if cost["unit"] == "USD" else None,
+                  error_kind=failure, test_cost=cost, account_id=ident, account_name=account_name)
+    with ai_accounts.transaction():
+        if not ai_accounts.finish_receipt(auth, receipt):
+            return dict(error_code="account_gone", error="Das Konto wurde entfernt oder geändert.", receipt=receipt)
+        return dict(receipt, snapshot=_account_snapshot())
 
 
 def _save_checked_account(ident, body):
@@ -8309,7 +8325,7 @@ def _change_account(action, ident, body):
             ai_accounts.edit(action, ident, body)
             return _account_snapshot()
         state = ai_accounts.states.get(ident)
-        if state and state.details.get("at") and not state.details.get("error") and not state.stale:
+        if state and state.measured_at and not state.check_error and not state.stale:
             return _activate_checked(ident, body)
     return _check_account(ident, False, body["rev"], activating=body)
 
@@ -8368,6 +8384,13 @@ async def api_accounts(request, action):
     try:
         if action == "read":
             payload = await asyncio.to_thread(_account_snapshot)
+        elif action == "receipt":
+            op = request.match_info["op"]
+            cached = request.app[_ACCOUNT_OPS].get(op)
+            if not cached or cached[0] != ident:
+                raise aiaccounts.AccountRefusal(404, "not_found", "Für diesen Test liegt kein Ergebnis vor.")
+            original = await asyncio.shield(cached[1])
+            payload = {"receipt": original.get("receipt") or {k: v for k, v in original.items() if k != "snapshot"}}
         else:
             body = await _json_object(request) if request.can_read_body else {}
             if type(body.get("rev")) is not int:
@@ -8394,11 +8417,9 @@ async def api_accounts(request, action):
                             ops.pop(op, None)
                     task.add_done_callback(settled)
                 payload = await asyncio.shield(ops[op][1])
-                if payload.get("gone"):
-                    raise aiaccounts.AccountUnavailable
             else:
                 payload = await asyncio.to_thread(_change_account, action, ident, body)
-        status = 201 if action == "add" else 200
+        status = 409 if payload.get("error_code") == "account_gone" else 201 if action == "add" else 200
     except aiaccounts.AccountRefusal as exc:
         status, payload = exc.status, dict(error=exc.args[0], error_code=exc.code)
     except _BadRequest:
@@ -8424,6 +8445,7 @@ def _account_routes(app):
         ("DELETE", "/{account_id}", "delete"), ("POST", "/{account_id}/restore", "restore"),
         ("POST", "/{account_id}/activate", "activate"), ("POST", "/{account_id}/refresh", "refresh"),
         ("POST", "/{account_id}/test", "test"),
+        ("GET", "/{account_id}/receipts/{op}", "receipt"),
     ):
         app.router.add_route(method, "/api/ai-accounts" + suffix, functools.partial(api_accounts, action=action))
 
@@ -8456,8 +8478,8 @@ async def api_integrations_status(request):
             }
             auth.tested(status, remaining, view=view)
         except Exception as e:
-            message, code, _ = _provider_error("elevenlabs", e)
-            auth.tested("error", code=code, view={"status": "error", "error": message})
+            message, code, failure = _provider_error("elevenlabs", e)
+            auth.tested("error", code=code, failure=failure, view={"status": "error", "error": message})
 
     def _check_openrouter():
         auth = ai_accounts.openrouter_auth(test=True)
@@ -8478,8 +8500,8 @@ async def api_integrations_status(request):
                 view = get_key("auth/key")
             auth.tested(view["status"], view["credits_remaining"], view=view)
         except Exception as e:
-            message, code, _ = _provider_error("openrouter", e)
-            auth.tested("error", code=code, view={"status": "error", "error": message})
+            message, code, failure = _provider_error("openrouter", e)
+            auth.tested("error", code=code, failure=failure, view={"status": "error", "error": message})
 
     def current(provider, state):
         # The other check may have taken long enough for a later test or a

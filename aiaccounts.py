@@ -236,7 +236,12 @@ _generations = itertools.count(1)
 @dataclass
 class State:
     generation: int = field(default_factory=_generations.__next__)
-    failures: dict = field(default_factory=dict, repr=False)
+    invalid: bool = False
+    last_errors: dict = field(default_factory=dict)
+    attempted_at: int | None = None
+    measured_at: int | None = None
+    measured_usd: float | None = None
+    check_error: str | None = None
     stale: bool = False
     usage_epoch: int = 0
     measurement: int = 0
@@ -510,7 +515,7 @@ class Auth:
     receipt: int = 0
 
     @contextmanager
-    def open(self, request, timeout, *, prerequisites=None, limit=JSON_LIMIT, action=None, voice=None):
+    def open(self, request, timeout, *, prerequisites=None, limit=JSON_LIMIT, action=None):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
         if self.role in ("candidate", "management") and request.get_method() != "GET":
             raise AccountUnavailable
@@ -526,20 +531,34 @@ class Auth:
                 transfer = _Transfer(self, request, timeout, limit, prerequisites)
             except ProviderError as error:
                 if action:
-                    self.store.outcome(self, action, voice, error)
+                    self.store.refused(self, action, error.kind, error.code)
                 raise
             except (ConnectionError, TimeoutError, ValueError):
                 if action:
-                    self.store.outcome(self, action, voice, uncertain=True)
+                    self.store.refused(self, action, Failure.NETWORK)
                 raise
             if action:
-                self.store.outcome(self, action, voice)
+                self.store.possible_spend(self)
             try:
                 yield transfer
+            except (ValueError, ConnectionError, TimeoutError) as exc:
+                if action:
+                    kind = Failure.INVALID_RESPONSE if isinstance(exc, ValueError) else Failure.NETWORK
+                    self.store.refused(self, action, kind)
+                raise
             finally:
                 # A caller may stop after inspecting only the headers.
                 if not transfer._body.done():
                     transfer.read()
+
+    def succeeded(self, action):
+        """Called only after validating the complete paid response."""
+        with self.store._lock:
+            if self.store.states.get(self.account_id) is self.state:
+                self.state.sequence += 1
+                self.state.invalid = False
+                self.state.last_errors.pop(action, None)
+                self.store.changed()
 
     def check_output(self, *parts):
         check_output(self.store.snapshot()._values + (self.key.encode(),), *parts)
@@ -565,10 +584,16 @@ class Auth:
         self.check_fields((content,))
         return content
 
-    def tested(self, health, balance=None, code=None, view=None):
+    def tested(self, health, balance=None, code=None, view=None, failure=None):
         with self.store._lock:
-            if self.store._selected(self.provider) == self.account_id:
+            if (self.store._selected(self.provider) == self.account_id and
+                    self.store.states.get(self.account_id) is self.state and self.test_sequence == self.state.sequence):
                 self.state.tested(self.test_sequence, health, balance, code, view)
+                if health != "error" or (code == 401 and failure == Failure.KEY_INVALID):
+                    invalid = health == "error"
+                    if invalid != self.state.invalid:
+                        self.state.invalid = invalid
+                        self.store.changed()
 
 
 class AccountUnavailable(Exception):
@@ -614,35 +639,30 @@ class Accounts:
         if self.on_change:
             self.on_change(self.rev)
 
-    def outcome(self, auth, action, voice, error=None, uncertain=False):
-        """One credential-bound path for paid tests and real jobs, at response headers."""
+    def refused(self, auth, action, kind, code=None):
         with self._lock:
             state = auth.state
             if self.states.get(auth.account_id) is not state:
                 return
-            failures = state.failures
-            if error is not None:
-                if error.code in (401, 402):
-                    state.denied(error.code)  # legacy integrations status
-                if error.kind in (Failure.QUOTA, Failure.KEY_INVALID):
-                    scope = "account"
-                elif action == "tts" and (error.kind in (Failure.PAYMENT, Failure.VOICE) or error.code == 404):
-                    scope = ("tts", voice)
-                elif error.kind in (Failure.PERMISSION, Failure.PAYMENT):
-                    scope = action
-                else:
-                    return
-                failures[scope] = error.kind
-            else:
-                if not uncertain:
-                    if state.details.get("refusal"):
-                        state.details = {k: v for k, v in state.details.items() if k not in ("refusal", "error", "code")}
-                    for scope in ("account", action, (action, voice)):
-                        failures.pop(scope, None)
-                state.stale = True
-                state.usage_epoch += 1
-                if self.on_paid:
-                    self.on_paid(auth.account_id, state.generation)
+            if code in (401, 402):
+                state.denied(code)  # legacy integrations status
+            if code == 401 and kind == Failure.KEY_INVALID:
+                state.invalid = True
+            if action == "tts" and code == 404:
+                kind = Failure.VOICE
+            state.last_errors[action] = dict(at=int(time.time()), kind=kind)
+            self.changed()
+
+    def possible_spend(self, auth):
+        # Headers establish possible billing, never successful authentication.
+        with self._lock:
+            state = auth.state
+            if self.states.get(auth.account_id) is not state:
+                return
+            state.stale = True
+            state.usage_epoch += 1
+            if self.on_paid:
+                self.on_paid(auth.account_id, state.generation)
             self.changed()
 
     @contextmanager
@@ -754,6 +774,7 @@ class Accounts:
             state = self.states.setdefault(ident, State())
             state.measurement += 1
             state.details = dict(state.details, balance={"state": "unknown", "usd": None})
+            state.measured_at = state.measured_usd = state.check_error = None
             state.refreshed = float("-inf")
         self._doc, self._decrypted, self._stored = doc, decrypted, stored
         self.snapshot()
@@ -934,13 +955,22 @@ class Accounts:
             return "env-" + provider if self._host_key(provider) else None
         return ident if self._decrypted.get(ident) else None
 
-    def bind(self):
+    def display_name(self, ident):
+        for a in self._doc["accounts"]:
+            if a["id"] == ident:
+                return a["name"]
+        return next((name for p, (_, name) in HOST.items() if ident == "env-" + p), None)
+
+    def bind(self, *, names=False):
         """Bind provider IDs at enqueue, including optional translation and all bulk retries.
         A switch affects future jobs only. Resolve each credential just before dispatch,
         without holding the write lock over the network or falling back after deletion.
         """
         with self._lock:
-            return {provider: self._selected(provider) for provider in HOST}
+            bound = {provider: self._selected(provider) for provider in HOST}
+            if names:
+                bound["_names"] = {p: self.display_name(ident) for p, ident in bound.items()}
+            return bound
 
     def _resolve(self, provider, ident):
         if ident == "env-" + provider:
@@ -1032,6 +1062,13 @@ class Accounts:
 
     # The following operations are called inside transaction(). The caller
     # drops it for provider I/O and checks the revision again before saving.
+    def _measurements(self, ident):
+        state = self.states.setdefault(ident, State())
+        return dict(generation=state.generation, stale=state.stale, invalid=state.invalid,
+                    last_errors=dict(state.last_errors), attempted_at=state.attempted_at,
+                    measured_at=state.measured_at, measured_usd=state.measured_usd, check_error=state.check_error,
+                    details=state.details, test=state.test)
+
     def rows(self):
         rows = []
         for a in self._doc["accounts"]:
@@ -1041,23 +1078,19 @@ class Accounts:
                 continue
             host = a["source"] == "env"
             available = bool(self._host_key(provider) if host else not self.locked and self._decrypted.get(ident))
-            state = self.states.get(ident)
             rows.append(dict(id=ident, provider=provider, name=a["name"], source=a["source"],
                              pending=host and not a.get("named"), available=available,
                              removable=not host and self._doc["active"][provider] != ident,
                              management_key="mgmt_ciphertext" in a,
                              expires=deleted + RETENTION if deleted is not None else None,
-                             stale=bool(state and state.stale), failures=state.failures if state else {},
-                             details=state.details if state else {}, test=state.test if state else None))
+                             **self._measurements(ident)))
         # A corrupt or locked document may never have imported a working host.
         for provider, (_, name) in HOST.items():
             ident = "env-" + provider
             if self._host_key(provider) and not any(a["id"] == ident for a in rows):
-                state = self.states.get(ident)
                 rows.append(dict(id=ident, provider=provider, name=name, source="env", pending=False,
                                  available=True, removable=False, management_key=False, expires=None,
-                                 stale=bool(state and state.stale), failures=state.failures if state else {},
-                             details=state.details if state else {}, test=state.test if state else None))
+                                 **self._measurements(ident)))
         return rows
 
     def switches(self):
@@ -1147,12 +1180,13 @@ class Accounts:
             accounts = [updated if a is target else a for a in self._doc["accounts"]]
             self._save(accounts, self._doc["active"], "replace", ident)
         if "key" in body:
-            self.states[ident] = State(details=details, refreshed=time.monotonic())
+            self.states[ident] = State(refreshed=time.monotonic())
         elif details is not None:
             # Management edits invalidate measurements, never inference receipts.
-            state = self.states[ident]
-            state.details, state.refreshed = details, time.monotonic()
-            state.stale = False
+            self.states[ident].refreshed = time.monotonic()
+            self.states[ident].invalid = False
+        if details is not None:
+            self._measured(self.states[ident], details)
         return ident
 
     def begin_check(self, ident, paid, *, force=False):
@@ -1180,21 +1214,44 @@ class Accounts:
         extra = self._make_auth(provider, ident, management, state, auth.test_sequence, "management") if management else None
         return auth, extra
 
-    def finish_check(self, auth, details, result):
+    @staticmethod
+    def _measured(state, details):
+        state.attempted_at = details["at"]
+        state.check_error = details.get("error")
+        if state.check_error:
+            return
+        state.details = details
+        if "quota" in details or details.get("balance", {}).get("usd") is not None:
+            # A failed /credits request makes the displayed balance unknown.
+            # Only a newer measurement or a paid call supersedes a known minimum refusal.
+            state.measured_usd = details.get("balance", {}).get("usd")
+            state.measured_at = details["at"]
+            state.stale = False
+        else:
+            state.check_error = details["balance"]["warning"]
+
+    def finish_measurement(self, auth, details):
         state = auth.state
         if self.states.get(auth.account_id) is not state:
             raise AccountUnavailable
-        publish = auth.measurement == state.measurement
-        if publish:
-            if details.get("error"):
-                # Keep the last counters and independent paid refusals.
-                state.details = {**state.details, **details}
-            else:
-                state.details = details
-                state.stale = state.usage_epoch != auth.usage_epoch
-        if result and auth.receipt > state.last_receipt:
+        if auth.measurement != state.measurement:
+            return
+        if auth.test_sequence == state.sequence:
+            if details.get("invalid"):
+                state.invalid = True
+            elif "error" not in details:
+                state.invalid = False
+        self._measured(state, details)
+        if state.usage_epoch != auth.usage_epoch:
+            state.stale = True
+        self.changed()
+
+    def finish_receipt(self, auth, result):
+        state = auth.state
+        if self.states.get(auth.account_id) is not state:
+            return False
+        if auth.receipt > state.last_receipt:
             state.last_receipt = auth.receipt
             state.test = result
-            publish = True
-        if publish:
             self.changed()
+        return True

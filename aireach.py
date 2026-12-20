@@ -10,31 +10,23 @@ ACTIONS = {"openrouter": ("image", "suggest", "translate"), "elevenlabs": ("tts"
 PRICES = {"image": .134, "suggest": .002, "translate": .00004, "tts": 6, "sfx": 80}
 
 
-def unit_costs(days, log, flash=False):
+def unit_costs(days, flash=False):
+    """Legacy totals mix estimates and unpriced calls. Only matched sums and counts are samples."""
     items = {}
     for provider, kinds in ACTIONS.items():
         for kind in kinds:
-            values = []
+            sample = 0
+            total = 0
             for day in days:
                 row = day.get(provider, {}).get(kind, {})
-                field = "usd" if provider == "openrouter" else "units"
-                if field == "usd":
-                    count = row.get("n", 0) - row.get("usd_missing", 0)
-                    value = row.get(field)
-                else:
-                    count = row.get("units_n", 0) - row.get("estimated_n", 0)
-                    value = row.get(field, 0) - row.get("estimated_units", 0)
-                if count > 0 and value is not None and value >= 0:
-                    values.append((value, count))
+                count = row.get("measured_n", 0)
+                if 0 < count <= row.get("n", 0) and "measured" in row:
+                    sample += count
+                    total += row["measured"]
+            unit = total / sample if sample >= 3 else 0
             basis = "ledger"
-            if not values and provider == "openrouter":
-                basis = "log"
-                values = [(e["cost_usd"], 1) for e in log
-                          if e.get("action") == kind and e.get("cost_usd") is not None]
-            sample = sum(n for _, n in values)
-            unit = sum(v for v, _ in values) / sample if sample else 0
             if not unit or not math.isfinite(unit):
-                basis, sample = "list", 0
+                basis = "list"
                 unit = 3 if kind == "tts" and flash else PRICES[kind]
             items[kind] = dict(kind=kind, unit=unit, sample=sample, basis=basis)
     return items
@@ -58,92 +50,105 @@ def _images(balance, cap, unit):
     return _min(count, _count(cap, unit))
 
 
-def _action(n, issue, unknown, low):
+def _action(n, issue, unknown, low, *, upper=False, stale=False, error=None):
     if issue:
-        return dict(ok=False, why=issue[0], text=issue[1], reach=0, upper=False, few=False)
-    if unknown or n is None or n == 0:
-        return dict(ok=None, why="unknown", text=unknown or "Die tatsächlichen Kosten können abweichen.",
-                    reach=n, upper=bool(unknown and n is not None), few=False)
-    return dict(ok=True, why="ready", text="Das ist möglich.", reach=n, upper=False, few=n <= low)
+        ok, (why, text), n = False, issue, 0
+    elif unknown or not n:
+        ok, why, text = None, "unknown", unknown or "Die tatsächlichen Kosten können abweichen."
+    else:
+        ok, why, text = True, "ready", "Das ist möglich."
+    return dict(ok=ok, why=why, text=text, reach=n, upper=upper, stale=stale,
+                few=ok is True and n <= low, last_error=error)
 
 
-def _refusal(failure):
-    if failure == "key_invalid":
-        return "key_rejected", "Der Anbieter hat den Schlüssel abgelehnt. Bitte ersetze ihn."
-    if failure == "quota":
-        return "empty", "Das Kontingent ist aufgebraucht."
-    if failure == "voice":
-        return "voice", "Diese Stimme ist für das Konto nicht verfügbar."
-    if failure == "permission":
-        return "permission", "Dem Schlüssel fehlt die Berechtigung dafür."
-    if failure:
-        return "payment", "Der Anbieter hat diese Anfrage abgelehnt. Bitte prüfe Guthaben und Tarif."
+def error_text(kind, action, host=False):
+    if kind == "key_invalid":
+        return ("Der Anbieter hat den Schlüssel abgelehnt. " +
+                ("Bitte prüfe ihn am Host." if host else "Bitte ersetze ihn unter KI & Dienste."))
+    if kind == "network":
+        return "Die Verbindung zum Anbieter ist fehlgeschlagen."
+    if kind == "invalid_response":
+        return "Die Antwort des Anbieters war unbrauchbar."
+    if kind == "quota":
+        return "Das Kontingent ist aufgebraucht."
+    if kind == "voice":
+        return "Diese Stimme ist für das Konto nicht verfügbar. Bitte wähle eine andere Stimme."
+    if kind == "permission":
+        if action in ACTIONS["openrouter"]:
+            return "OpenRouter hat die Anfrage abgelehnt. Prüfe die Berechtigungen und ob das Budget aufgebraucht ist."
+        return "Dem Schlüssel fehlt die Berechtigung dafür."
+    if kind == "payment" and action == "image":
+        return "OpenRouter hat die Zahlung abgelehnt. Für Bilder braucht das Konto mindestens 1 USD Guthaben."
+    if kind == "payment":
+        return "Der Anbieter hat die Zahlung abgelehnt. Bitte prüfe Guthaben und Tarif."
+    return "Der Anbieter konnte die Anfrage nicht ausführen."
 
 
-def account(row, units, languages, enabled):
+def account(row, units):
     a = dict(row)
     data = a.pop("details")
-    failures = a.pop("failures")
+    errors = a.pop("last_errors")
+    measured = a.pop("measured_usd")
     router = a["provider"] == "openrouter"
     a["identity"] = dict(data.get("identity", {}), management_key=a.pop("management_key"))
     a["balance"] = data.get("balance", {})
     a["limit"] = data.get("limit", {"state": "unknown"})
     a["quota"] = data.get("quota", {})
-    issue = _refusal(failures.get("account")) or _refusal(data.get("refusal"))
-    unknown = data.get("error")
+    issue = None
+    stale = a["stale"]
+    unknown = a["check_error"]
     if not a["available"]:
-        issue = ("locked", "Dieser Schlüssel ist gerade nicht verfügbar.")
+        unknown = "Dieser Schlüssel ist gerade nicht verfügbar."
+    elif stale:
+        unknown = unknown or "Der Stand ist veraltet. Das Guthaben wird geprüft."
     elif not data:
-        unknown = "Bitte rufe den aktuellen Stand ab."
+        unknown = unknown or "Bitte rufe den aktuellen Stand ab."
+    if a["invalid"]:
+        issue = ("key_rejected", error_text("key_invalid", None, a["source"] == "env"))
 
-    def project(kind, n, low, voice=None):
-        failure = failures.get(kind) or failures.get((kind, voice))
-        problem = issue or _refusal(failure)
-        note = unknown
-        if kind == "image" and not problem and balance is not None and balance < IMAGE_MIN:
-            problem = ("minimum", "Für Bilder verlangt OpenRouter mindestens 1 USD Kontoguthaben.")
-        if a["stale"] and (n is None or n <= 3):
-            note = note or "Der Stand ist veraltet. Das Guthaben wird geprüft."
-        action = _action(n, problem, note, low)
-        action["stale"] = a["stale"]
-        return action
-
-    ready = {}
     if router:
         balance = a["balance"].get("usd")
         limit = a["limit"]
         cap = _min(limit.get("remaining"), limit.get("budget"), limit.get("usd"))
-        spend = a["spendable_usd"] = _min(balance, cap)
-        if not issue:
-            if balance == 0:
-                issue = ("no_balance", "Auf diesem Konto ist kein Guthaben. Bitte lade es bei OpenRouter auf.")
-            elif cap == 0:
-                issue = ("limit", "Das Limit dieses Schlüssels ist aufgebraucht.")
-            elif balance is None:
-                unknown = unknown or a["balance"].get("warning") or "Guthaben unbekannt. OpenRouter gibt es für diesen Schlüssel nicht an."
-            elif limit["state"] != "unlimited" and limit.get("remaining") is None:
-                unknown = "Wie viel der Schlüssel noch ausgeben darf, ist unbekannt."
-        for kind in ACTIONS["openrouter"]:
-            unit = units[kind]
-            n = _images(balance, cap, unit) if kind == "image" else _count(spend, unit)
-            ready[kind] = project(kind, n, 10 if kind == "image" else 0)
+        upper = balance is None or (limit["state"] != "unlimited" and limit.get("remaining") is None)
+        left = _min(balance, cap)
+        a["spendable_usd"] = left if balance is not None else None
+        a["ceiling_usd"] = cap
+        if not issue and not stale and measured == 0:
+            issue = ("no_balance", "Auf diesem Konto ist kein Guthaben. Bitte lade es bei OpenRouter auf.")
+        if balance is None:
+            unknown = unknown or "Guthaben unbekannt. Bitte rufe den Stand ab."
+        elif upper:
+            unknown = unknown or "Wie viel der Schlüssel noch ausgeben darf, ist unbekannt."
+        elif cap == 0:
+            unknown = unknown or "Das Limit dieses Schlüssels scheint aufgebraucht zu sein."
         words = _images(balance, cap, units["word_usd"])
-        low = ready["image"]["few"]
     else:
         left = a["quota"].get("remaining")
-        if not issue and left == 0:
+        upper = left is None
+        if not issue and not stale and left == 0:
             issue = ("empty", "Das Kontingent bei ElevenLabs ist aufgebraucht.")
-        n = _count(left, units["tts"])
-        a["speech"] = {lang: project("tts", n, 20, voice) for lang, voice in languages.items()}
-        ready["tts"] = a["speech"]["de"]
-        ready["sfx"] = project("sfx", _count(left, units["sfx"]), 20)
         words = _count(left, units["word_credits"])
-        low = left is not None and left < a["quota"]["limit"] * .05
+
+    ready = {}
+    for kind in ACTIONS[a["provider"]]:
+        problem = issue
+        if kind == "image":
+            n = _images(balance, cap, units[kind])
+            if not problem and not stale and measured is not None and measured < IMAGE_MIN:
+                problem = ("minimum", "Für Bilder verlangt OpenRouter mindestens 1 USD Kontoguthaben.")
+        else:
+            n = _count(left, units[kind])
+        error = errors.get(kind)
+        if error:
+            error = dict(error, text=error_text(error["kind"], kind, a["source"] == "env"))
+        ready[kind] = _action(n, problem, unknown, 10 if kind == "image" else 0 if router else 20,
+                              upper=upper, stale=stale, error=error)
+    low = ready["image"]["few"] if router else left is not None and left < a["quota"]["limit"] * .05
     blocked = next((x for x in ready.values() if x["ok"] is False), None)
     if blocked:
-        state, text, tone = blocked["why"], issue[1] if issue else blocked["text"], "err"
-        if router or ready["sfx"]["ok"] is False:
-            words = 0
+        state, text, tone = blocked["why"], blocked["text"], "err"
+        words = 0
     elif unknown or any(d["ok"] is None for d in ready.values()):
         note = unknown or next(d["text"] for d in ready.values() if d["ok"] is None)
         state, text, tone = "unknown", note, "idle"
@@ -151,15 +156,12 @@ def account(row, units, languages, enabled):
         state, text, tone = "low", "Das Guthaben wird knapp." if router else "Die Credits werden knapp.", "warn"
     else:
         state, text, tone = "ok", "Das Konto ist bereit.", "ok"
-    if not router and any(a["speech"][lang]["ok"] is False for lang in enabled):
-        words = 0
-    a.update(health=dict(state=state, tone=tone, text=text, checked_at=data.get("at")),
-             ready=ready, words=words, upper=bool(unknown))
+    a.update(health=dict(state=state, tone=tone, text=text, checked_at=a["measured_at"]),
+             ready=ready, words=words, upper=upper)
     return a
 
 
-def snapshot(store, items, languages, enabled):
-    voices = len(enabled)
+def snapshot(store, items, voices):
     units = {k: item["unit"] for k, item in items.items()}
     units["word_usd"] = units["image"] + units["suggest"] + 2 * units["translate"]
     units["word_credits"] = units["sfx"] + voices * units["tts"]
@@ -171,14 +173,14 @@ def snapshot(store, items, languages, enabled):
         if row["expires"]:
             trash.append({k: row[k] for k in ("id", "name", "provider", "expires")})
             continue
-        a = account(row, units, languages, enabled)
+        a = account(row, units)
         providers[p]["accounts"].append(a)
         if a["id"] == active[p]:
             selected[p] = a
             ready.update(a["ready"])
     for p, kinds in ACTIONS.items():
         for kind in kinds:
-            ready.setdefault(kind, _action(0, ("missing", "Für diesen Dienst ist kein Konto aktiv."), None, 0))
+            ready.setdefault(kind, _action(None, None, "Für diesen Dienst ist kein Konto aktiv.", 0))
             items[kind].update(n=ready[kind]["reach"], stale=ready[kind].get("stale", False), upper=ready[kind]["upper"], few=ready[kind]["few"])
     counts = {p: selected.get(p, {}).get("words", 0) for p in providers}
     n = _min(*counts.values())

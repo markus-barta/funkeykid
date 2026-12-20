@@ -642,3 +642,24 @@ def test_response_in_flight_defers_purge_and_keeps_original_key(accounts, monkey
     assert OR.encode() not in accounts.snapshot()
     with pytest.raises(ValueError):
         auth.checked(body)
+
+
+@pytest.mark.parametrize("bad", ["dev", "x", "MTIz", "bad!"])
+def test_bad_master_preserves_history_and_unlocks_on_restart(accounts, tmp_path, monkeypatch, bad):
+    before = accounts.path.read_bytes()
+    locked = aiaccounts.Accounts(tmp_path, server._settings_write_lock, dict(ENV, FUNKEYKID_VAULT_KEY=bad))
+    locked.load()
+    assert locked.locked and locked.path.read_bytes() == before
+    monkeypatch.setattr(server, "ai_accounts", locked)
+    monkeypatch.setattr(server, "ai_log", [])
+    path = Path(server.AI_LOG_PATH)
+    entry = {"timestamp": 1, "status": "ok", "prompt": "Taxi-Hupe...", "response": "Maxi-Cosi…"}
+    path.write_text(json.dumps(entry) + "\n")
+    original = path.read_bytes()
+    server._ai_log_load()
+    assert path.read_bytes() == original and server.ai_log[0]["prompt"] == entry["prompt"]
+    assert server.ai_log[0]["response"] == entry["response"]
+    restored = aiaccounts.Accounts(tmp_path, server._settings_write_lock, ENV)
+    restored.load()
+    assert not restored.locked and restored.openrouter_auth().key == OR
+    assert restored.path.read_bytes() == before

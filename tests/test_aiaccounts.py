@@ -51,7 +51,7 @@ def test_host_only_then_unlock(tmp_path):
     assert restarted.path.read_bytes() == before and read(restarted)["rev"] == rev
 
 
-@pytest.mark.parametrize("wrong", [None, "bad!", "MTIz", base64.b64encode(b"x" * 32).decode()])
+@pytest.mark.parametrize("wrong", [None, "bad!", "MTIz", "dev", "x", base64.b64encode(b"x" * 32).decode()])
 def test_wrong_or_missing_master_never_rekeys_or_changes_selection(tmp_path, wrong):
     store = start(tmp_path)
     ident = store.add("openrouter", "Test", SECRET, MGMT)
@@ -279,3 +279,24 @@ def test_output_checks_snapshot_all_secrets_without_decrypting(tmp_path, monkeyp
     store._env.pop("ELEVENLABS_API_KEY")
     with pytest.raises(ValueError):
         auth.checked(HOST["ELEVENLABS_API_KEY"])
+
+
+def test_changed_host_configuration_cannot_quarantine_a_valid_document(tmp_path):
+    store = start(tmp_path)
+    before = store.path.read_bytes()
+    conflict = start(tmp_path, host={"OPENROUTER_API_KEY": "Augmentoring"})
+    assert conflict.locked and conflict.path.read_bytes() == before
+    assert not list(store.path.parent.glob("*.corrupt-*"))
+    assert not start(tmp_path).locked
+
+
+def test_snapshot_is_reused_until_credentials_change(tmp_path):
+    store = start(tmp_path)
+    first, version = store.snapshot(), store.secret_version
+    store.rename("env-openrouter", "Renamed")
+    assert store.snapshot() is first and store.secret_version == version
+    ident = store.add("openrouter", "Router", SECRET)
+    second = store.snapshot()
+    assert SECRET.encode() in second and store.secret_version == version + 1
+    store.activate(ident)
+    assert store.snapshot() is second

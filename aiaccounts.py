@@ -34,12 +34,17 @@ def _decode(value):
     return base64.b64decode(value, validate=True)
 
 
-def _derive(encoded):
+def _master(encoded):
     try:
         master = _decode(encoded)
     except (ValueError, TypeError):
         return None
-    if len(master) != 32:
+    return master if len(master) == 32 else None
+
+
+def _derive(encoded):
+    master = _master(encoded)
+    if master is None:
         return None
 
     def derive(purpose):
@@ -256,6 +261,10 @@ class Accounts:
         self._inflight = {}
         self._decrypted = {}
         self._stored = ()
+        self._snapshot = ()
+        self._snapshot_inputs = None
+        self.secret_version = 0
+        self.on_secrets_changed = None
 
     @property
     def locked(self):
@@ -291,7 +300,14 @@ class Accounts:
             doc = json.loads(self.path.read_bytes(), object_pairs_hook=_unique_object)
             if keys and doc["kid"] not in (None, keys[2]):
                 keys = None
-            self._decrypted, self._stored = self._validate_document(doc, keys)
+            self._decrypted, self._stored = self._validate_document(doc, keys, loading=True)
+            # A host key may have changed since a valid document was saved.
+            # Configuration conflicts must never move that document aside.
+            host = self._host_secrets()
+            if any(sensitive(a["name"], host) for a in doc["accounts"]):
+                log.warning("AI vault configuration conflict, locked.")
+                self._doc, self._keys = doc, None
+                return
         elif any(folder.glob(self.path.name + ".corrupt-*")):
             log.warning("AI vault awaiting recovery, locked.")
             return
@@ -328,29 +344,29 @@ class Accounts:
         except OSError:
             # Directory fsync may have failed after the rename.
             if self.path.exists() and self.path.read_bytes() == payload:
-                self._doc, self._decrypted, self._stored = doc, decrypted, stored
+                self._publish(doc, decrypted, stored)
             raise
+        self._publish(doc, decrypted, stored)
+
+    def _publish(self, doc, decrypted, stored):
         self._doc, self._decrypted, self._stored = doc, decrypted, stored
+        self.snapshot()
 
     def _credentials(self):
         values = [self._env.get(var) for var, _ in HOST.values()]
         values.extend(self._decrypted.values())
         return [v for v in values if v]
 
-    def _host_secrets(self):
-        master = self._env.get("FUNKEYKID_VAULT_KEY")
-        values = [self._env.get(var) for var, _ in HOST.values()] + [master]
-        secrets = tuple(v.encode() for v in values if v)
-        if master:
-            try:
-                raw = _decode(master)
-            except ValueError:
-                return secrets
-            if len(raw) == 32:
-                return secrets + (raw,)
-        return secrets
+    def _host_inputs(self):
+        return tuple(self._env.get(var) for var, _ in HOST.values()) + (self._env.get("FUNKEYKID_VAULT_KEY"),)
 
-    def _validate_document(self, doc, keys):
+    def _host_secrets(self, inputs=None):
+        *providers, encoded = inputs or self._host_inputs()
+        values = tuple(v.encode() for v in providers if v)
+        raw = _master(encoded)
+        return values + (encoded.encode(), raw) if raw is not None else values
+
+    def _validate_document(self, doc, keys, *, loading=False):
         # Decrypt once per revision. Check relationships in BOTH directions:
         # a new key could already occur in an older account's name.
         decrypted = _validate(doc, keys[0] if keys else None)
@@ -359,7 +375,7 @@ class Accounts:
             for field in ("ciphertext", "nonce", "mgmt_ciphertext", "mgmt_nonce"):
                 if field in account:
                     stored.append(account[field].encode())
-        secrets = self._host_secrets() + tuple(stored)
+        secrets = tuple(stored) if loading else self._host_secrets() + tuple(stored)
         for account in doc["accounts"]:
             _validate_name(account["name"], secrets)
         return decrypted, tuple(stored)
@@ -367,7 +383,17 @@ class Accounts:
     def snapshot(self):
         """One immutable set of exact byte strings for a whole response or log scan."""
         with self._lock:
-            return self._host_secrets() + self._stored
+            inputs = self._host_inputs()
+            sources = (inputs, self._stored)
+            if self._snapshot_inputs != sources:
+                self._snapshot_inputs = sources
+                updated = self._host_secrets(inputs) + self._stored
+                if updated != self._snapshot:
+                    self._snapshot = updated
+                    self.secret_version += 1
+                    if self.on_secrets_changed:
+                        self.on_secrets_changed(updated)
+            return self._snapshot
 
     def contains_secret(self, text):
         return sensitive(text, self.snapshot())

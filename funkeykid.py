@@ -270,7 +270,11 @@ def main():
     # Load configuration
     config_path = os.getenv('FUNKEYKID_CONFIG', '/etc/funkeykid/config.json')
     config = load_config(config_path)
-    atomicwrite.purge_audio_temps(_tts_cache_dir(config))
+    modes = config.get("modes", {"sound": True, "display": True, "speak": False})
+    if modes.get("speak") and isinstance(config.get("tts", {}), dict):
+        cache_dir = _tts_cache_dir(config)
+        if isinstance(cache_dir, str) and cache_dir.strip():
+            atomicwrite.purge_audio_temps(cache_dir)
 
     # Load language pack
     lang_dir = os.getenv('FUNKEYKID_LANG_DIR', os.path.join(os.path.dirname(__file__), 'lang'))
@@ -280,7 +284,6 @@ def main():
     device_name = config.get("keyboard_device", "ACME BK03")
     sound_dir = config.get("sound_dir", "/var/lib/funkeykid-sounds")
     debounce = config.get("debounce_seconds", 1.0)
-    modes = config.get("modes", {"sound": True, "display": True, "speak": False})
 
     mqtt_config = config.get("mqtt", {})
     mqtt_topic_prefix = mqtt_config.get("topic_prefix", "home/hsb1/funkeykid")

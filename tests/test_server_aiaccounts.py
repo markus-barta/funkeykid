@@ -1492,13 +1492,28 @@ def test_server_cleans_only_voice_temps_before_startup(accounts, tmp_path, monke
     assert {p.name for p in samples.iterdir()} == keep_samples
 
 
-def test_standalone_cleans_only_cache_temps_before_workers(tmp_path, monkeypatch):
+@pytest.mark.parametrize("enabled", [False, True])
+def test_standalone_cleans_only_cache_temps_before_workers(tmp_path, monkeypatch, enabled):
     speak, _ = standalone_player(monkeypatch)
     cache = tmp_path / "tts"
     keep = seed_voice_temps(cache, "Bär.mp3")
+    if not enabled:
+        keep = {p.name for p in cache.iterdir()}
     player = speak.__globals__
-    monkeypatch.setitem(player, "load_config", lambda *a: {"tts": {"cache_dir": str(cache)}})
+    monkeypatch.setitem(player, "load_config", lambda *a: {"modes": {"speak": enabled}, "tts": {"cache_dir": str(cache)}})
     monkeypatch.setitem(player, "load_language_pack", stop_startup)
     with pytest.raises(StartupStopped):
         player["main"]()
     assert {p.name for p in cache.iterdir()} == keep
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("tts", [None, False, {"cache_dir": None}])
+def test_standalone_starts_without_usable_tts_cache(monkeypatch, enabled, tts):
+    speak, _ = standalone_player(monkeypatch)
+    player = speak.__globals__
+    monkeypatch.setitem(player, "load_config", lambda *a: {"modes": {"speak": enabled}, "tts": tts})
+    monkeypatch.setattr(player["atomicwrite"], "purge_audio_temps", lambda folder: pytest.fail("unexpected cleanup"))
+    monkeypatch.setitem(player, "load_language_pack", stop_startup)
+    with pytest.raises(StartupStopped):
+        player["main"]()

@@ -211,6 +211,10 @@ class Auth:
         self.state.tested(self.test_sequence, health, balance, code)
 
 
+class AccountUnavailable(Exception):
+    """The selected credential disappeared before a paid dispatch."""
+
+
 class Accounts:
     def __init__(self, data_dir, lock, environ=None):
         self.path = Path(data_dir) / ".vault" / "ai-accounts.json"
@@ -401,21 +405,43 @@ class Accounts:
             if len(keep) != len(self._doc["accounts"]):
                 self._save(keep, self._doc["active"], "purge")
 
-    def _auth(self, provider, *, test):
+    def _selected(self, provider):
+        ident = self._doc["active"][provider]
+        if self.locked or ident is None or ident == "env-" + provider:
+            return "env-" + provider if self._env.get(HOST[provider][0]) else None
+        return ident
+
+    def bind(self):
+        """Bind provider IDs at enqueue, including optional translation and all bulk retries.
+        A switch affects future jobs only. Resolve each credential just before dispatch,
+        without holding the write lock over the network or falling back after deletion.
+        """
         with self._lock:
-            ident = self._doc["active"][provider]
-            if self.locked or ident is None:
-                ident, key = "env-" + provider, self._env.get(HOST[provider][0])
-            else:
-                key = self._key(self._find(ident))
-            if not key:
+            return {provider: self._selected(provider) for provider in HOST}
+
+    def _auth(self, provider, bound, test):
+        with self._lock:
+            ident = self._selected(provider) if bound is None else bound[provider]
+            if ident is None:
                 return None
+            if ident == "env-" + provider:
+                key = self._env.get(HOST[provider][0])
+            else:
+                try:
+                    account = self._find(ident)
+                except KeyError:
+                    raise AccountUnavailable from None
+                if account["provider"] != provider:
+                    raise AccountUnavailable
+                key = self._key(account)
+            if not key:
+                raise AccountUnavailable
             headers = {"Authorization": f"Bearer {key}"} if provider == "openrouter" else {"xi-api-key": key}
             state = self.states.setdefault(ident, State())
             return Auth(ident, key, headers, state, state.start_test() if test else None)
 
-    def openrouter_auth(self, *, test=False):
-        return self._auth("openrouter", test=test)
+    def openrouter_auth(self, bound=None, *, test=False):
+        return self._auth("openrouter", bound, test)
 
-    def elevenlabs_auth(self, *, test=False):
-        return self._auth("elevenlabs", test=test)
+    def elevenlabs_auth(self, bound=None, *, test=False):
+        return self._auth("elevenlabs", bound, test)

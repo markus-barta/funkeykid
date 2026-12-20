@@ -332,3 +332,100 @@ def test_slow_subscription_cannot_erase_newer_paid_denial(accounts, monkeypatch,
     newer.tested("ok", 50)
     older.tested("error", code=401)
     assert state.health == "ok" and state.balance == 50 and state.error_code is None
+
+
+@pytest.mark.parametrize("delete", [False, True])
+def test_account_change_while_translation_and_other_jobs_wait(accounts, delete, tmp_path, monkeypatch):
+    """Hold translation in flight and the other workers in their queue. No paid call may move to the host."""
+    import threading
+    setup_data(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "fill_run", None)
+    monkeypatch.setattr(server, "_issued_media_names", set())
+    monkeypatch.setattr(server, "AI_IMAGES_RESIZED_DIR", str(tmp_path / "small"))
+    monkeypatch.setattr(server, "SOUND_DIRS", (server.SOUNDS_DIR,))
+    monkeypatch.setattr(server, "IMAGE_DIRS", (server.IMAGES_DIR,))
+    translating, release = threading.Event(), threading.Event()
+    real_run = server._job_run
+    requests = []
+
+    def delayed(job_id, worker, *args):
+        if worker != server._gen_sound_worker:
+            assert release.wait(5)
+        real_run(job_id, worker, *args)
+
+    def fake(req, timeout):
+        data = json.loads(req.data)
+        if data.get("max_tokens") == 200:
+            assert req.get_header("Authorization") == "Bearer " + OR
+            translating.set()
+            assert release.wait(5)
+            return response({"choices": [{"message": {"content": "animal call"}}]})
+        if "openrouter" in req.full_url:
+            requests.append(("image", req.get_header("Authorization")))
+        else:
+            requests.append((data["text"], req.get_header("Xi-api-key")))
+        raise rejected(402)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr(server, "_job_run", delayed)
+
+    async def exercise():
+        monkeypatch.setattr(server, "_loop", asyncio.get_running_loop())
+        async with TestClient(TestServer(server.create_app())) as client:
+            try:
+                for route, data in [("generate/sound", {"word": "Hund", "prompt": "Rufen"}),
+                                    ("generate/image", {"word": "Hund"}),
+                                    ("generate/tts", {"text": "Hund"}),
+                                    ("sets/s/fill-voices", {})]:
+                    result = await client.post("/api/" + route, json=data)
+                    assert result.status == 200
+                    assert "_accounts" not in await result.text()
+                assert await asyncio.to_thread(translating.wait, 5)
+                for provider, ident in accounts.bind().items():
+                    if delete:
+                        accounts.delete(ident)
+                    else:
+                        accounts.activate("env-" + provider)
+            finally:
+                release.set()
+            await asyncio.wait_for(server.fill_run["_task"], 5)
+            async with asyncio.timeout(5):
+                while any(not job.get("_ended") for job in server.gen_jobs.values()):
+                    await asyncio.sleep(.01)
+    asyncio.run(exercise())
+    assert len(server.gen_jobs) == 4 and server.fill_run["status"] == "error"
+    if delete:
+        assert requests == []
+        assert all("entfernt" in job["error"] for job in server.gen_jobs.values())
+        assert "entfernt" in server.fill_run["error"]
+    else:
+        assert sorted(requests) == sorted([("image", "Bearer " + OR), ("animal call", EL), ("Hund", EL), ("Apfel", EL)])
+
+
+@pytest.mark.parametrize("delete", [True, False])
+def test_suggestion_rechecks_original_account_on_retry(accounts, tmp_path, monkeypatch, delete):
+    setup_data(tmp_path, monkeypatch)
+    sent = []
+
+    def fake(req, timeout):
+        sent.append(req.get_header("Authorization"))
+        if len(sent) == 1:
+            if delete:
+                accounts.delete(accounts.openrouter_auth().account_id)
+            else:
+                accounts.activate("env-openrouter")
+        content = '{"word":"Apfel"}' if len(sent) == 1 else '{"word":"Affe"}'
+        return response({"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            result = await client.post("/api/suggest-word", json={"letter": "A"})
+            body = await result.json()
+            if delete:
+                assert result.status == 502 and "entfernt" in body["error"]
+            else:
+                assert result.status == 200 and body["word"] == "Affe"
+    asyncio.run(run())
+    assert sent == ["Bearer " + OR] * (1 if delete else 2)

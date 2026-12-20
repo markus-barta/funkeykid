@@ -81,7 +81,7 @@ def st(monkeypatch, tmp_path):
     calls = []
     plan = []          # per call: "ok", an HTTP status, or a function run before the outcome
 
-    def worker(job_id, text, voice_id, filename):
+    def worker(job_id, text, voice_id, filename, bound):
         calls.append({"job": job_id, "text": text, "file": filename, "voice": voice_id})
         if isinstance(voice_id, dict):          # like the real worker: the job says which voice made it (FUNK-87)
             server.gen_jobs[job_id]["voice"] = {k: voice_id.get(k) for k in ("voice_id", "voice_name", "model", "lang")}
@@ -187,7 +187,7 @@ def test_a_key_or_plan_error_stops_the_run_with_the_reason(st, code):
 
 
 def test_an_exhausted_quota_stops_the_run(st, monkeypatch):
-    def quota(job_id, text, voice_id, filename):
+    def quota(job_id, text, voice_id, filename, bound):
         st.calls.append(text)
         server._job_failed(job_id, "elevenlabs", http_error(400, b'{"detail":{"status":"quota_exceeded","message":"quota exceeded"}}'), "tts", "m", text)
         server._job_finished(job_id)

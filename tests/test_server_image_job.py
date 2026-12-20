@@ -269,7 +269,7 @@ def test_the_old_sound_routes_run_their_worker_through_the_net(server, world, mo
 
 def stored_voice_whose_log_fails(server, world, monkeypatch):
     """A voice that ElevenLabs made and funkeykid stored, after which the AI log cannot take a line."""
-    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile: b"ID3" + b"\0" * 2000)
+    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile, bound=None: b"ID3" + b"\0" * 2000)
     monkeypatch.setattr(server, "_store_generated_sound", lambda data, name: True)
     monkeypatch.setattr(server, "_voice_meta_record", lambda name, profile: None)
     monkeypatch.setattr(server, "_slot_entry", lambda *a: None)

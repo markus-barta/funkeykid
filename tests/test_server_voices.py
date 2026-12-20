@@ -131,7 +131,7 @@ def test_a_key_without_voices_read_says_so(env, monkeypatch):
 
 def test_a_voice_test_is_made_once_then_served_from_the_cache(env, monkeypatch):
     made = []
-    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile, timeout=30: made.append((text, dict(profile))) or b"y" * 2000)
+    monkeypatch.setattr(server, "_tts_bytes", lambda text, profile, timeout=30, bound=None: made.append((text, dict(profile))) or b"y" * 2000)
     r1 = body(asyncio.run(server.api_voice_test(Req({"lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
     r2 = body(asyncio.run(server.api_voice_test(Req({"lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
     assert r1["cached"] is False and r2["cached"] is True and r1["url"] == r2["url"] and len(made) == 1
@@ -181,7 +181,7 @@ def test_the_same_test_at_the_same_time_is_paid_once(env, monkeypatch):
     import time as _t
     made = []
 
-    def slow(text, profile, timeout=30):
+    def slow(text, profile, timeout=30, bound=None):
         made.append(1)
         _t.sleep(0.3)
         return b"z" * 2000

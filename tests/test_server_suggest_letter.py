@@ -38,7 +38,7 @@ def suggest(monkeypatch, letter, answers):
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound": t)
+    monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: t)
     asked, queue = [], list(answers)
 
     def fake(req, timeout=None):
@@ -81,7 +81,7 @@ def test_stored_exclusions_are_compared_normalized(monkeypatch, stored, answer):
     monkeypatch.setattr(server, "settings", {"sets": {}, "blacklist": {"Ö": [stored]}, "ai_prompts": {}})
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-a-key")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
-    monkeypatch.setattr(server, "_to_english", lambda t, w="sound": t)
+    monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: t)
     queue = [answer, "Öl"]
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Resp(json.dumps({"choices": [{"message": {"content": json.dumps({"word": queue.pop(0)})}}]}).encode()))
     d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": "Ö"}))).body)

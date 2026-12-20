@@ -16,18 +16,18 @@ def unit_costs(days, flash=False):
     for provider, kinds in ACTIONS.items():
         for kind in kinds:
             sample = 0
-            total = 0
+            total = Decimal(0)
             for day in days:
                 row = day.get(provider, {}).get(kind, {})
                 count = row.get("measured_n", 0)
                 if 0 < count <= row.get("n", 0) and "measured" in row:
                     sample += count
-                    total += row["measured"]
+                    total += Decimal(str(row["measured"]))
             unit = total / sample if sample >= 3 else 0
             basis = "ledger"
             if not unit or not math.isfinite(unit):
                 basis = "list"
-                unit = 3 if kind == "tts" and flash else PRICES[kind]
+                unit = Decimal(str(3 if kind == "tts" and flash else PRICES[kind]))
             items[kind] = dict(kind=kind, unit=unit, sample=sample, basis=basis)
     return items
 
@@ -91,6 +91,7 @@ def account(row, units):
     measured = a.pop("measured_usd")
     router = a["provider"] == "openrouter"
     a["identity"] = dict(data.get("identity", {}), management_key=a.pop("management_key"))
+    a["usage"] = data.get("usage", {})
     a["balance"] = data.get("balance", {})
     a["limit"] = data.get("limit", {"state": "unknown"})
     a["quota"] = data.get("quota", {})
@@ -185,8 +186,10 @@ def snapshot(store, items, voices):
     counts = {p: selected.get(p, {}).get("words", 0) for p in providers}
     n = _min(*counts.values())
     upper = any(a["upper"] for a in selected.values()) or None in counts.values()
-    bundle = dict(n=n, upper=upper, stale=any(a["stale"] for a in selected.values()), usd=units["word_usd"], credits=units["word_credits"], voices=voices,
+    bundle = dict(n=n, upper=upper, stale=any(a["stale"] for a in selected.values()), usd=float(units["word_usd"]), credits=float(units["word_credits"]), voices=voices,
                   limiting=next((p for p, count in counts.items() if count == n), None) if n is not None else None)
+    for item in items.values():
+        item["unit"] = float(item["unit"])
     return dict(rev=store.rev, boot_id=store.boot_id, vault=dict(state="locked" if store.locked else "ok", can_store=not store.locked),
                 import_pending=any(a["pending"] for group in providers.values() for a in group["accounts"]),
                 providers=providers, ready=ready, reach=dict(items=list(items.values()), bundle=bundle),

@@ -162,29 +162,38 @@ async def all_gets(client, app):
                         yield member.encode() + archive.read(member)
 
 
-@pytest.mark.parametrize("host", [False, True])
-def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts, host, tmp_path, monkeypatch, capsys, caplog):
+@pytest.mark.parametrize("echo", ["host", "account", "management", "master", "nonce", "ciphertext", "mgmt_nonce", "mgmt_ciphertext"])
+def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts, echo, tmp_path, monkeypatch, capsys, caplog):
     setup_data(tmp_path, monkeypatch)
-    if host:
+    opaque, management = "ab153def" * 4, "391dfe02" * 4
+    ident = accounts.add("openrouter", "Other", opaque, management)
+    if echo == "host":
         for provider in aiaccounts.HOST:
             accounts.activate("env-" + provider)
+    canary = {"account": opaque, "management": management, "master": MASTER,
+              "host": ENV["ELEVENLABS_API_KEY"], **accounts._find(ident)}[echo]
     limits = []
 
     def fake(req, timeout):
         if req.full_url.endswith("/key"):
             return response({"data": {"label": MASK, "usage": 3}})
         if req.full_url.endswith("/subscription"):
-            return response({"character_count": 5, "character_limit": 50})
+            return response({"character_count": 5, "character_limit": 50, "xi_api_key_preview": "sk_a ... xyz"})
         if "voices?" in req.full_url:
-            return response({"voices": []})
+            return response({"voices": [{"voice_id": "v", "name": "Lea", "xi_api_key_preview": "xi-a … xyz"}]})
         if "text-to-speech" in req.full_url:
             raise rejected(401)
         limit = json.loads(req.data)["max_tokens"]
         limits.append(limit)
         if len(limits) == 4:
             raise rejected(402)
-        content = '{"word":"Affe", "sound_description":"Rufen"}' if limit == 400 else MASK if len(limits) == 3 else "barking"
-        return response({"usage": {"cost": 0.001}, "choices": [{"message": {"content": content}}]})
+        content = "barking"
+        if limit == 400:
+            content = json.dumps({"word": "Affe", "sound_description": "Rufen", "label": MASK, "extra": {"secret": EL}})
+        elif len(limits) == 3:
+            content = "echo " + canary
+        return response({"usage": {"cost": 0.001, "label": MASK},
+                         "choices": [{"message": {"content": content, "label": MASK}}]})
 
     monkeypatch.setattr(urllib.request, "urlopen", fake)
     outputs = []
@@ -225,17 +234,34 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
     outputs.extend([s.encode() for s in (*capsys.readouterr(), caplog.text)])
     private = accounts.path.read_bytes()
     assert b"CANARY" not in private and MASTER.encode() not in private
-    forbidden = [b"CANARY", MASK.encode(), MASTER.encode()]
+    forbidden = [b"CANARY", MASK.encode(), MASTER.encode(), opaque.encode(), management.encode(),
+                 b"xi_api_key_preview", b"sk_a ... xyz", "xi-a … xyz".encode()]
     for row in json.loads(private)["accounts"]:
         forbidden.extend(v.encode() for k, v in row.items() if k.endswith(("ciphertext", "nonce", "fingerprint")))
     assert all(secret not in data for data in outputs for secret in forbidden)
 
 
-@pytest.mark.parametrize("preview", [MASK, "sk-or-v1-?*…q", "sk_abc...def", "xi-a…b", 'xi_api_key_preview="12...34"'])
-def test_preview_rejected_in_text_and_media(accounts, preview):
-    for content in (preview, b"\xff" + preview.encode()):
-        with pytest.raises(ValueError):
-            accounts.openrouter_auth().checked(content)
+def test_only_typed_voice_and_subscription_metadata_is_published(accounts, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(server, "_voice_list_cache", {})
+    nested = {"xi_api_key_preview": MASK, "key": EL}
+
+    def fake(req, timeout):
+        if req.full_url.endswith("/key"):
+            return response({"data": {"label": MASK, "usage": nested, "limit_reset": EL}})
+        if req.full_url.endswith("/subscription"):
+            return response({"tier": nested, "character_count": 3, "character_limit": 10, "extra": EL})
+        return response({"voices": [None, {"voice_id": nested}, {"voice_id": "v", "name": "Lea",
+                         "labels": {"accent": nested}, "rate": True, "description": nested, "extra": EL}]})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    status = json.loads(asyncio.run(server.api_integrations_status(None)).body)
+    voices = json.loads(asyncio.run(server.api_voice_list(SimpleNamespace(query={}))).body)
+    assert status["elevenlabs"]["tier"] == "unknown" and status["elevenlabs"]["characters_remaining"] == 7
+    assert status["openrouter"]["credits_total"] == 0 and status["openrouter"]["limit_reset"] is None
+    row, = voices["voices"]
+    assert row["name"] == "Lea" and row["rate"] is None and not row["accent"] and not row["description"]
+    assert not any(v in str((voices, status, server._voice_list_cache)) for v in (MASK, EL, "xi_api_key_preview"))
 
 
 @pytest.mark.parametrize("locked", [True, False])
@@ -482,10 +508,26 @@ def test_suggestion_rechecks_original_account_on_retry(accounts, tmp_path, monke
     assert sent == ["Bearer " + OR] * (1 if delete else 2)
 
 
-def test_ordinary_words_ending_in_xi_are_not_key_prefixes(accounts):
-    text = "Taxi-Fahrt, Taxi-Hupe"
-    assert accounts.openrouter_auth().checked(text) == text
-    assert not accounts.contains_secret(text)
+@pytest.mark.parametrize("text", ["Taxi-Hupe...", "Maxi-Cosi…", "Ein Taxi-Fahrer...", "Xi-Gong", "Taxi-Fahrt...",
+                                  "a little flag bearer carrying a red flag"])
+def test_childrens_words_survive_suggestion_and_log_restart(accounts, tmp_path, monkeypatch, text):
+    setup_data(tmp_path, monkeypatch)
+
+    def fake(req, timeout):
+        content = json.dumps({"word": "Affe", "sound_description": text}) if json.loads(req.data)["max_tokens"] == 400 else text
+        return response({"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            result = await client.post("/api/suggest-word", json={"letter": "A"})
+            assert result.status == 200 and (await result.json())["sound_description"] == text
+    asyncio.run(run())
+    server._ai_log_entry("translate", "m", text, text)
+    server._ai_log_flush(5)
+    server._ai_log_load()
+    assert server.ai_log[-1]["prompt"] == server.ai_log[-1]["response"] == text
 
 
 def test_deleted_queued_voice_prevents_translation(accounts, tmp_path, monkeypatch):

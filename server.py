@@ -5804,6 +5804,27 @@ def _or_cost(d):
         return None
 
 
+def _generation(response, *, image=False):
+    """Project a generation onto charge and requested output, even for an empty answer."""
+    data = json.load(response)
+    cost = _or_cost(data)
+    choices = data.get("choices") if isinstance(data, dict) else None
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return cost, None
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        return cost, None
+    if image:
+        images = message.get("images")
+        if not isinstance(images, list) or not images or not isinstance(images[0], dict):
+            return cost, None
+        image_url = images[0].get("image_url")
+        value = image_url.get("url") if isinstance(image_url, dict) else None
+    else:
+        value = message.get("content")
+    return cost, value if isinstance(value, str) else None
+
+
 def _el_units(resp, fallback):
     """ElevenLabs' own billing figure for a response (the `character-cost` header its SDK examples read; its
     unit is not documented), else the fallback estimate."""
@@ -6446,8 +6467,9 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
     if not isinstance(text, str) or not text.strip():
         return None, _Refused("leere Anweisung")
     key = (what, text.strip())
-    if key in _en_cache:
-        return _en_cache[key], None
+    cached = _en_cache.get(key)
+    if cached is not None and not ai_accounts.contains_secret(cached):
+        return cached, None
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     kind = "a sound effect (for a sound-effect generator)" if what == "sound" else "a picture (for an image generator)"
     prompt = (f"Rewrite this description of {kind} as short, concrete English. If it is already English, "
@@ -6460,10 +6482,9 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
         if not auth:
             return None, _Refused(_no_key("OpenRouter"))
         with auth.open(req, timeout=20, needs_voice=bound if needs_voice else None) as resp:
-            d = json.load(resp)
-        cost = _or_cost(d)
+            cost, content = _generation(resp)
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
-        out = auth.checked(d["choices"][0]["message"]["content"] or "").strip().strip('"').strip("„“").strip()
+        out = auth.checked(content or "").strip().strip('"').strip("„“").strip()
     except Exception as e:
         msg, _, failure = _provider_error("openrouter", e)
         _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure)
@@ -6577,13 +6598,11 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
         if not auth:
             raise _Refused(_no_key("OpenRouter"))
         with auth.open(req, timeout=90) as resp:
-            d = json.load(resp)
-        cost = _or_cost(d)
+            cost, url = _generation(resp, image=True)
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
-        images = d["choices"][0]["message"].get("images", [])
-        if not images:
+        if not url or "," not in url:
             raise _Refused("Keine Bilddaten erhalten")
-        b64 = images[0]["image_url"]["url"].split(",", 1)[1]
+        b64 = url.split(",", 1)[1]
         img_data = auth.checked(base64.b64decode(b64))
         # FUNK-73: staged first, then published exclusively (never over a file, never through a link)
         orig = _staging(filename.rpartition(".")[2] or "png")
@@ -6977,15 +6996,24 @@ def _eleven_get(path, auth, timeout=20):
 
 
 def _voice_row(v, shared):
-    labels = v.get("labels") or {}
-    rate = v.get("rate")
-    return {"voice_id": v.get("voice_id"), "name": (v.get("name") or "")[:80],
-            "description": (v.get("descriptive") or labels.get("descriptive") or v.get("description") or "")[:140],
-            "accent": v.get("accent") or labels.get("accent") or "", "locale": v.get("locale") or "",
-            "language": v.get("language") or labels.get("language") or "",
-            "gender": v.get("gender") or labels.get("gender") or "", "age": v.get("age") or labels.get("age") or "",
-            "preview_url": v.get("preview_url") or "", "category": v.get("category") or "",
-            "rate": rate if isinstance(rate, (int, float)) else None, "shared": shared}
+    """Keep only the typed picker fields. Never forward a nested provider object."""
+    if not isinstance(v, dict) or not isinstance(v.get("voice_id"), str) or not v["voice_id"]:
+        return None
+    labels = v.get("labels")
+    labels = labels if isinstance(labels, dict) else {}
+
+    def text(key, fallback=False):
+        value = v.get(key)
+        if fallback and not value:
+            value = labels.get(key)
+        return value if isinstance(value, str) else ""
+
+    return {"voice_id": text("voice_id"), "name": text("name")[:80],
+            "description": (text("descriptive", True) or text("description"))[:140],
+            "accent": text("accent", True), "locale": text("locale"),
+            "language": text("language", True), "gender": text("gender", True), "age": text("age", True),
+            "preview_url": text("preview_url"), "category": text("category"),
+            "rate": _num(v.get("rate")), "shared": shared}
 
 
 async def api_voice_list(request):
@@ -7014,13 +7042,16 @@ async def api_voice_list(request):
         return web.json_response(hit[1])
     try:
         d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path, auth)
-        auth.checked(json.dumps(d, ensure_ascii=False))
+        voices = d.get("voices")
+        if not isinstance(voices, list):
+            raise ValueError
+        rows = [row for v in voices if (row := _voice_row(v, source != "mine"))]
+        auth.check_fields(value for row in rows for value in row.values() if isinstance(value, str))
     except Exception as e:
         msg, code, kind = _provider_error("elevenlabs", e)
         if code in (401, 403) and kind == Failure.PERMISSION:
             msg = "Der ElevenLabs-Schlüssel darf keine Stimmen auflisten (Berechtigung „Voices: Read“ fehlt)."
         return web.json_response({"error": msg, "error_code": code}, status=502)
-    rows = [_voice_row(v, source != "mine") for v in (d.get("voices") or []) if v.get("voice_id")]
     if source == "mine":            # own voices first; premade ones are mostly American/British English
         rows.sort(key=lambda r: (r["category"] == "premade", r["name"]))
     payload = {"voices": rows, "source": source, "lang": lang}
@@ -7742,23 +7773,20 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             def ask(req=req):                                      # off the event loop: everything else goes on (FUNK-130)
                 auth = ai_accounts.openrouter_auth(bound)
                 with auth.open(req, timeout=15) as resp:
-                    return auth, json.load(resp)
-            auth, d = await asyncio.get_running_loop().run_in_executor(None, ask)
-            cost = _or_cost(d)
+                    return auth, _generation(resp)
+            auth, (cost, content) = await asyncio.get_running_loop().run_in_executor(None, ask)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
-            content = auth.checked(d["choices"][0]["message"]["content"])
-            json_match = re.search(r'\{[^}]+\}', content)
-            if not json_match:
+            if not content or "{" not in content:
                 _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost)
                 continue
 
-            suggestion = json.loads(json_match.group())
+            suggestion, _ = json.JSONDecoder().raw_decode(content, content.index("{"))
             suggestion = {k: suggestion[k] for k in ("word", "word_en", "sound_description", "image_description")
                           if isinstance(suggestion.get(k), str)}
-            auth.checked(json.dumps(suggestion, ensure_ascii=False))
             suggested_word = _suggested_word(suggestion.get("word", ""))      # FUNK-84: NFC, no article
             suggestion["word"] = suggested_word
+            auth.check_fields(suggestion.values())
 
             if suggested_word.lower() in excluded_norm:     # FUNK-84: stored words compared the same way
                 _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost)
@@ -7780,6 +7808,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                     en = await loop.run_in_executor(None, _to_english, suggestion[field], what, bound)
                     if en:
                         suggestion[field] = en
+            auth.check_fields(suggestion.values())  # account set may change during translation
             return web.json_response(suggestion)
 
         except Exception as e:

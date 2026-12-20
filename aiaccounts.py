@@ -224,10 +224,14 @@ class Auth:
                 self.state.denied(error.code)
             raise
 
-    def checked(self, content):
-        """Reject a credential echoed in a successful provider response before storing it."""
-        if sensitive(content, self.store.snapshot() + (self.key.encode(),)):
+    def check_fields(self, values):
+        """One snapshot covers every selected field, including the original request key."""
+        secrets = self.store.snapshot() + (self.key.encode(),)
+        if any(sensitive(value, secrets) for value in values):
             raise ValueError
+
+    def checked(self, content):
+        self.check_fields((content,))
         return content
 
     def tested(self, health, balance=None, code=None, view=None):

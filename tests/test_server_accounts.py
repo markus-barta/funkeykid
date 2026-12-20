@@ -201,7 +201,8 @@ def test_no_balance_confirmation_and_402(lab):
             lab.errors["completions"] = 402
             result = await send(path + "/test", {"op": "once"})
             assert not result["ok"] and result["steps"][-1]["failure"] == "payment"
-            assert result["snapshot"]["ready"]["translate"]["ok"] is False
+            assert result["snapshot"]["ready"]["translate"]["ok"] is True
+            assert result["snapshot"]["ready"]["translate"]["last_error"]["kind"] == "payment"
             assert result["snapshot"]["ready"]["image"]["ok"] is True
     asyncio.run(run())
 
@@ -236,8 +237,12 @@ def test_elevenlabs_voice_and_sound(lab, header):
     async def run():
         async with routes() as send:
             result = await send("/env-elevenlabs/test", {"op": "audio"})
-            assert result["ok"] and result["cost"]["amount"] == 10
-            assert result["cost"]["basis"] == ("provider" if header else "counter")
+            estimate = 13 if "flash" in server._voice_profile("de")["model"] else 16
+            assert result["ok"] and result["cost"]["amount"] == (10 if header else estimate)
+            assert result["cost"]["basis"] == ("provider" if header else "estimate")
+            assert server.ai_log[-1]["estimated"] is (not header)
+            assert server.ai_log[-1]["test_credits"] == result["cost"]["amount"]
+            assert [c[0] for c in lab.calls].count("subscription") == 1
     asyncio.run(run())
     assert lab.calls[1][2]["text"] == "Hallo." and lab.calls[2][2]["duration_seconds"] == .5
     assert not server._costs["days"]
@@ -253,7 +258,9 @@ def test_deleted_during_test_stops_before_sound(lab):
             assert await asyncio.to_thread(lab.pause[1].wait, 3)
             await send(path, method="DELETE")
             lab.pause[2].set()
-            assert (await task)["error_code"] == "account_gone"
+            conflict = await task
+            assert conflict["error_code"] == "account_gone" and conflict["receipt"]["cost"]["amount"] == 3
+            assert (await send(path + "/receipts/audio", method="GET"))["receipt"] == conflict["receipt"]
             await send(path + "/restore")
             await send(path + "/test", {"op": "audio"}, status=409)
             assert [c[0] for c in lab.calls].count("tts") == 1
@@ -265,9 +272,9 @@ def test_deleted_during_test_stops_before_sound(lab):
 def test_ledger_sample_and_word_limit(lab, balance, images):
     lab.balance = balance
     server._costs["days"][server._cost_day()] = {
-        "openrouter": {"image": dict(n=21, usd=2.886448), "suggest": dict(n=3, usd=.005709),
-                       "translate": dict(n=28, usd=.001206)},
-        "elevenlabs": {"tts": dict(n=125, units=356), "sfx": dict(n=22, units=968, units_n=22)}}
+        "openrouter": {"image": dict(n=21, usd=2.886448, measured_n=21, measured=2.886448), "suggest": dict(n=3, usd=.005709, measured_n=3, measured=.005709),
+                       "translate": dict(n=28, usd=.001206, measured_n=28, measured=.001206)},
+        "elevenlabs": {"tts": dict(n=125, units=356, units_n=125, measured_n=125, measured=356), "sfx": dict(n=22, units=968, units_n=22, measured_n=22, measured=968)}}
     lab.used = 900
     async def run():
         async with routes() as send:
@@ -275,6 +282,8 @@ def test_ledger_sample_and_word_limit(lab, balance, images):
             snap = await send("/env-elevenlabs/refresh")
             assert snap["ready"]["image"]["reach"] == images
             assert snap["reach"]["items"][0]["sample"] == 21
+            speech = snap["reach"]["items"][3]
+            assert (speech["basis"], speech["sample"], speech["unit"]) == ("ledger", 125, 356 / 125)
             assert snap["reach"]["bundle"]["n"] == (1 if balance == 1.138 else min(images, 2))
     asyncio.run(run())
 
@@ -286,7 +295,8 @@ def test_voice_plan_denial_still_checks_sound_and_charges_only_sound(lab):
             result = await send("/env-elevenlabs/test", {"op": "partial"})
             assert not result["ok"] and result["cost"]["amount"] == 7
             a = account(result["snapshot"], "elevenlabs")
-            assert a["ready"]["tts"]["ok"] is False and a["ready"]["sfx"]["ok"] is True
+            assert a["ready"]["tts"]["ok"] is None and a["ready"]["sfx"]["ok"] is None
+            assert a["ready"]["tts"]["last_error"]["kind"] == "payment"
             assert a["quota"]["remaining"] == 990 and a["stale"]
             assert server.ai_log[-1]["account_id"] == a["id"]
     asyncio.run(run())
@@ -299,7 +309,7 @@ def test_paid_cost_can_cross_picture_threshold(lab):
             result = await send("/env-openrouter/test", {"op": "last"})
             assert result["ok"]
             snap = result["snapshot"]
-            assert snap["ready"]["image"]["ok"] is None and snap["ready"]["suggest"]["ok"] is True
+            assert snap["ready"]["image"]["ok"] is None and snap["ready"]["suggest"]["ok"] is None
             assert snap["reach"]["items"][0]["basis"] == "list"
             assert snap["reach"]["items"][0]["sample"] == 0
             assert server.ai_log[-1]["account_id"] == "env-openrouter"
@@ -323,13 +333,13 @@ def test_slow_save_cannot_win_over_two_switches(lab):
     asyncio.run(run())
 
 
-def test_legacy_log_fallback_and_set_voice_count(lab):
+def test_legacy_log_ignored_and_set_voice_count(lab):
     server.ai_log.append(dict(action="image", cost_usd=.23))
     server.settings.update(active_set="s", sets={"s": {"track_order": [
         {"kind": "DE", "enabled": True}, {"kind": "EN", "enabled": True}]}})
     snap = server._account_snapshot()
     item = snap["reach"]["items"][0]
-    assert (item["basis"], item["unit"], item["sample"]) == ("log", .23, 1)
+    assert (item["basis"], item["unit"], item["sample"]) == ("list", .134, 0)
     assert snap["reach"]["bundle"]["voices"] == 2
     assert snap["reach"]["bundle"]["credits"] == 92
 
@@ -492,15 +502,14 @@ def test_scoped_structured_401_and_failed_free_check(lab, reason):
         async with routes() as send:
             result = await send("/env-elevenlabs/test", dict(op="specific"))
             ready = result["snapshot"]["ready"]
-            assert ready["tts"]["ok"] is False
-            if reason == "missing_permissions":
-                assert ready["sfx"]["ok"] is True and result["steps"][-1]["state"] == "ok"
-            else:
-                assert ready["sfx"]["ok"] is False and result["steps"][-1]["state"] == "skip"
+            assert ready["tts"]["last_error"]["at"]
+            expected = {"invalid_api_key": False, "quota_exceeded": True, "missing_permissions": None}[reason]
+            assert ready["tts"]["ok"] is ready["sfx"]["ok"] is expected
+            assert result["steps"][-1]["state"] == ("ok" if reason == "missing_permissions" else "skip")
             lab.errors["subscription"] = "offline"
             server.ai_accounts.states["env-elevenlabs"].refreshed -= 15
             failed = await send("/env-elevenlabs/refresh")
-            assert failed["ready"]["tts"]["ok"] is False
+            assert failed["ready"]["tts"]["ok"] is (False if reason == "invalid_api_key" else None)
     asyncio.run(run())
 
 
@@ -517,24 +526,30 @@ def test_scoped_ordinary_image_and_voice_refusals(lab, code, status):
             with pytest.raises(aiaccounts.ProviderError), auth.open(req, timeout=1, action="image"):
                 pass
             ready = (await send(method="GET"))["ready"]
-            assert [ready[k]["ok"] for k in ("image", "suggest", "translate")] == [False, True, True]
+            assert [ready[k]["ok"] for k in ("image", "suggest", "translate")] == [True, True, True]
+            assert "1 USD" in ready["image"]["last_error"]["text"]
             lab.errors.clear()
-            with auth.open(req, timeout=1, action="image") as resp:
-                resp.read()
-            assert (await send(method="GET"))["ready"]["image"]["ok"] is True
+            lab.balance = 50
+            auth.state.refreshed -= 15
+            refreshed = await send("/env-openrouter/refresh")
+            assert refreshed["ready"]["image"]["ok"] is True
+            assert refreshed["ready"]["image"]["last_error"]["kind"] == "payment"
             lab.errors["tts"] = code
             lab.status["tts"] = status
             old = server._voice_profile("de")
             with pytest.raises(aiaccounts.ProviderError):
                 server._tts_bytes("Hallo", old)
             ready = (await send(method="GET"))["ready"]
-            assert ready["tts"]["ok"] is False and ready["sfx"]["ok"] is True
+            assert ready["tts"]["ok"] is True and ready["sfx"]["ok"] is True
+            assert ready["tts"]["last_error"] and ready["sfx"]["last_error"] is None
             server.settings["voice_languages"] = {"de": {"voice_id": "new-voice"}}
             assert (await send(method="GET"))["ready"]["tts"]["ok"] is True
             lab.errors.clear()
             server._tts_bytes("Hallo", old)
             server.settings.clear()
-            assert (await send(method="GET"))["ready"]["tts"]["ok"] is True
+            final = account(await send(method="GET"), "elevenlabs")
+            assert "speech" not in final and final["ready"]["tts"]["ok"] is None
+            assert final["ready"]["tts"]["last_error"] is None
     asyncio.run(run())
 
 
@@ -580,18 +595,19 @@ def test_partial_charges_and_stale(lab):
 def test_sample_window_unknown_charges_and_ceiling(lab):
     lab.limit = {"limit": .05}
     lab.used = 999
-    server._costs["days"]["2000-01-01"] = {"openrouter": {"image": dict(n=1, usd=1000)}}
-    server._cost_record("openrouter", "image", usd=.2)
+    for _ in range(3):
+        server._cost_record("openrouter", "image", usd=.2)
+        server._cost_record("elevenlabs", "tts", units=6)
     server._cost_record("openrouter", "image")
     server._cost_record("elevenlabs", "tts", units=55, estimated=True)
-    server._cost_record("elevenlabs", "tts", units=6)
+    server._costs["days"]["2000-01-01"] = {"openrouter": {"image": dict(n=1, measured_n=1, measured=1000)}}
     async def run():
         async with routes() as send:
             await send("/env-openrouter/refresh")
             snap = await send("/env-elevenlabs/refresh")
             image, _, _, voice, sound = snap["reach"]["items"]
-            assert (image["unit"], image["sample"], image["n"]) == (.2, 1, 0)
-            assert (voice["unit"], voice["sample"], voice["n"]) == (6, 1, 0)
+            assert (image["unit"], image["sample"], image["n"]) == (pytest.approx(.2), 3, 0)
+            assert (voice["unit"], voice["sample"], voice["n"]) == (6, 3, 0)
             assert sound["unit"] == 80
             for k in ("tts", "image", "sfx"):
                 assert snap["ready"][k]["ok"] is None
@@ -689,18 +705,176 @@ def test_threshold_and_missing_limit_with_remaining(lab):
     asyncio.run(run())
 
 
-def test_private_label_match_requires_corroboration(lab):
+@pytest.mark.parametrize("context", [True, False])
+def test_private_label_and_creator_are_never_identity(lab, context):
     lab.identity.pop("hash")
     lab.identity["creator_user_id"] = "CANARY-private-id"
     lab.keys = [dict(lab.identity)]
+    if not context:
+        lab.keys[0].pop("organization_id")
+        lab.keys[0]["workspace_id"] = "different"
     async def run():
         async with routes() as send:
-            snap = await send(data=add(mgmt_key=MGMT), status=201)
-            assert account(snap)["balance"]["usd"] == 12.6
-            lab.keys[0]["organization_id"] = "different"
-            lab.calls.clear()
-            path = "/" + snap["created"]
-            result = await send(path + "/test", dict(op="org-changed"))
-            assert result["ok"] and account(result["snapshot"])["balance"]["usd"] is None
-            assert [c[0] for c in lab.calls] == ["key", "keys", "completions"]
+            original = server.ai_accounts.path.read_bytes()
+            error = await send(data=add(mgmt_key=MGMT), status=422)
+            assert "Guthaben unbekannt" in error["error"]
+            assert server.ai_accounts.path.read_bytes() == original
+            assert "credits" not in [c[0] for c in lab.calls]
+    asyncio.run(run())
+
+
+def test_rotated_credential_detaches_receipt_and_read_only_lookup(lab):
+    lab.pause = ("tts", threading.Event(), threading.Event())
+
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(provider="elevenlabs", key=EL), status=201)
+            path = "/" + saved["created"]
+            task = asyncio.create_task(send(path + "/test", {"op": "rotate"}, status=409))
+            assert await asyncio.to_thread(lab.pause[1].wait, 3)
+            await send(path + "/key", dict(op="replace", key=EL+"b"), "PUT")
+            lab.pause[2].set()
+            receipt = (await task)["receipt"]
+            assert receipt["cost"]["amount"] == 3 and receipt["receipt_id"]
+            assert "sound-generation" not in [c[0] for c in lab.calls]
+            before = len(lab.calls)
+            assert (await send(path + "/receipts/rotate", method="GET"))["receipt"] == receipt
+            assert (await send(path + "/test", {"op": "rotate"}, status=409))["receipt"] == receipt
+            for missing in (path + "/receipts/absent", "/env-elevenlabs/receipts/rotate"):
+                assert (await send(missing, method="GET", status=404))["error_code"] == "not_found"
+            assert account(await send(method="GET"), "elevenlabs")["test"] is None
+            assert len(lab.calls) == before
+    asyncio.run(run())
+
+
+def test_failed_measurement_then_paid_success_after_replenishment(lab):
+    lab.used = 1000
+
+    async def run():
+        async with routes() as send:
+            first = await send("/env-elevenlabs/refresh")
+            assert first["ready"]["tts"]["ok"] is False
+            state = server.ai_accounts.states["env-elevenlabs"]
+            state.measured_at -= 60
+            lab.used = 20
+            lab.errors["subscription"] = 401
+            lab.status["subscription"] = "missing_permissions"
+            result = await send("/env-elevenlabs/test", dict(op="replenished"))
+            a = account(result["snapshot"], "elevenlabs")
+            assert a["stale"] and a["attempted_at"] > a["measured_at"]
+            assert all(d["ok"] is None for d in a["ready"].values())
+            lab.errors.clear()
+            state.refreshed -= 15
+            fresh = await send("/env-elevenlabs/refresh")
+            assert fresh["ready"]["tts"]["ok"] is fresh["ready"]["sfx"]["ok"] is True
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("recovery", ["paid", "free"])
+def test_invalid_key_survives_malformed_200_until_validated(lab, monkeypatch, recovery):
+    lab.errors["completions"] = 401
+
+    async def run():
+        async with routes() as send:
+            result = await send("/env-openrouter/test", dict(op="invalid"))
+            a = account(result["snapshot"])
+            assert a["invalid"] and "Host" in a["health"]["text"]
+            lab.errors.clear()
+            with monkeypatch.context() as patch:
+                patch.setattr(lab, "open", lambda req: io.BytesIO(b'{"choices": []}'))
+                assert server._to_english_ex("kaputte Antwort")[1]
+            a = account(await send(method="GET"))
+            assert a["invalid"] and a["stale"] and a["ready"]["translate"]["ok"] is False
+            assert a["ready"]["translate"]["last_error"]["kind"] == "invalid_response"
+            if recovery == "free":
+                server.ai_accounts.states["env-openrouter"].refreshed -= 15
+                await send("/env-openrouter/refresh")
+            else:
+                assert server._to_english_ex("ganze Antwort") == ("ok", None)
+            assert not account(await send(method="GET"))["invalid"]
+    asyncio.run(run())
+
+
+def test_failed_balance_read_keeps_fresh_minimum_and_unknown_spendable(lab):
+    lab.balance = .8
+
+    async def run():
+        async with routes() as send:
+            await send("/env-openrouter/refresh")
+            lab.errors["credits"] = 403
+            server.ai_accounts.states["env-openrouter"].refreshed -= 15
+            a = account(await send("/env-openrouter/refresh"))
+            assert a["ready"]["image"]["ok"] is False
+            assert a["ready"]["translate"]["ok"] is None
+            lab.errors["completions"] = 401
+            a = account((await send("/env-openrouter/test", dict(op="bad")))["snapshot"])
+            assert a["invalid"] and a["upper"] and a["spendable_usd"] is None
+            assert a["ceiling_usd"] == 3 and a["balance"]["usd"] is None
+            assert all(d["upper"] for d in a["ready"].values())
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_concurrent_usage_never_enters_estimated_receipt(lab, partial):
+    lab.header = False
+    lab.pause = ("tts", threading.Event(), threading.Event())
+    if partial:
+        lab.errors["sound-generation"] = "offline"
+
+    async def run():
+        async with routes() as send:
+            paid = asyncio.create_task(send("/env-elevenlabs/test", dict(op="concurrent")))
+            assert await asyncio.to_thread(lab.pause[1].wait, 3)
+            lab.used += 123
+            lab.pause[2].set()
+            result = await paid
+            voice = 3 if "flash" in server._voice_profile("de")["model"] else 6
+            expected = voice + (0 if partial else 10)
+            assert result["steps"][1]["estimate"] == voice
+            assert result["cost"] == dict(unit="Credits", basis="estimate", amount=expected)
+            assert server.ai_log[-1]["estimated"] and server.ai_log[-1]["test_credits"] == expected
+            assert [c[0] for c in lab.calls].count("subscription") == 1
+    asyncio.run(run())
+
+
+def test_legacy_rows_never_count_towards_three_measured_samples(lab):
+    server._costs["days"][server._cost_day()] = {
+        "openrouter": {"image": dict(n=2, usd=.14)},
+        "elevenlabs": {"tts": dict(n=50, units_n=50, units=550)}}
+
+    async def run():
+        async with routes() as send:
+            for n in range(4):
+                if n:
+                    server._cost_record("openrouter", "image", usd=.14)
+                    server._cost_record("elevenlabs", "tts", units=7)
+                items = (await send(method="GET"))["reach"]["items"]
+                for item, price in ((items[0], .14), (items[3], 7)):
+                    assert item["basis"] == ("list" if n < 3 else "ledger")
+                    assert item["sample"] == n
+                    if n == 3:
+                        assert item["unit"] == pytest.approx(price)
+    asyncio.run(run())
+
+
+def test_job_and_log_keep_enqueue_name_after_rename(lab, monkeypatch):
+    queued = []
+    monkeypatch.setattr(server, "_job_start", lambda *args: queued.append(args) or True)
+    lab.errors["tts"] = 403
+
+    async def run():
+        async with routes() as send, TestClient(TestServer(server.create_app())) as client:
+            path = "/env-elevenlabs"
+            await send(path, {"name": "Vorher"}, "PATCH")
+            response = await client.post("/api/generate/tts", json={"text": "Hallo"})
+            assert response.status == 200
+            await send(path, {"name": "Nachher"}, "PATCH")
+            job_id, worker, *args = queued[0]
+            await asyncio.to_thread(worker, job_id, *args)
+            jobs = await (await client.get("/api/jobs")).json()
+            job = next(j for j in jobs if j["id"] == job_id)
+            assert len(server.ai_log) >= 2
+            for row in [job, *server.ai_log]:
+                assert row["account_id"] == path[1:] and row["account_name"] == "Vorher"
+            assert_clean(json.dumps([job, *server.ai_log]))
     asyncio.run(run())

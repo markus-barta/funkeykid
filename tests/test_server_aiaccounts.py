@@ -143,7 +143,7 @@ def setup_data(folder, monkeypatch):
 
 
 async def all_gets(client, app, blocked=()):
-    parts = dict(set_id="s", letter="A", digit="1", profile_id="acme-bk03", name="de", version=server.VERSION,
+    parts = dict(account_id="env-openrouter", op="absent", set_id="s", letter="A", digit="1", profile_id="acme-bk03", name="de", version=server.VERSION,
                  filename="a.png", kind="images", size=160, path="images-original/a.png")
     for route in app.router.routes():
         if route.method != "GET":
@@ -159,7 +159,9 @@ async def all_gets(client, app, blocked=()):
             path = "/api/voices/test-audio/test.mp3"
         async with client.get(path) as result:
             body = await result.read()
-            if path in blocked:
+            if "/receipts/" in path:
+                assert result.status == 404 and json.loads(body)["error_code"] == "not_found"
+            elif path in blocked:
                 assert result.status == 500 and json.loads(body) == {"error": server._PROTECTED}
             else:
                 assert result.status == 200, (path, result.status)

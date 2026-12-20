@@ -5695,7 +5695,8 @@ def _ai_log_clean(e, secrets=None):
                 and not secrets.contains(ident)):
             out["account_id"] = ident
         if out["action"] == "test" and _cost_num(e.get("test_credits")) is not None:
-            out.update(test_credits=e["test_credits"], estimated=e.get("estimated") is True)
+            out.update(test_credits=e["test_credits"], estimated=e.get("estimated") is True,
+                       minimum=e.get("minimum") is True)
         if chars is not None:
             out["chars"] = int(chars)
         return out
@@ -5987,7 +5988,7 @@ def _costs_prune_locked(today):
         del _costs["days"][day]
 
 
-def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=None, ts=None):
+def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=None, ts=None, estimated=False):
     """Count one paid call. Never raises and never touches the disk here (the writer thread saves).
     units: ElevenLabs billing units (characters, Flash models at half: its documented price)."""
     global _costs_rev
@@ -6000,6 +6001,11 @@ def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=Non
             a["n"] += 1
             if _cost_num(usd) is not None:
                 a["usd"] = round(a.get("usd", 0.0) + float(usd), 6)
+            elif provider == "openrouter":
+                a["usd_missing"] = a.get("usd_missing", 0) + 1
+            if estimated and units is not None:
+                a["estimated_n"] = a.get("estimated_n", 0) + 1
+                a["estimated_units"] = a.get("estimated_units", 0) + units
             if _cost_num(chars) is not None:
                 a["chars"] = a.get("chars", 0) + int(chars)
             if _cost_num(units) is not None:
@@ -6069,10 +6075,10 @@ def _costs_load(path=None):
                 if isinstance(n, bool) or not isinstance(n, int) or n < 0:
                     continue
                 rec = {"n": n}
-                for k in ("usd", "chars", "units", "units_n", "seconds"):
+                for k in ("usd", "chars", "units", "units_n", "seconds", "usd_missing", "estimated_units", "estimated_n"):
                     x = _cost_num(v.get(k))
                     if x is not None:
-                        rec[k] = int(x) if k in ("chars", "units_n") else float(x)
+                        rec[k] = int(x) if k in ("chars", "units_n", "estimated_n", "usd_missing") else float(x)
                 days.setdefault(day, {}).setdefault(prov, {})[act] = rec
     # FUNK-97: when counting began. Kept from the file; else the earliest recorded day (a FUNK-52 file had no
     # start); else now, the first start of this version. Saved at once, so a restart never moves it forward.
@@ -6229,7 +6235,8 @@ def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_u
                "response": response_text or "", "status": status, "error_kind": error_kind, "cost_usd": cost_usd, "chars": chars}
         raw["account_id"] = account_id
         if test_cost and test_cost["unit"] == "Credits":
-            raw.update(test_credits=test_cost["amount"], estimated=test_cost["basis"] == "estimate")
+            raw.update(test_credits=test_cost["amount"], estimated=test_cost["basis"] == "estimate",
+                       minimum=test_cost["basis"] == "minimum")
         with _settings_write_lock:
             entry = _ai_log_clean(raw, _log_snapshot())
             if entry is None:
@@ -6609,7 +6616,7 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
         auth = ai_accounts.openrouter_auth(bound)
         if not auth:
             return None, _Refused(_no_key("OpenRouter"))
-        with auth.open(req, timeout=20, prerequisites=bound if needs_voice else None) as resp:
+        with auth.open(req, timeout=20, prerequisites=bound if needs_voice else None, action="translate") as resp:
             cost, content = _generation(resp)
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
         if content is None:
@@ -6668,7 +6675,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
         auth = ai_accounts.elevenlabs_auth(bound)
         if not auth:
             raise _Refused(_no_key("ElevenLabs"))
-        with auth.open(req, timeout=30, prerequisites=bound, limit=aiaccounts.AUDIO_LIMIT) as resp:
+        with auth.open(req, timeout=30, prerequisites=bound, limit=aiaccounts.AUDIO_LIMIT, action="sfx") as resp:
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
             audio_data = auth.audio(resp)
@@ -6731,7 +6738,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
         auth = ai_accounts.openrouter_auth(bound)
         if not auth:
             raise _Refused(_no_key("OpenRouter"))
-        with auth.open(req, timeout=90, limit=aiaccounts.IMAGE_LIMIT) as resp:
+        with auth.open(req, timeout=90, limit=aiaccounts.IMAGE_LIMIT, action="image") as resp:
             cost, url = _generation(resp, image=True)
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
         if not url or "," not in url:
@@ -6855,11 +6862,13 @@ def _tts_bytes(text, profile, timeout=30, *, bound=None):
     auth = ai_accounts.elevenlabs_auth(bound)
     if not auth:
         raise _Refused(_no_key("ElevenLabs"))
-    with auth.open(req, timeout=timeout, limit=aiaccounts.AUDIO_LIMIT) as resp:
+    with auth.open(req, timeout=timeout, limit=aiaccounts.AUDIO_LIMIT, action="tts", voice=profile["voice_id"]) as resp:
         # FUNK-52: billed by characters once the answer starts (counted before the body, which may break off);
         # ElevenLabs' own figure if it sends one, else Flash models at half price (documented)
         est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)
-        _cost_record("elevenlabs", "tts", chars=len(text), units=_el_units(resp, est))
+        charged = _el_units(resp, None)
+        _cost_record("elevenlabs", "tts", chars=len(text), units=est if charged is None else charged,
+                     estimated=charged is None)
         audio = auth.audio(resp)
     return audio
 
@@ -7193,7 +7202,7 @@ async def api_voice_list(request):
             params["search"] = q["search"][:60]
         import urllib.parse
         path = "/v1/shared-voices?" + urllib.parse.urlencode(params)
-    cache_key = (auth.account_id, path)
+    cache_key = (auth.account_id, auth.state.generation, path)
     hit = _voice_list_cache.get(cache_key)
     if hit and time.time() - hit[0] < VOICE_LIST_TTL:
         return _voice_response(hit[1], auth)
@@ -7213,6 +7222,9 @@ async def api_voice_list(request):
     payload = {"voices": rows, "source": source, "lang": lang}
     response = _voice_response(payload, auth)
     with ai_accounts.provider_commit(*(v for row in rows for v in row.values() if isinstance(v, str))):
+        if (ai_accounts.states.get(auth.account_id) is not auth.state
+                or ai_accounts.bind()["elevenlabs"] != auth.account_id):
+            return web.json_response({"error": "Das Konto hat sich geändert. Bitte lade die Stimmen neu."}, status=409)
         _voice_list_cache[cache_key] = (time.time(), payload)
     return response
 
@@ -7930,7 +7942,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             )
             def ask(req=req):                                      # off the event loop: everything else goes on (FUNK-130)
                 auth = ai_accounts.openrouter_auth(bound)
-                with auth.open(req, timeout=15) as resp:
+                with auth.open(req, timeout=15, action="suggest") as resp:
                     return auth, _generation(resp)
             auth, (cost, content) = await asyncio.get_running_loop().run_in_executor(None, ask)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
@@ -7992,18 +8004,23 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
 # outside it on worker threads, using a single bound credential per check.
 def _account_snapshot():
     with ai_accounts.transaction():
-        voices = sum(1 for t in _get_active_track_order() if t["enabled"] and t["kind"] != "FX")
+        tracks = _get_active_track_order()
+        enabled = tuple(t["kind"].lower() for t in tracks if t["enabled"] and t["kind"] != "FX")
+        languages = {k: _voice_profile(k)["voice_id"] for k in {"de", *enabled}}
+        month = _cost_day()[:7]
+        months = {month, _month_before(month)}
         flash = "flash" in _voice_profile("de")["model"]
         with _ai_log_lock:
-            history = list(ai_log)
+            history = [e for e in ai_log if _cost_day(e.get("timestamp"))[:7] in months]
         with _costs_lock:
-            items = aireach.unit_costs(_costs["days"].values(), history, flash)
+            days = [d for date, d in _costs["days"].items() if date[:7] in months]
+            items = aireach.unit_costs(days, history, flash)
         # Keep the pre-projection costs separate from reach fields.
-        signature = (voices, tuple((v["unit"], v["sample"], v["basis"]) for v in items.values()))
+        signature = (enabled, languages, tuple((v["unit"], v["sample"], v["basis"]) for v in items.values()))
         if ai_accounts.reach_signature is not None and ai_accounts.reach_signature != signature:
             ai_accounts.changed()
         ai_accounts.reach_signature = signature
-        return aireach.snapshot(ai_accounts, items, voices)
+        return aireach.snapshot(ai_accounts, items, languages, enabled)
 
 
 def _or_metadata(auth, path):
@@ -8025,6 +8042,40 @@ def _subscription(auth):
     return dict(identity=dict(tier=tier if tier in tiers else None),
                 quota=dict(used=used, limit=limit, remaining=max(0, limit - used),
                            resets_at=reset if type(reset) is int and 0 < reset < 10**11 else None))
+
+
+def _management_matches(management, key):
+    """Match only inside this check. Never copy list rows into state or errors."""
+    import urllib.request
+    offset = matches = 0
+    # Prefer the stable provider ID where present. The current-key endpoint
+    # also has a variant with only a masked label and creator ID.
+    primary = next((k for k in ("hash", "id") if isinstance(key.get(k), str) and key[k]), None)
+    if not primary and not (key.get("label") and (key.get("creator_user_id") or key.get("organization_id"))):
+        return False
+    for _ in range(10):
+        path = "keys" + (f"?offset={offset}" if offset else "")
+        with management.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=5) as response:
+            rows = _provider_object(json.load(response)).get("data")
+        if not isinstance(rows, list):
+            return False
+        for row in rows:
+            if not isinstance(row, dict) or row.get("disabled"):
+                continue
+            if any(key.get(k) and row.get(k) and row[k] != key[k]
+                   for k in ("creator_user_id", "organization_id", "workspace_id")):
+                continue
+            if primary:
+                if row.get(primary) == key[primary]:
+                    return True
+            elif (isinstance(key["label"], str) and row.get("label") == key["label"]
+                  and any(isinstance(key.get(k), str) and key[k] and key[k] == row.get(k)
+                          for k in ("creator_user_id", "organization_id"))):
+                matches += 1
+        if not rows or len(rows) < 100:
+            return matches == 1
+        offset += len(rows)
+    return False
 
 
 def _free_check(auth, management, steps, details):
@@ -8052,21 +8103,29 @@ def _free_check(auth, management, steps, details):
                    remaining=0 if key.get("limit") == 0 else key.get("limit_remaining"),
                    reset=view["limit_reset"], budget=remaining))
     steps.append(dict(label="API-Schlüssel", state="ok", free=True))
+    warning = "Guthaben unbekannt. Für dieses Konto braucht OpenRouter einen Verwaltungsschlüssel."
     try:
-        data = _or_metadata(management or auth, "credits")
-    except aiaccounts.ProviderError as exc:
-        if exc.code != 403 or management:
-            raise
-        details["balance"] = dict(state="unknown", usd=None)
-        steps.append(dict(label="Guthaben unbekannt", state="warn", free=True,
-                          note="Für dieses Konto braucht OpenRouter einen Verwaltungsschlüssel."))
-        return
-    _validate_openrouter_accounting(data)
-    purchased, used = data.get("total_credits"), data.get("total_usage")
-    if purchased is None or used is None:
-        raise ValueError
-    details["balance"] = dict(state="ok", usd=max(0, round(purchased - used, 10)), purchased=purchased, used=used)
-    steps.append(dict(label="Kontoguthaben", state="ok", free=True))
+        if management and not _management_matches(management, key):
+            warning = "Guthaben unbekannt. Der API-Schlüssel lässt sich diesem Verwaltungsschlüssel nicht eindeutig zuordnen."
+        else:
+            data = _or_metadata(management or auth, "credits")
+            _validate_openrouter_accounting(data)
+            purchased, used = data.get("total_credits"), data.get("total_usage")
+            if purchased is None or used is None:
+                raise ValueError
+            details["balance"] = dict(state="ok", usd=max(0, round(purchased - used, 10)), purchased=purchased, used=used)
+            steps.append(dict(label="Kontoguthaben", state="ok", free=True))
+            return
+    except Exception as exc:
+        if isinstance(exc, aiaccounts.ProviderError) and exc.code in (401, 403):
+            if management:
+                warning = "Guthaben unbekannt. Verwaltungsschlüssel abgelaufen – ersetzen oder entfernen."
+        else:
+            warning = "Guthaben unbekannt. Der Kontostand konnte nicht abgerufen werden."
+    if management and management.role == "candidate":
+        raise aiaccounts.AccountRefusal(422, "management", warning)
+    details["balance"] = dict(state="unknown", usd=None, warning=warning)
+    steps.append(dict(label="Guthaben unbekannt", state="warn", free=True, note=warning))
 
 
 def _mini_call(auth, kind, profile, step):
@@ -8075,7 +8134,7 @@ def _mini_call(auth, kind, profile, step):
         body = {"model": TRANSLATE_MODEL, "max_tokens": 16,
                 "messages": [{"role": "user", "content": "Antworte nur mit: ok"}]}
         req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=json.dumps(body).encode())
-        with auth.open(req, timeout=20) as response:
+        with auth.open(req, timeout=20, action="translate") as response:
             cost, content = _generation(response)
             step["amount"] = cost
             if not content or not content.strip():
@@ -8087,7 +8146,7 @@ def _mini_call(auth, kind, profile, step):
     else:
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
                                      data=json.dumps(dict(text="A soft pop", duration_seconds=.5)).encode())
-    with auth.open(req, timeout=30, limit=aiaccounts.AUDIO_LIMIT) as response:
+    with auth.open(req, timeout=30, limit=aiaccounts.AUDIO_LIMIT, action=kind, voice=profile["voice_id"] if kind == "tts" else None) as response:
         units = _el_units(response, None)
         step["amount"] = units if units is not None and units < 10**12 else None
         auth.audio(response)  # validate and discard, never play or store
@@ -8098,7 +8157,12 @@ def _paid_check(auth, details, steps):
     profile = _voice_profile("de")
     calls = [("chat", "Kurze Textantwort")] if router else [("tts", "Deutsche Stimme · Hallo."), ("sfx", "Geräusch · 0,5 s")]
     charges = []
+    skip = "error" in details
     for kind, label in calls:
+        if skip:
+            steps.append(dict(kind=kind, label=label, state="skip", note="Übersprungen"))
+            continue
+        sse_broadcast("ai_test_step", {"id": auth.account_id, "step": kind})
         step = dict(kind=kind, label=label, state="ok")
         steps.append(step)
         try:
@@ -8106,18 +8170,9 @@ def _paid_check(auth, details, steps):
         except Exception as exc:
             message, code, failure = _provider_error(auth.provider, exc)
             step.update(state="fail", note=message, failure=failure)
-            if not router and code in (402, 403) and failure != Failure.QUOTA:
-                details.setdefault("failures", {})[kind] = message
-            else:
-                details.update(error=message, code=code)
-            if failure == Failure.QUOTA:
-                details["denied"] = 402
+            skip = failure not in (Failure.PERMISSION, Failure.PAYMENT) and code != 404
         if "amount" in step:
             charges.append(step)
-        # A plan can exclude the German voice but still allow sound effects.
-        # A bad key, outage, deletion or exhausted quota stops both.
-        if step["state"] == "fail" and kind not in details.get("failures", {}):
-            break
     amount = sum(s["amount"] or 0 for s in charges)
     basis = "provider"
     if any(s["amount"] is None for s in charges):
@@ -8137,33 +8192,26 @@ def _paid_check(auth, details, steps):
                 basis = "estimate"
                 estimates = {"tts": 3 if "flash" in profile["model"] else 6, "sfx": 10}
                 amount += sum(estimates[s["kind"]] for s in charges if s["amount"] is None)
-    if "amount" not in steps[-1] and steps[-1].get("failure") in (Failure.NETWORK, Failure.INVALID_RESPONSE):
-        amount, basis = None, "unknown"
-    # The free counters precede these charges. In particular a tiny text
-    # payment can take the balance below the minimum for a picture.
-    if basis == "provider" and amount:
-        if router:
-            balance, limit = details["balance"], details["limit"]
-            if balance.get("usd") is not None:
-                balance["used"] += amount
-                balance["usd"] = max(0, balance["usd"] - amount)
-            for field in ("remaining", "budget"):
-                if limit.get(field) is not None:
-                    limit[field] = max(0, limit[field] - amount)
-        else:
-            quota = details["quota"]
-            quota["used"] += amount
-            quota["remaining"] = max(0, quota["remaining"] - amount)
+    if any("amount" not in step and step.get("failure") in (Failure.NETWORK, Failure.INVALID_RESPONSE)
+           and step.get("kind") for step in steps):
+        known = sum(s["amount"] or 0 for s in charges)
+        amount, basis = (known, "minimum") if known else (None, "unknown")
     return dict(amount=amount, unit="USD" if router else "Credits", basis=basis)
 
 
-def _check_account(ident, paid, rev):
+def _check_account(ident, paid, rev, *, activating=None, generation=None):
     with ai_accounts.transaction(rev):
-        pair = ai_accounts.begin_check(ident, paid)
-    if not pair:
-        return None
+        if generation is not None:
+            current = ai_accounts.states.get(ident)
+            if not current or current.generation != generation or not current.stale:
+                return
+        pair = ai_accounts.begin_check(ident, paid, force=activating is not None or generation is not None)
+        if not pair:
+            return _account_snapshot()
     auth, management = pair
     steps, details, result = [], {}, None
+    if paid:
+        sse_broadcast("ai_test_step", {"id": ident, "step": "check"})
     try:
         _free_check(auth, management, steps, details)
     except Exception as exc:
@@ -8171,10 +8219,11 @@ def _check_account(ident, paid, rev):
         if isinstance(exc, aiaccounts.AccountRefusal):
             message, code, failure = exc.args[0], 401, Failure.KEY_INVALID
         details.update(error=message, code=code)
+        if failure in (Failure.KEY_INVALID, Failure.QUOTA):
+            details["refusal"] = failure
         steps.append(dict(label="Kontoguthaben" if steps else "Konto prüfen", state="fail", note=message, failure=failure))
     if paid:
-        cost = (dict(amount=0, unit="USD" if auth.provider == "openrouter" else "Credits", basis="provider")
-                if "error" in details else _paid_check(auth, details, steps))
+        cost = _paid_check(auth, details, steps)
         failure = next((s["failure"] for s in steps if s["state"] == "fail"), None)
         ok = failure is None
         result = dict(ok=ok, steps=steps, cost=cost, at=int(time.time()))
@@ -8182,7 +8231,7 @@ def _check_account(ident, paid, rev):
                       "ok" if ok else "error", cost_usd=cost["amount"] if cost["unit"] == "USD" else None,
                       error_kind=failure, test_cost=cost, account_id=ident)
     details["at"] = int(time.time())
-    with ai_accounts.transaction():
+    with ai_accounts.transaction(rev if activating is not None else None):
         try:
             ai_accounts.finish_check(auth, details, result)
         except aiaccounts.AccountUnavailable:
@@ -8191,13 +8240,21 @@ def _check_account(ident, paid, rev):
                 # deletion or rotation prevents publishing it on the card.
                 return {"gone": True}
             raise
-    return result
+        if activating is not None:
+            if auth.measurement != auth.state.measurement:
+                raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
+            return _activate_checked(ident, activating)
+        snapshot = _account_snapshot()
+        return dict(result, snapshot=snapshot) if paid else snapshot
 
 
 def _save_checked_account(ident, body):
     with ai_accounts.transaction(body.get("rev"), write=True):
         rev = ai_accounts.rev
         auth, management = ai_accounts.candidate(ident, body)
+        if ident and "mgmt_key" in body and body["mgmt_key"] is None:
+            ai_accounts.save_candidate(ident, body, None)
+            return _account_snapshot()
     details = {}
     try:
         _free_check(auth, management, [], details)
@@ -8215,31 +8272,84 @@ def _save_checked_account(ident, body):
             raise aiaccounts.AccountRefusal(409, "needs_confirm", "Der Schlüssel stimmt, aber das Konto kann gerade nichts bezahlen.")
     with ai_accounts.transaction(rev, write=True):
         saved = ai_accounts.save_candidate(ident, body, details)
-        return dict(created=saved) if not ident else {}
+        return dict(_account_snapshot(), created=saved) if not ident else _account_snapshot()
+
+
+def _activate_checked(ident, body):
+    """The check, selection, audit and returned snapshot share one transaction."""
+    for group in _account_snapshot()["providers"].values():
+        for a in group["accounts"]:
+            if a["id"] != ident:
+                continue
+            if not a["available"]:
+                raise aiaccounts.AccountUnavailable
+            if group["active"] != ident:
+                if a["health"]["tone"] == "err" and body.get("confirm_unready") is not True:
+                    raise aiaccounts.AccountRefusal(409, "needs_confirm", a["health"]["text"])
+                ai_accounts.activate(ident)
+            return dict(_account_snapshot(), was=group["active"])
+    raise KeyError
 
 
 def _change_account(action, ident, body):
     if action in ("add", "replace"):
         return _save_checked_account(ident, body)
     if action in ("refresh", "test"):
-        return _check_account(ident, action == "test", body.get("rev")) or {}
-    with ai_accounts.transaction(body.get("rev"), write=True):
-        if action == "activate":
-            snapshot = _account_snapshot()
-            for group in snapshot["providers"].values():
-                for a in group["accounts"]:
-                    if a["id"] != ident:
-                        continue
-                    if not a["available"]:
-                        raise aiaccounts.AccountUnavailable
-                    if group["active"] != ident:
-                        if a["health"]["tone"] == "err" and body.get("confirm_unready") is not True:
-                            raise aiaccounts.AccountRefusal(409, "needs_confirm", a["health"]["text"])
-                        ai_accounts.activate(ident)
-                    return {"was": group["active"]}
-            raise KeyError
-        ai_accounts.edit(action, ident, body)
-        return {}
+        return _check_account(ident, action == "test", body["rev"])
+    with ai_accounts.transaction(body["rev"], write=True):
+        if action != "activate":
+            ai_accounts.edit(action, ident, body)
+            return _account_snapshot()
+        state = ai_accounts.states.get(ident)
+        if state and state.details and not state.details.get("error") and not state.stale:
+            return _activate_checked(ident, body)
+    return _check_account(ident, False, body["rev"], activating=body)
+
+
+_RECHECK_DELAY = 5
+_RECHECK_INTERVAL = 30
+
+
+async def _recheck_balances(app):
+    """Debounce per account, with no pending callbacks surviving app shutdown."""
+    loop = asyncio.get_running_loop()
+    store = ai_accounts
+    store.boot_id = uuid.uuid4().hex
+    timers, last = {}, {}
+    running = set()
+
+    async def refresh(ident, generation):
+        try:
+            await asyncio.to_thread(_check_account, ident, False, None, generation=generation)
+        except (aiaccounts.AccountUnavailable, KeyError, PermissionError):
+            pass  # removed while waiting
+
+    def fire(ident, generation):
+        timers.pop(ident, None)
+        last[ident] = loop.time()
+        task = asyncio.create_task(refresh(ident, generation))
+        running.add(task)
+        task.add_done_callback(running.discard)
+
+    def schedule(ident, generation):
+        if store.on_paid is not enqueue:
+            return
+        if ident in timers:
+            timers.pop(ident).cancel()
+        deadline = max(loop.time() + _RECHECK_DELAY, last.get(ident, -_RECHECK_INTERVAL) + _RECHECK_INTERVAL)
+        timers[ident] = loop.call_at(deadline, fire, ident, generation)
+
+    def enqueue(ident, generation):
+        loop.call_soon_threadsafe(schedule, ident, generation)
+
+    store.on_paid = enqueue
+    yield
+    if store.on_paid is enqueue:
+        store.on_paid = None
+    for handle in timers.values():
+        handle.cancel()
+    if running:
+        await asyncio.gather(*running, return_exceptions=True)
 
 
 _ACCOUNT_OPS = web.AppKey("ai_account_operations", dict)
@@ -8248,15 +8358,20 @@ _ACCOUNT_OPS = web.AppKey("ai_account_operations", dict)
 async def api_accounts(request, action):
     ident = request.match_info.get("account_id")
     try:
-        extra = {}
-        if action != "read":
+        if action == "read":
+            payload = await asyncio.to_thread(_account_snapshot)
+        else:
             body = await _json_object(request) if request.can_read_body else {}
+            if type(body.get("rev")) is not int:
+                raise _BadRequest("missing revision")
             op = body.get("op")
             if action in ("test", "add", "replace") and not (isinstance(op, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", op)):
                 raise _BadRequest("missing operation id")
             if action == "test":
-                # One task per operation, including concurrent retries and a
-                # disconnected first page. Cache only the small public receipt.
+                if body.get("boot_id") != ai_accounts.boot_id:
+                    raise aiaccounts.AccountRefusal(409, "boot", "Der Server wurde neu gestartet. Bitte prüfe den Stand.")
+                # Retries in this boot share the original transaction even
+                # after a disconnect. Never redispatch an uncertain result.
                 ops = request.app[_ACCOUNT_OPS]
                 if op in ops and ops[op][0] != ident:
                     raise aiaccounts.AccountRefusal(409, "op", "Dieser Test gehört zu einem anderen Konto.")
@@ -8264,16 +8379,15 @@ async def api_accounts(request, action):
                     task = asyncio.create_task(asyncio.to_thread(_change_account, action, ident, body))
                     ops[op] = (ident, task)
                     def settled(done):
-                        if done.cancelled() or done.exception() is not None:
+                        if not done.cancelled() and isinstance(done.exception(), (aiaccounts.AccountRefusal, KeyError)):
+                            # Rejected before dispatch. No payment is possible.
                             ops.pop(op, None)
                     task.add_done_callback(settled)
-                extra = await asyncio.shield(ops[op][1])
-                if extra.get("gone"):
+                payload = await asyncio.shield(ops[op][1])
+                if payload.get("gone"):
                     raise aiaccounts.AccountUnavailable
             else:
-                extra = await asyncio.to_thread(_change_account, action, ident, body)
-        snapshot = await asyncio.to_thread(_account_snapshot)
-        payload = dict(extra, snapshot=snapshot) if action == "test" else dict(snapshot, **extra)
+                payload = await asyncio.to_thread(_change_account, action, ident, body)
         status = 201 if action == "add" else 200
     except aiaccounts.AccountRefusal as exc:
         status, payload = exc.status, dict(error=exc.args[0], error_code=exc.code)
@@ -8292,6 +8406,7 @@ async def api_accounts(request, action):
 
 def _account_routes(app):
     app[_ACCOUNT_OPS] = {}
+    app.cleanup_ctx.append(_recheck_balances)
     ai_accounts.on_change = lambda rev: sse_broadcast("ai_accounts", {"rev": rev})
     for method, suffix, action in (
         ("GET", "", "read"), ("POST", "", "add"), ("POST", "/names", "names"),

@@ -281,6 +281,7 @@ class State:
 
 
 class Failure(StrEnum):
+    VOICE = "voice"
     QUOTA = "quota"
     PAYMENT = "payment"
     ACCOUNT_GONE = "account_gone"
@@ -297,6 +298,7 @@ HTTP_KIND = {400: Failure.VALIDATION, 401: Failure.KEY_INVALID, 402: Failure.PAY
               403: Failure.PERMISSION, 422: Failure.VALIDATION, 429: Failure.RATE_LIMIT}
 _PROVIDER_KIND = {
     "quota_exceeded": Failure.QUOTA, "insufficient_quota": Failure.QUOTA, "quota_exhausted": Failure.QUOTA,
+    "voice_not_found": Failure.VOICE, "voice_not_allowed": Failure.VOICE, "voice_access_denied": Failure.VOICE,
     "missing_permissions": Failure.PERMISSION, "voices_read": Failure.PERMISSION,
     "invalid_api_key": Failure.KEY_INVALID, "rate_limit_exceeded": Failure.RATE_LIMIT,
 }
@@ -619,12 +621,12 @@ class Accounts:
             if self.states.get(auth.account_id) is not state:
                 return
             failures = state.failures
-            if error:
+            if error is not None:
                 if error.code in (401, 402):
                     state.denied(error.code)  # legacy integrations status
                 if error.kind in (Failure.QUOTA, Failure.KEY_INVALID):
                     scope = "account"
-                elif action == "tts" and (error.kind == Failure.PAYMENT or error.code == 404):
+                elif action == "tts" and (error.kind in (Failure.PAYMENT, Failure.VOICE) or error.code == 404):
                     scope = ("tts", voice)
                 elif error.kind in (Failure.PERMISSION, Failure.PAYMENT):
                     scope = action
@@ -633,6 +635,8 @@ class Accounts:
                 failures[scope] = error.kind
             else:
                 if not uncertain:
+                    if state.details.get("refusal"):
+                        state.details = {k: v for k, v in state.details.items() if k not in ("refusal", "error", "code")}
                     for scope in ("account", action, (action, voice)):
                         failures.pop(scope, None)
                 state.stale = True
@@ -740,10 +744,18 @@ class Accounts:
         self._publish(doc, decrypted, stored)
 
     def _publish(self, doc, decrypted, stored):
-        self._doc, self._decrypted, self._stored = doc, decrypted, stored
         last = doc["audit"][-1]
-        if last["event"] == "delete":
-            self.states.pop(last["id"], None)
+        ident = last["id"]
+        # Also invalidate on directory fsync errors after a successful rename.
+        if last["event"] == "delete" or (last["event"] == "replace" and
+                                          self._decrypted.get(ident) != decrypted.get(ident)):
+            self.states.pop(ident, None)
+        elif last["event"] == "replace":
+            state = self.states.setdefault(ident, State())
+            state.measurement += 1
+            state.details = dict(state.details, balance={"state": "unknown", "usd": None})
+            state.refreshed = float("-inf")
+        self._doc, self._decrypted, self._stored = doc, decrypted, stored
         self.snapshot()
         self.changed()
 
@@ -1136,16 +1148,11 @@ class Accounts:
             self._save(accounts, self._doc["active"], "replace", ident)
         if "key" in body:
             self.states[ident] = State(details=details, refreshed=time.monotonic())
-        else:
+        elif details is not None:
             # Management edits invalidate measurements, never inference receipts.
-            state = self.states.setdefault(ident, State())
-            state.measurement += 1
-            if details is None:
-                state.details = dict(state.details, balance={"state": "unknown", "usd": None})
-                state.refreshed = float("-inf")
-            else:
-                state.details, state.refreshed = details, time.monotonic()
-                state.stale = False
+            state = self.states[ident]
+            state.details, state.refreshed = details, time.monotonic()
+            state.stale = False
         return ident
 
     def begin_check(self, ident, paid, *, force=False):

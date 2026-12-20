@@ -26,6 +26,7 @@ import unicodedata
 import uuid
 import weakref
 from collections import deque
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -5633,6 +5634,7 @@ def _get_suggest_prompt():
 
 
 _LOG_ERROR = {
+    Failure.VOICE: "Diese Stimme ist für das Konto nicht verfügbar.",
     Failure.QUOTA: "Das Kontingent ist aufgebraucht.",
     Failure.PAYMENT: "Das Guthaben oder das Abo reicht nicht aus.",
     Failure.ACCOUNT_GONE: "Das gewählte Konto wurde während der Arbeit entfernt oder ist nicht mehr verfügbar.",
@@ -6262,7 +6264,9 @@ _PROVIDER_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
 def _http_message(provider, code, kind=None):
     name = _PROVIDER_NAMES[provider]
     kind = kind or aiaccounts.HTTP_KIND.get(code)
-    if kind == Failure.QUOTA and provider == "elevenlabs":
+    if kind == Failure.VOICE:
+        msg = _LOG_ERROR[kind]
+    elif kind == Failure.QUOTA and provider == "elevenlabs":
         msg = "Das ElevenLabs-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand."
     elif kind == Failure.QUOTA:
         msg = "Das OpenRouter-Guthaben reicht nicht. Lade es auf openrouter.ai auf."
@@ -8011,7 +8015,8 @@ def _account_snapshot():
         months = {month, _month_before(month)}
         flash = "flash" in _voice_profile("de")["model"]
         with _ai_log_lock:
-            history = [e for e in ai_log if _cost_day(e.get("timestamp"))[:7] in months]
+            history = [e for e in ai_log if 0 <= e.get("timestamp", 0) <= 253402300799
+                       and _cost_day(e.get("timestamp"))[:7] in months]
         with _costs_lock:
             days = [d for date, d in _costs["days"].items() if date[:7] in months]
             items = aireach.unit_costs(days, history, flash)
@@ -8113,7 +8118,8 @@ def _free_check(auth, management, steps, details):
             purchased, used = data.get("total_credits"), data.get("total_usage")
             if purchased is None or used is None:
                 raise ValueError
-            details["balance"] = dict(state="ok", usd=max(0, round(purchased - used, 10)), purchased=purchased, used=used)
+            details["balance"] = dict(state="ok", usd=max(0, float(Decimal(str(purchased)) - Decimal(str(used)))),
+                                      purchased=purchased, used=used)
             steps.append(dict(label="Kontoguthaben", state="ok", free=True))
             return
     except Exception as exc:
@@ -8157,7 +8163,7 @@ def _paid_check(auth, details, steps):
     profile = _voice_profile("de")
     calls = [("chat", "Kurze Textantwort")] if router else [("tts", "Deutsche Stimme · Hallo."), ("sfx", "Geräusch · 0,5 s")]
     charges = []
-    skip = "error" in details
+    skip = "error" in details and steps[-1].get("failure") != Failure.PERMISSION
     for kind, label in calls:
         if skip:
             steps.append(dict(kind=kind, label=label, state="skip", note="Übersprungen"))
@@ -8170,7 +8176,7 @@ def _paid_check(auth, details, steps):
         except Exception as exc:
             message, code, failure = _provider_error(auth.provider, exc)
             step.update(state="fail", note=message, failure=failure)
-            skip = failure not in (Failure.PERMISSION, Failure.PAYMENT) and code != 404
+            skip = failure not in (Failure.PERMISSION, Failure.PAYMENT, Failure.VOICE) and code != 404
         if "amount" in step:
             charges.append(step)
     amount = sum(s["amount"] or 0 for s in charges)
@@ -8179,8 +8185,8 @@ def _paid_check(auth, details, steps):
         if router:
             amount, basis = None, "unknown"
         else:
-            before = details["quota"]["used"]
             try:
+                before = details["quota"]["used"]
                 after = _subscription(auth)
                 delta = after["quota"]["used"] - before
             except Exception:
@@ -8262,6 +8268,8 @@ def _save_checked_account(ident, body):
         raise
     except Exception as exc:
         message, code, _ = _provider_error(auth.provider, exc)
+        if management:
+            message = "Guthaben unbekannt. " + message
         if code in (400, 401, 403, 422):
             raise aiaccounts.AccountRefusal(422, "key_rejected", message) from None
         raise aiaccounts.AccountRefusal(502, "provider", message) from None
@@ -8301,7 +8309,7 @@ def _change_account(action, ident, body):
             ai_accounts.edit(action, ident, body)
             return _account_snapshot()
         state = ai_accounts.states.get(ident)
-        if state and state.details and not state.details.get("error") and not state.stale:
+        if state and state.details.get("at") and not state.details.get("error") and not state.stale:
             return _activate_checked(ident, body)
     return _check_account(ident, False, body["rev"], activating=body)
 
@@ -8375,9 +8383,11 @@ async def api_accounts(request, action):
                 ops = request.app[_ACCOUNT_OPS]
                 if op in ops and ops[op][0] != ident:
                     raise aiaccounts.AccountRefusal(409, "op", "Dieser Test gehört zu einem anderen Konto.")
+                if op in ops and body["rev"] not in (ops[op][2], ai_accounts.rev):
+                    raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
                 if op not in ops:
                     task = asyncio.create_task(asyncio.to_thread(_change_account, action, ident, body))
-                    ops[op] = (ident, task)
+                    ops[op] = (ident, task, body["rev"])
                     def settled(done):
                         if not done.cancelled() and isinstance(done.exception(), (aiaccounts.AccountRefusal, KeyError)):
                             # Rejected before dispatch. No payment is possible.

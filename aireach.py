@@ -72,6 +72,8 @@ def _refusal(failure):
         return "key_rejected", "Der Anbieter hat den Schlüssel abgelehnt. Bitte ersetze ihn."
     if failure == "quota":
         return "empty", "Das Kontingent ist aufgebraucht."
+    if failure == "voice":
+        return "voice", "Diese Stimme ist für das Konto nicht verfügbar."
     if failure == "permission":
         return "permission", "Dem Schlüssel fehlt die Berechtigung dafür."
     if failure:
@@ -142,8 +144,9 @@ def account(row, units, languages, enabled):
         state, text, tone = blocked["why"], issue[1] if issue else blocked["text"], "err"
         if router or ready["sfx"]["ok"] is False:
             words = 0
-    elif unknown:
-        state, text, tone = "unknown", unknown, "idle"
+    elif unknown or any(d["ok"] is None for d in ready.values()):
+        note = unknown or next(d["text"] for d in ready.values() if d["ok"] is None)
+        state, text, tone = "unknown", note, "idle"
     elif low:
         state, text, tone = "low", "Das Guthaben wird knapp." if router else "Die Credits werden knapp.", "warn"
     else:

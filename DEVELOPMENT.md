@@ -1037,7 +1037,7 @@ is for whoever wrote the request. The page never compares with a sentence: what 
 | GET | `/api/files/usage` | What uses each sound and picture: letter entries, digits, key maps (FUNK-78) |
 | GET/PUT | `/api/blacklist/{letter}` | Get blacklisted words / reject (`add`) or allow (`remove`) one |
 | GET | `/api/jobs` | List generation jobs |
-| GET/POST | `/api/ai-accounts` | Read the cached snapshot or check and store a new account. Writes accept the snapshot revision. Add, replace and test require an operation ID. |
+| GET/POST | `/api/ai-accounts` | Read the cached snapshot or check and store a new account. All account writes require the snapshot revision. Add, replace and test require an operation ID. Tests also require the boot ID from the snapshot. |
 | POST | `/api/ai-accounts/names` | Name imported host accounts once |
 | PATCH/DELETE | `/api/ai-accounts/{id}` | Rename or move an inactive vault account to the seven-day trash |
 | PUT | `/api/ai-accounts/{id}/key` | Replace the API key or set or remove the management key |

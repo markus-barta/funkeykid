@@ -504,7 +504,8 @@ def test_scoped_structured_401_and_failed_free_check(lab, reason):
     asyncio.run(run())
 
 
-def test_scoped_ordinary_image_and_voice_refusals(lab):
+@pytest.mark.parametrize("code,status", [(402, None), (403, "voice_access_denied"), (404, "voice_not_found")])
+def test_scoped_ordinary_image_and_voice_refusals(lab, code, status):
     import urllib.request
     async def run():
         async with routes() as send:
@@ -521,7 +522,8 @@ def test_scoped_ordinary_image_and_voice_refusals(lab):
             with auth.open(req, timeout=1, action="image") as resp:
                 resp.read()
             assert (await send(method="GET"))["ready"]["image"]["ok"] is True
-            lab.errors["tts"] = 402
+            lab.errors["tts"] = code
+            lab.status["tts"] = status
             old = server._voice_profile("de")
             with pytest.raises(aiaccounts.ProviderError):
                 server._tts_bytes("Hallo", old)
@@ -623,4 +625,82 @@ def test_voice_cache_replacement_discards_inflight(lab, monkeypatch):
             assert (await late).status == 409
             c = await (await client.get(url)).json()
             assert a["voices"] != c["voices"] and len(set(calls)) == 3
+    asyncio.run(run())
+
+
+def test_management_edit_during_paid_receipt_preserves_generation(lab):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(), status=201)
+            path = "/" + saved["created"]
+            lab.pause = ("completions", threading.Event(), threading.Event())
+            paid = asyncio.create_task(send(path + "/test", dict(op="original")))
+            assert await asyncio.to_thread(lab.pause[1].wait, 3)
+            await send(path + "/key", dict(mgmt_key=MGMT, op="edit"), "PUT")
+            lab.pause[2].set()
+            receipt = await paid
+            a = account(receipt["snapshot"])
+            assert a["identity"]["management_key"] and a["test"]["cost"]["amount"] == .000023
+            await send(path + "/test", dict(op="new"), status=429)
+            assert [c[0] for c in lab.calls].count("completions") == 1
+    asyncio.run(run())
+
+
+def test_activation_rechecks_rev_after_free_probe(lab):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(), status=201)
+            path = "/" + saved["created"]
+            await send(path, method="DELETE")
+            await send(path + "/restore")
+            lab.pause = ("credits", threading.Event(), threading.Event())
+            switch = asyncio.create_task(send(path + "/activate", status=409))
+            assert await asyncio.to_thread(lab.pause[1].wait, 3)
+            await send(path, {"name": "Inzwischen geändert"}, "PATCH")
+            lab.pause[2].set()
+            assert (await switch)["error_code"] == "stale"
+            assert (await send(method="GET"))["providers"]["openrouter"]["active"] == "env-openrouter"
+    asyncio.run(run())
+
+
+def test_subscription_permission_does_not_forbid_paid_endpoints(lab):
+    lab.errors["subscription"] = 401
+    lab.status["subscription"] = "missing_permissions"
+    async def run():
+        async with routes() as send:
+            result = await send("/env-elevenlabs/test", dict(op="only-audio"))
+            assert [step["state"] for step in result["steps"]] == ["fail", "ok", "ok"]
+            assert result["cost"]["amount"] == 10
+            assert result["snapshot"]["ready"]["tts"]["ok"] is None
+            assert [data["step"] for event, data in lab.events if event == "ai_test_step"] == ["check", "tts", "sfx"]
+    asyncio.run(run())
+
+
+def test_threshold_and_missing_limit_with_remaining(lab):
+    lab.balance = .99999999999
+    lab.limit = {"limit_remaining": 2}
+    async def run():
+        async with routes() as send:
+            snap = await send("/env-openrouter/refresh")
+            a = account(snap)
+            assert a["limit"]["state"] == "unknown" and a["limit"]["remaining"] == 2
+            assert a["balance"]["usd"] < 1 and a["ready"]["image"]["ok"] is False
+            assert a["ready"]["suggest"]["ok"] is True
+    asyncio.run(run())
+
+
+def test_private_label_match_requires_corroboration(lab):
+    lab.identity.pop("hash")
+    lab.identity["creator_user_id"] = "CANARY-private-id"
+    lab.keys = [dict(lab.identity)]
+    async def run():
+        async with routes() as send:
+            snap = await send(data=add(mgmt_key=MGMT), status=201)
+            assert account(snap)["balance"]["usd"] == 12.6
+            lab.keys[0]["organization_id"] = "different"
+            lab.calls.clear()
+            path = "/" + snap["created"]
+            result = await send(path + "/test", dict(op="org-changed"))
+            assert result["ok"] and account(result["snapshot"])["balance"]["usd"] is None
+            assert [c[0] for c in lab.calls] == ["key", "keys", "completions"]
     asyncio.run(run())

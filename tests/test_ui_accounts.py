@@ -211,3 +211,29 @@ def test_account_reach_reloads_when_local_order_queue_settles(component):
     await Promise.all([vm._saveTrackOrder(),vm._saveTrackOrder()]);
     assert.equal(loads,1);
     """)
+
+
+def test_paid_audition_rechecks_queue_and_never_replays_conflict(component):
+    component("""
+    const voice={voice_id:'old',name:'Lea'}, sent=[];
+    vm.vp={source:'mine',code:'de',seq:0,voices:[voice],binding:vm.vpBinding()};
+    vm.vlangs.languages=[{code:'de',model:'eleven_v4'}];
+    let dispatch, reconciled=0;
+    vm._voiceSerial=job=>new Promise(resolve=>dispatch=()=>resolve(job()));
+    vm._call=async(url,o)=>{
+      sent.push(o.json);
+      return {ok:false,d:{error_code:'voice_binding'},error:'Anderes Konto'};
+    };
+    vm.vpReconcile=async()=>{reconciled++};
+    vm.showToast=()=>{};
+    const first=vm.voiceTest('de',voice);
+    vm.vp.voices=[];
+    dispatch(); await first;
+    assert.equal(sent.length,0);
+    vm.vp.voices=[voice];
+    const second=vm.voiceTest('de',voice);
+    dispatch(); await second;
+    assert.deepEqual(sent,[{lang:'de',model:'eleven_v4',voice_id:'old',voice_name:'Lea',...vm.vpExpected()}]);
+    assert.equal(reconciled,1);
+    assert.equal(vm.vtestBusy('de:old'),false);
+    """)

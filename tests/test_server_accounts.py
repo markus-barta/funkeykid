@@ -83,13 +83,13 @@ def lab(tmp_path, monkeypatch):
 
 
 @asynccontextmanager
-async def routes():
+async def routes(origin=None):
     async with TestClient(TestServer(server.create_app())) as client:
         async def send(path="", data=None, method="POST", status=200, *, raw=False):
             if not raw and method != "GET":
                 snap = await send(method="GET")
                 data = {"rev": snap["rev"], "boot_id": snap["boot_id"], **(data or {})}
-            async with client.request(method, BASE + path, json=data) as response:
+            async with client.request(method, BASE + path, json=data, headers={"X-FK-Client": origin} if origin else {}) as response:
                 payload = await response.text()
                 assert response.status == status, (path, response.status, payload)
                 assert response.headers["Cache-Control"] == "no-store"
@@ -113,8 +113,10 @@ def account(snapshot, provider="openrouter", i=-1):
 
 
 def test_lifecycle_canaries_and_revisions(lab, capsys, caplog):
+    page = "ac1234567890"
+
     async def run():
-        async with routes() as send:
+        async with routes(page) as send:
             initial = await send(method="GET")
             assert initial["import_pending"] and not lab.calls
             names = dict(names={"env-openrouter": "Firma", "env-elevenlabs": "Stimmen"})
@@ -123,6 +125,7 @@ def test_lifecycle_canaries_and_revisions(lab, capsys, caplog):
             saved = await send(data=add(mgmt_key=MGMT), status=201)
             ident = saved["created"]
             path = "/" + ident
+            assert MGMT.encode() not in server.ai_accounts.path.read_bytes()
             assert lab.calls[1][1]["Authorization"] == "Bearer " + MGMT
             assert account(saved)["spendable_usd"] == 3
             assert account(saved)["balance"]["usd"] == 12.6
@@ -155,13 +158,21 @@ def test_lifecycle_canaries_and_revisions(lab, capsys, caplog):
     asyncio.run(run())
     server._ai_log_flush(5)
     assert any(event == "ai_accounts" for event, _ in lab.events)
-    assert_clean(json.dumps(lab.events) + str(capsys.readouterr()) + caplog.text + open(server.AI_LOG_PATH).read())
+    captured = capsys.readouterr()
+    assert_clean(json.dumps(lab.events) + str(captured) + caplog.text + open(server.AI_LOG_PATH).read())
     store = server.ai_accounts
     for secret in (OR, MGMT, EL, MASTER, MASK, *HOST.values()):
         assert secret not in store.path.read_text()
     store.load()
     assert not store.locked and not server._account_snapshot()["import_pending"]
-    assert store.switches()[0]["old"] == "Familie"
+    assert store.switches()[0]["old"] == "Familie" and store.switches()[0]["origin"] == page
+    assert [line for line in captured.out.splitlines() if line.startswith("[ai-accounts]")] == [
+        "[ai-accounts] Firma → Familie", "[ai-accounts] Familie → Firma"]
+    audit = {row["event"]: row for row in store._doc["audit"]}
+    assert set(audit["names"]["names"]) == {"Firma", "Stimmen"}
+    assert audit["rename"]["old_name"] == audit["add"]["name"] == "Privat"
+    assert all(audit[k]["name"] == "Familie" for k in ("rename", "delete", "restore", "replace"))
+    assert all(row.get("origin") == page for kind, row in lab.events if kind in ("ai_accounts", "ai_test_step"))
 
 
 @pytest.mark.parametrize("error,status,kind", [(401, 422, "key_rejected"), (403, 422, "key_rejected"),
@@ -222,8 +233,11 @@ def test_limits_unknown_balance_and_op_replay(lab, limit, state):
             assert first["ok"] and first["cost"]["amount"] == .000023
             a = account(first["snapshot"])
             assert a["limit"]["state"] == state and a["balance"]["usd"] is None
-            if limit.get("limit_remaining"):
-                assert a["ready"]["image"]["upper"] and a["ready"]["image"]["ok"] is None
+            assert a["upper"] and a["spendable_usd"] is None
+            assert all(d["upper"] and d["ok"] is None for d in a["ready"].values())
+            ceiling = limit.get("limit_remaining", limit.get("limit"))
+            assert a["ceiling_usd"] == ceiling
+            assert a["ready"]["image"]["reach"] == (None if ceiling is None else int(ceiling / .134))
             await send("/env-openrouter/test", {"op": "two"}, status=429)
     asyncio.run(run())
     assert [c[0] for c in lab.calls] == ["key", "credits", "completions"]
@@ -423,8 +437,11 @@ def test_required_rev_boot_and_restart_replay(lab):
             receipt = await send(path, body)
             assert await send(path, body) == receipt
         async with routes() as send:
-            await send(path, body, status=409)
-            assert [c[0] for c in lab.calls].count("completions") == 1
+            current = await send(method="GET")
+            assert current["boot_id"] != body["boot_id"]
+            before = len(lab.calls)
+            refusal = await send(path, dict(body, rev=current["rev"]), status=409)
+            assert refusal["error_code"] == "boot" and len(lab.calls) == before
     asyncio.run(run())
 
 
@@ -1044,6 +1061,9 @@ def test_voice_list_and_cached_binding_checked_at_selection(lab, monkeypatch):
                 response = await client.patch(target, json={**voice, **wrong})
                 assert response.status == 409 and (await response.json())["error_code"] == "voice_binding"
                 assert server._voice_profile("de") == before
+                response = await client.post("/api/voices/test", json=dict(voice, lang="de", **wrong))
+                assert response.status == 409 and (await response.json())["error_code"] == "voice_binding"
+                assert not lab.calls and not server.ai_log
             assert (await client.patch(target, json={**voice, **current})).status == 200
     asyncio.run(run())
 
@@ -1061,4 +1081,135 @@ def test_receipt_survives_storage_failure_after_dispatch(lab, monkeypatch):
             assert result["receipt"]["cost"]["amount"] == 10
             lookup = await send("/env-elevenlabs/receipts/storage", method="GET")
             assert lookup["receipt"] == result["receipt"]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("used", [100, 1000])
+def test_newer_failed_attempt_preserves_delayed_measurement(lab, monkeypatch, used):
+    async def run():
+        async with routes() as send:
+            path = "/env-elevenlabs/refresh"
+            lab.used = 1000 if used == 100 else 100
+            await send(path)
+            state = server.ai_accounts.states["env-elevenlabs"]
+            state.refreshed -= 15
+            waiting, resume = threading.Event(), threading.Event()
+            original = lab.open
+
+            def delayed(req):
+                reply = original(req)
+                if req.full_url.endswith("/subscription"):
+                    waiting.set()
+                    assert resume.wait(5)
+                return reply
+
+            monkeypatch.setattr(lab, "open", delayed)
+            lab.used = used
+            refresh = asyncio.create_task(send(path))
+            assert await asyncio.to_thread(waiting.wait, 3)
+            lab.errors["subscription"] = "offline"
+            await server.api_integrations_status(None)
+            failure, attempt = state.check_error, state.attempted_at
+            assert failure and attempt
+            resume.set()
+            current = account(await refresh, "elevenlabs")
+            assert current["quota"]["remaining"] == 1000 - used
+            assert current["check_error"] == failure and current["attempted_at"] == attempt
+            for key in ("tts", "sfx"):
+                assert current["ready"][key]["ok"] is (False if used == 1000 else None)
+    asyncio.run(run())
+
+
+def test_failed_management_attach_applies_only_api_evidence(lab):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(), status=201)
+            path = "/" + saved["created"] + "/key"
+            for errors, invalid in [({"key": 401}, True), ({"keys": 403}, False)]:
+                lab.errors = errors
+                await send(path, dict(op="attach", mgmt_key=MGMT), "PUT", 422)
+                a = account(await send(method="GET"))
+                assert a["invalid"] is invalid and a["ready"]["image"]["ok"] is (not invalid)
+                assert a["balance"] == account(saved)["balance"]
+                assert not a["identity"]["management_key"]
+    asyncio.run(run())
+
+
+def test_management_save_does_not_reorder_api_auth(lab):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(), status=201)
+            path = "/" + saved["created"]
+            await send(path + "/activate")
+            lab.pause = listing = ("keys", threading.Event(), threading.Event())
+            save = asyncio.create_task(send(path + "/key", dict(op="attach", mgmt_key=MGMT), "PUT"))
+            assert await asyncio.to_thread(listing[1].wait, 3)
+            lab.pause = paid = ("completions", threading.Event(), threading.Event())
+            lab.errors["completions"] = 401
+            translating = asyncio.create_task(asyncio.to_thread(server._to_english_ex, "Während der Verwaltung"))
+            assert await asyncio.to_thread(paid[1].wait, 3)
+            listing[2].set()
+            assert account(await save)["identity"]["management_key"]
+            paid[2].set()
+            assert (await translating)[1]
+            a = account(await send(method="GET"))
+            assert a["invalid"] and a["ready"]["image"]["ok"] is False
+            assert a["ready"]["translate"]["last_error"]["kind"] == "key_invalid"
+    asyncio.run(run())
+
+
+def test_activation_measures_unknown_after_management_removal(lab):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(mgmt_key=MGMT), status=201)
+            path = "/" + saved["created"]
+            removed = account(await send(path + "/key", dict(op="remove", mgmt_key=None), "PUT"))
+            assert removed["measured_at"] and removed["health"]["state"] == "unknown"
+            lab.balance = 0
+            lab.calls.clear()
+            assert (await send(path + "/activate", status=409))["error_code"] == "needs_confirm"
+            assert [c[0] for c in lab.calls] == ["key", "credits"]
+            snap = await send(method="GET")
+            assert snap["providers"]["openrouter"]["active"] == "env-openrouter"
+            assert account(snap)["health"]["state"] == "no_balance"
+    asyncio.run(run())
+
+
+def test_paid_auth_success_removes_obsolete_key_repair_instruction(lab):
+    async def run():
+        async with routes() as send:
+            lab.errors["key"] = 401
+            assert account(await send("/env-openrouter/refresh"))["invalid"]
+            lab.errors.clear()
+            assert not server._to_english_ex("Ein neuer Übersetzungsversuch")[1]
+            snap = await send(method="GET")
+            a = account(snap)
+            assert not a["invalid"] and not a["check_error"] and a["stale"]
+            assert "veraltet" in a["health"]["text"] and "veraltet" in a["ready"]["image"]["text"]
+            assert "error" not in server._integration_view("openrouter", snap["providers"]["openrouter"])
+    asyncio.run(run())
+
+
+def test_repeating_average_at_exact_ceiling_after_ledger_reload(lab):
+    lab.balance = 5
+    lab.limit = {"limit": 1, "limit_remaining": .32}
+    for charge in (.1, .1, .12):
+        server._cost_record("openrouter", "image", usd=charge)
+    server._costs_persist()
+    server._costs_load()
+    assert server._costs["days"][server._cost_day()]["openrouter"]["image"]["measured"] == "0.32"
+
+    async def run():
+        async with routes() as send:
+            snap = await send("/env-openrouter/refresh")
+            assert snap["ready"]["image"]["reach"] == 3
+    asyncio.run(run())
+
+
+def test_untrusted_page_header_is_discarded(lab):
+    async def run():
+        async with routes(OR) as send:
+            await send(data=add(), status=201)
+            assert "origin" not in server.ai_accounts._doc["audit"][-1]
+            assert lab.events[-1][1]["origin"] == ""
     asyncio.run(run())

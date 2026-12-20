@@ -855,6 +855,7 @@ def test_log_writer_rechecks_stale_queue_item(accounts, monkeypatch):
 
 @pytest.mark.parametrize("data", [
     {"choices": [{"message": {"content": '{"word":'}}]},
+    {"choices": [{"message": {"content": '{"word":"   "}'}}]},
     {"error": {"message": EL}}, {"choices": []}, {"choices": [None]},
     {"choices": [{"message": None}]}, {"choices": [{"message": {"content": None}}]},
     {"choices": [{"error": {"message": OR}, "message": {"content": "text"}}]},

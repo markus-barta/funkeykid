@@ -29,10 +29,12 @@ class Resp(io.BytesIO):
         pass
 
 
+def binding():
+    return server._voice_binding(server.ai_accounts.elevenlabs_auth())
+
+
 class Req:
     def __init__(self, body=None, match=None, query=None):
-        if match and "voice_id" in (body or {}):
-            body = {**body, **server._voice_binding(server.ai_accounts.elevenlabs_auth())}
         self._body, self.match_info, self.query, self.headers = body, match or {}, query or {}, {}
 
     async def json(self):
@@ -88,19 +90,19 @@ def test_the_worker_speaks_with_the_profile_and_records_the_voice(env, monkeypat
 
 
 def test_setting_a_voice_validates_and_keeps_the_old_copies_in_step(env):
-    r = asyncio.run(server.api_patch_voice_language(Req({"voice_id": LEA, "voice_name": "Lea", "model": "eleven_flash_v2_5"}, {"code": "de"})))
+    r = asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": LEA, "voice_name": "Lea", "model": "eleven_flash_v2_5"}, {"code": "de"})))
     assert r.status == 200
     de = next(l for l in body(r)["languages"] if l["code"] == "de")
     assert de["voice_name"] == "Lea" and de["model"] == "eleven_flash_v2_5" and de["sets_language"] is True
     assert server.settings["tts_voices"]["de"] == LEA and server.settings["numbers_tts"] == {"voice_id": LEA}
     for bad in ({"voice_id": "../x"}, {"voice_id": ""}, {"model": "gpt"}):
         assert asyncio.run(server.api_patch_voice_language(Req(bad, {"code": "de"}))).status == 400
-    assert asyncio.run(server.api_patch_voice_language(Req({"voice_id": LEA}, {"code": "xx"}))).status == 404
+    assert asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": LEA}, {"code": "xx"}))).status == 404
 
 
 def test_a_settings_put_cannot_overwrite_the_voice_copies(env, monkeypatch):
     monkeypatch.setattr(server, "_reload_runtime", lambda: None)
-    asyncio.run(server.api_patch_voice_language(Req({"voice_id": LEA}, {"code": "de"})))
+    asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": LEA}, {"code": "de"})))
     asyncio.run(server.api_put_settings(Req({"numbers_tts": {"voice_id": RACHEL}, "volume": 50})))
     assert server.settings["numbers_tts"] == {"voice_id": LEA} and server.settings["volume"] == 50
 
@@ -135,9 +137,12 @@ def test_a_key_without_voices_read_says_so(env, monkeypatch):
 def test_a_voice_test_is_made_once_then_served_from_the_cache(env, monkeypatch):
     made = []
     monkeypatch.setattr(server, "_tts_bytes", lambda text, profile, timeout=30, bound=None: made.append((text, dict(profile))) or b"y" * 2000)
-    r1 = body(asyncio.run(server.api_voice_test(Req({"lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
-    r2 = body(asyncio.run(server.api_voice_test(Req({"lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
+    r1 = body(asyncio.run(server.api_voice_test(Req({**binding(), "lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
+    r2 = body(asyncio.run(server.api_voice_test(Req({**binding(), "lang": "de", "voice_id": LEA, "voice_name": "Lea"}))))
     assert r1["cached"] is False and r2["cached"] is True and r1["url"] == r2["url"] and len(made) == 1
+    stale = dict(binding(), boot_id="older", lang="de", voice_id=LEA)
+    assert asyncio.run(server.api_voice_test(Req(stale))).status == 409
+    assert len(made) == 1
     assert made[0][0] == "Bär. Eis. Ball. Bagger." and made[0][1]["voice_id"] == LEA and made[0][1]["lang"] == "de"
     assert r1["voice_id"] == LEA and r1["model"] == "eleven_v4" and r1["lang"] == "de"      # what was spoken (FUNK-87)
     r3 = body(asyncio.run(server.api_voice_test(Req({"lang": "de"}))))       # the saved (Rachel) voice: another file
@@ -152,7 +157,7 @@ def test_a_failed_save_keeps_the_old_voice_in_use(env, monkeypatch):
     def boom():
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(server, "save_settings", boom)
-    r = asyncio.run(server.api_patch_voice_language(Req({"voice_id": LEA, "voice_name": "Lea"}, {"code": "de"})))
+    r = asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": LEA, "voice_name": "Lea"}, {"code": "de"})))
     assert r.status == 500 and "Nicht gespeichert" in body(r)["error"]
     assert server._voice_profile("de")["voice_id"] == RACHEL
     assert server.settings["tts_voices"]["de"] == RACHEL and server.settings["numbers_tts"] == {"voice_id": RACHEL}
@@ -170,8 +175,8 @@ def test_overlapping_saves_keep_both_languages(env):
 
     async def run():
         gate = asyncio.Event()
-        a = asyncio.ensure_future(server.api_patch_voice_language(SlowReq({"voice_id": LEA, "voice_name": "Lea"}, {"code": "de"}, gate)))
-        b = asyncio.ensure_future(server.api_patch_voice_language(Req({"voice_id": "EnglishVoice123456", "voice_name": "Ann"}, {"code": "en"})))
+        a = asyncio.ensure_future(server.api_patch_voice_language(SlowReq({**binding(), "voice_id": LEA, "voice_name": "Lea"}, {"code": "de"}, gate)))
+        b = asyncio.ensure_future(server.api_patch_voice_language(Req({**binding(), "voice_id": "EnglishVoice123456", "voice_name": "Ann"}, {"code": "en"})))
         await b
         gate.set()
         await a
@@ -192,8 +197,8 @@ def test_the_same_test_at_the_same_time_is_paid_once(env, monkeypatch):
     monkeypatch.setattr(server, "_voice_test_inflight", {})
 
     async def run():
-        return await asyncio.gather(server.api_voice_test(Req({"lang": "de", "voice_id": LEA})),
-                                    server.api_voice_test(Req({"lang": "de", "voice_id": LEA})))
+        return await asyncio.gather(server.api_voice_test(Req({**binding(), "lang": "de", "voice_id": LEA})),
+                                    server.api_voice_test(Req({**binding(), "lang": "de", "voice_id": LEA})))
     r1, r2 = asyncio.run(run())
     assert r1.status == r2.status == 200 and body(r1)["url"] == body(r2)["url"] and len(made) == 1
     assert server._voice_test_inflight == {}
@@ -218,11 +223,11 @@ def test_the_view_says_whether_the_voice_is_native(env):
     """FUNK-89: Rachel/Adam are English voices; a library voice's own language comes with the choice."""
     view = lambda: {l["code"]: l["native"] for l in server._voice_language_view()["languages"]}
     assert view() == {"de": False, "en": True}
-    asyncio.run(server.api_patch_voice_language(Req({"voice_id": LEA, "voice_name": "Lea", "voice_language": "de"}, {"code": "de"})))
+    asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": LEA, "voice_name": "Lea", "voice_language": "de"}, {"code": "de"})))
     assert view()["de"] is True
-    asyncio.run(server.api_patch_voice_language(Req({"voice_id": "EnglishVoice123456", "voice_language": "en"}, {"code": "de"})))
+    asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": "EnglishVoice123456", "voice_language": "en"}, {"code": "de"})))
     assert view()["de"] is False
-    asyncio.run(server.api_patch_voice_language(Req({"voice_id": "Unknown1234567890a", "voice_language": "german!"}, {"code": "de"})))
+    asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": "Unknown1234567890a", "voice_language": "german!"}, {"code": "de"})))
     assert view()["de"] is None and "voice_language" not in server.settings["voice_languages"]["de"]
     asyncio.run(server.api_patch_voice_language(Req({"model": "eleven_flash_v2_5"}, {"code": "de"})))   # a model change keeps it
     assert view()["de"] is None
@@ -230,7 +235,7 @@ def test_the_view_says_whether_the_voice_is_native(env):
 
 @pytest.mark.parametrize("label,native", [("DE", True), ("German", True), ("English", False), ("Schwäbisch", None)])
 def test_voice_language_labels_are_understood_or_ignored(env, label, native):
-    asyncio.run(server.api_patch_voice_language(Req({"voice_id": "AccountVoice12345678", "voice_language": label}, {"code": "de"})))
+    asyncio.run(server.api_patch_voice_language(Req({**binding(), "voice_id": "AccountVoice12345678", "voice_language": label}, {"code": "de"})))
     assert next(l for l in server._voice_language_view()["languages"] if l["code"] == "de")["native"] is native
 
 

@@ -79,7 +79,7 @@ def test_the_ledger_is_saved_by_the_writer_and_read_back(ledger):
     assert server._ai_log_flush(5)
     saved = json.loads(ledger.read_text(encoding="utf-8"))
     day = server._cost_day()
-    assert saved["days"][day]["openrouter"]["image"] == {"n": 1, "usd": 0.04, "measured_n": 1, "measured": 0.04}
+    assert saved["days"][day]["openrouter"]["image"] == {"n": 1, "usd": 0.04, "measured_n": 1, "measured": "0.04"}
     server._costs["days"] = {}
     server._costs_load()
     assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 33}
@@ -167,7 +167,7 @@ def test_a_translation_counts_openrouters_cost_and_logs_it(ledger, monkeypatch):
     out, err = server._to_english_ex("bellender Hund", "sound")
     assert (out, err) == ("barking dog", None)
     day = server._cost_day()
-    assert server._costs["days"][day]["openrouter"]["translate"] == {"n": 1, "usd": 0.00021, "measured_n": 1, "measured": 0.00021}
+    assert server._costs["days"][day]["openrouter"]["translate"] == {"n": 1, "usd": 0.00021, "measured_n": 1, "measured": "0.00021"}
     assert server.ai_log[-1]["cost_usd"] == 0.00021 and server.ai_log[-1]["action"] == "translate"
 
 
@@ -251,7 +251,7 @@ def test_elevenlabs_own_figure_is_used_when_it_sends_one(ledger, monkeypatch):
             self.headers = {**self.headers, "character-cost": "7"}
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: WithHeader())
     server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
-    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 7.0, "units_n": 1, "measured_n": 1, "measured": 7}
+    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 7.0, "units_n": 1, "measured_n": 1, "measured": "7"}
     assert server._el_units(type("R", (), {"headers": {"character-cost": "x"}})(), 4.5) == 4.5
 
 

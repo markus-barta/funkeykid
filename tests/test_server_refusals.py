@@ -26,9 +26,9 @@ import quiz  # noqa: E402
 import server  # noqa: E402
 import setbundle  # noqa: E402
 
-MODULES = ("server.py", "setbundle.py", "keymap.py", "profiles.py", "quiz.py", "progress.py")
+MODULES = ("server.py", "aiaccounts.py", "aireach.py", "setbundle.py", "keymap.py", "profiles.py", "quiz.py", "progress.py")
 # exceptions whose text a request is answered with
-REFUSALS = {"_Refused", "_TargetError", "_ArchiveError", "BundleError", "KeymapError", "ProfileError", "QuizError", "ProgressError"}
+REFUSALS = {"AccountRefusal", "_Refused", "_TargetError", "_ArchiveError", "BundleError", "KeymapError", "ProfileError", "QuizError", "ProgressError"}
 # English on purpose: the release history's own interface (FUNK-88), the page has sentences of its own for it
 INTERFACE = {"release history unavailable", "not a calendar version", "no such release in this build's history"}
 
@@ -98,13 +98,21 @@ def sentences():
                 found += [v for t, v in zip(node.targets[0].elts, node.value.elts)
                           if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == "error"]
             elif isinstance(node, ast.Call) and called(node) in REFUSALS:
-                found += node.args
-        for helper in ("_provider_error", "_no_key"):           # their sentences go into "error"
+                found += node.args[2:] if called(node) == "AccountRefusal" else node.args
+        for helper in ("_provider_error", "_no_key", "error_text"):           # their sentences go into "error"
             for node in ast.walk(helpers[helper]) if helper in helpers else ():
                 if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "msg":
                     found.append(node.value)
                 elif isinstance(node, ast.Return):
                     found.append(node.value.elts[0] if isinstance(node.value, ast.Tuple) else node.value)
+        if name == "aireach.py":
+            for node in ast.walk(helpers["account"]):
+                if isinstance(node, ast.Assign):
+                    target = getattr(node.targets[0], "id", "")
+                    if target in ("issue", "problem") and isinstance(node.value, ast.Tuple):
+                        found.append(node.value.elts[1])
+                    elif target == "unknown":
+                        found.append(node.value)
         for node in found:
             for text in texts(node):
                 yield name, node.lineno, text
@@ -113,6 +121,7 @@ def sentences():
 def test_every_refusal_is_german():
     all_of_them = list(sentences())
     assert len(all_of_them) > 150                       # the collector finds them
+    assert {"aiaccounts.py", "aireach.py"} <= {name for name, _, _ in all_of_them}
     bad = [f"{name}:{line}: {text!r}: {wrong(text)}" for name, line, text in all_of_them
            if text.strip("… :") and text not in INTERFACE and wrong(text)]
     assert not bad, "\n".join(bad)

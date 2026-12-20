@@ -267,7 +267,7 @@ def test_the_page_goes_by_the_code():
 def test_a_program_reads_what_is_wrong_with_its_request(st):
     status, out = ask("PATCH", WORD + "/ballid01", json={"size": 3})
     assert (status, out) == (400, {"error": "Ungültige Anfrage. Bitte die Seite neu laden.", "detail": "unknown field: size"})
-    assert ask("POST", "/api/sets", data=b"{")[1]["detail"] == "body is not JSON"
+    assert ask("POST", "/api/sets", data=b"{", headers={"Content-Type": "application/json"})[1]["detail"] == "body is not JSON"
     assert ask("POST", "/api/generate/track", json={"op": 5})[1]["detail"] == "op must be an id"
 
 

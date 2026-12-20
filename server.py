@@ -24,6 +24,7 @@ import unicodedata
 import uuid
 import weakref
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -860,6 +861,28 @@ def _note_refs():
     for name in [n for n, at in _refs_left.items() if n in refs or now - at > ARCHIVE_LEFT_S]:
         del _refs_left[name]
     _refs_seen = refs
+
+
+@web.middleware
+async def _check_writes(request, handler):
+    """Check browser writes before any handler or side effect. Scripts may omit both headers."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        header = "Origin" if "Origin" in request.headers else "Referer"
+        if header in request.headers:
+            try:
+                source = urlsplit(request.headers[header])
+                matches = (len(request.headers.getall(header)) == 1 and source.scheme in ("http", "https")
+                           and source.netloc and source.netloc.lower() == request.host.lower())
+            except ValueError:
+                matches = False
+            if not matches:
+                return web.json_response({"error": "Anfragen von anderen Seiten sind nicht erlaubt."}, status=403)
+        if request.can_read_body:
+            upload = request.match_info.handler in (api_upload_sound, api_upload_image, api_import_set_preview)
+            expected = "multipart/form-data" if upload else "application/json"
+            if len(request.headers.getall("Content-Type", [])) != 1 or request.content_type != expected:
+                return web.json_response({"error": _BAD_REQUEST, "detail": f"expected {expected}"}, status=415)
+    return await handler(request)
 
 
 @web.middleware
@@ -8348,7 +8371,7 @@ def _reload_runtime():
 
 
 def create_app():
-    app = web.Application(middlewares=[_note_changes, _save_errors])
+    app = web.Application(middlewares=[_check_writes, _note_changes, _save_errors])
     app.cleanup_ctx.append(_sse_pings)
     # Status
     app.router.add_get("/api/events", api_sse)

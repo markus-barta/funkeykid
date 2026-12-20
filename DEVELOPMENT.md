@@ -1164,7 +1164,7 @@ Each entry carries a `tracks` dict keyed by kind. Kinds are defined in
 - `POST /api/generate/track` — unified dispatcher, body `{kind, word, slug_prefix, prompt?}` → returns `{ok, job_id, filename}`. FX routes to SFX worker, DE/EN to TTS worker with the language's voice profile (FUNK-85).
 - `GET /api/voice-languages` / `PATCH /api/voice-languages/{code}` `{voice_id?, voice_name?, model?}` — languages, their voices and models (FUNK-85). Voice selections must also include the picker’s `boot_id`, `account_id` and `generation`. A stale selection returns 409.
 - `GET /api/voices?source=library|mine&lang=&gender=&age=&search=` — voices and the active account binding for the picker (needs "Voices: Read").
-- `POST /api/voices/test` `{lang, voice_id?, voice_name?, model?}` → `{url}` — the test words in that voice, cached; `GET /api/voices/test-audio/{name}`.
+- `POST /api/voices/test` `{lang, voice_id?, voice_name?, model?, boot_id?, account_id?, generation?}` (with voice_id, send all three binding fields from the voice list) → `{url}` — the test words in that voice, cached; `GET /api/voices/test-audio/{name}`.
 - `GET /api/voices/meta` — which voice, model and language made each generated file.
 - `POST /api/sets/{id}/fill-voices` `{kind, mode: missing|redo}`; `POST /api/fill/continue` `{run_id, job_id}` (`job_id` = `run.sample.job_id`) — first word approved, the run goes on (FUNK-87).
 - `POST /api/voice-languages/{code}/approve` `{voice_id, model}`; `GET /api/voices/outdated?set_id=` — redo count.

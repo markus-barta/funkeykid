@@ -31,6 +31,7 @@ import urllib.request
 import uuid
 from concurrent.futures import Future
 from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import StrEnum
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -48,6 +49,8 @@ HOST = {
 }
 RETENTION = 7 * 86400
 log = logging.getLogger(__name__)
+_page = ContextVar("account_page", default="")
+_PAGE_ID = re.compile(r"[0-9a-f]{12}")
 
 
 def _decode(value):
@@ -214,6 +217,16 @@ def _validate(doc, cipher):
             fields.update(("from_name", "to_name", "provider"))
             if row["provider"] not in HOST:
                 raise ValueError
+        # Earlier vaults have no attribution or names on ordinary edits.
+        if "origin" in row:
+            if not isinstance(row["origin"], str) or not _PAGE_ID.fullmatch(row["origin"]):
+                raise ValueError
+            fields.add("origin")
+        if "names" in row:
+            if not isinstance(row["names"], list):
+                raise ValueError
+            fields.add("names")
+        fields.update(k for k in ("name", "old_name") if k in row)
         if set(row) != fields:
             raise ValueError
         event, ident = row["event"], row["id"]
@@ -241,6 +254,9 @@ class State:
     last_errors: dict = field(default_factory=dict)
     attempted_at: int | None = None
     measured_at: int | None = None
+    measured_order: int = 0
+    attempt_order: int = 0
+    check_failure: str | None = None
     measured_usd: float | None = None
     check_error: str | None = None
     stale: bool = False
@@ -259,6 +275,8 @@ class State:
         if order > self.auth_order:
             self.auth_order = order
             self.invalid = invalid
+            if not invalid and self.check_failure == Failure.KEY_INVALID:
+                self.check_error = self.check_failure = None
             return True
         return False
 
@@ -604,6 +622,18 @@ class Accounts:
         # without writing balances or test results to the vault.
         self.rev = time.time_ns() // 1000
 
+    @contextmanager
+    def page(self, value):
+        token = _page.set(value if _PAGE_ID.fullmatch(value) and not self.contains_secret(value) else "")
+        try:
+            yield
+        finally:
+            _page.reset(token)
+
+    @property
+    def origin(self):
+        return _page.get()
+
     def changed(self):
         self.rev += 1
         if self.on_change:
@@ -713,12 +743,23 @@ class Accounts:
     def _save(self, accounts, active, event, ident=None):
         """The caller holds the settings RLock. Publish a new snapshot only after replacement."""
         entry = dict(at=int(time.time()), event=event, id=ident)
+        if self.origin:
+            entry["origin"] = self.origin
         if event == "activate":
             target = self._find(ident)
             provider = target["provider"]
             previous = self._selected(provider)
             entry.update(provider=provider, from_name=self._find(previous)["name"] if previous else None,
                          to_name=target["name"])
+        elif ident:
+            entry["name"] = next(a["name"] for a in accounts if a["id"] == ident)
+            if event == "rename":
+                entry["old_name"] = self._find(ident)["name"]
+        else:
+            before, after = self._doc["accounts"], accounts
+            if event == "purge":
+                before, after = after, before
+            entry["names"] = [a["name"] for a in after if a not in before]
         audit = self._doc["audit"] + [entry]
         doc = dict(self._doc, version=2, rev=self._doc["rev"] + 1, accounts=accounts, active=active,
                    kid=self._keys[2] if self._keys else None, audit=audit[-200:])
@@ -743,11 +784,19 @@ class Accounts:
         elif last["event"] == "replace":
             state = self.states.setdefault(ident, State())
             state.measurement += 1
+            state.measured_order = state.attempt_order = state.measurement
             state.details = dict(state.details, balance={"state": "unknown", "usd": None})
-            state.check_error = None
+            state.check_error = state.check_failure = None
             state.refreshed = float("-inf")
         self._doc, self._decrypted, self._stored = doc, decrypted, stored
         self.snapshot()
+        if last["event"] == "activate":
+            # Like server.py, write to the service's stdout. A closed log
+            # stream must not turn a committed switch into a failed request.
+            try:
+                print(f"[ai-accounts] {last['from_name'] or '–'} → {last['to_name']}", flush=True)
+            except (OSError, UnicodeError):
+                pass
         self.changed()
 
     def _host_key(self, provider):
@@ -780,6 +829,8 @@ class Accounts:
         for account in doc["accounts"]:
             _validate_name(account["name"], secrets)
         for row in doc["audit"]:
+            for name in row.get("names", []) + [row[k] for k in ("name", "old_name") if k in row]:
+                _validate_name(name, secrets)
             if "to_name" in row:
                 _validate_name(row["to_name"], secrets)
                 if row["from_name"] is not None:
@@ -1016,6 +1067,8 @@ class Accounts:
                 return None
             key = self._resolve(provider, ident)
             state = self.states.setdefault(ident, State())
+            if bound and provider == "elevenlabs" and bound.get("_voice_generation", state.generation) != state.generation:
+                raise AccountUnavailable
             return self._make_auth(provider, ident, key, state)
 
     def _make_auth(self, provider, ident, key, state, role="normal"):
@@ -1064,7 +1117,7 @@ class Accounts:
 
     def switches(self):
         return [dict(rev=self._doc["rev"] - i, at=r["at"], provider=r["provider"],
-                     old=r["from_name"], new=r["to_name"])
+                     old=r["from_name"], new=r["to_name"], origin=r.get("origin", ""))
                 for i, r in enumerate(reversed(self._doc["audit"])) if "to_name" in r][:20]
 
     def _name(self, provider, name, ident=None):
@@ -1128,11 +1181,24 @@ class Accounts:
         if not ident:
             name = self._name(provider, body.get("name"))
             _validate_name(name, tuple(v.encode() for v in supplied))
-        key = body["key"] if "key" in body else self._resolve(provider, ident)
         management = body.get("mgmt_key")
         def provisional(value):
             return self._make_auth(provider, uuid.uuid4().hex, value, State(), "candidate")
-        return provisional(key), provisional(management) if management else None
+        auth = provisional(body["key"]) if "key" in body else self._auth(provider, {provider: ident})
+        return auth, provisional(management) if management else None
+
+    def candidate_evidence(self, auth, invalid, rev):
+        """Management attachment probes the actual inference credential.
+        Advance the write guard only for this probe's own health change."""
+        with self._lock:
+            state = auth.state
+            if self.states.get(auth.account_id) is not state:
+                return rev
+            current = self.rev == rev
+            previous = state.invalid
+            if state.authenticate(auth.order, invalid=invalid) and previous != state.invalid:
+                self.changed()
+            return self.rev if current else rev
 
     def save_candidate(self, ident, body, details):
         if not ident:
@@ -1153,7 +1219,6 @@ class Accounts:
         elif details is not None:
             # Management edits invalidate measurements, never inference receipts.
             self.states[ident].refreshed = time.monotonic()
-            self.states[ident].authenticate(next(_auth_orders), invalid=False)
         if details is not None:
             self._measured(self.states[ident], details)
         return ident
@@ -1184,20 +1249,26 @@ class Accounts:
         return auth, extra
 
     @staticmethod
-    def _measured(state, details):
-        state.attempted_at = details["at"]
-        state.check_error = details.get("error")
-        if state.check_error:
-            return
-        state.details = details
-        if "quota" in details or details.get("balance", {}).get("usd") is not None:
-            # A failed /credits request makes the displayed balance unknown.
-            # Only a newer measurement or a paid call supersedes a known minimum refusal.
+    def _measured(state, details, order=None):
+        # A newer failed attempt owns the notice, but cannot veto an
+        # overlapping successful measurement from the same spending epoch.
+        order = state.measurement if order is None else order
+        success = "quota" in details or details.get("balance", {}).get("usd") is not None
+        if order >= state.attempt_order:
+            state.attempt_order = order
+            state.attempted_at = details["at"]
+            state.check_failure = details.get("failure")
+            state.check_error = details.get("error") or details.get("balance", {}).get("warning")
+            if state.check_failure == Failure.KEY_INVALID and not state.invalid:
+                state.check_error = state.check_failure = None
+            if not success and "balance" in details:
+                state.details = details  # validated limit, inaccessible /credits
+        if success and order >= state.measured_order:
+            state.measured_order = order
+            state.details = details
             state.measured_usd = details.get("balance", {}).get("usd")
             state.measured_at = details["at"]
             state.stale = False
-        else:
-            state.check_error = details["balance"]["warning"]
 
     def finish_measurement(self, auth, details):
         state = auth.state
@@ -1206,14 +1277,11 @@ class Accounts:
         accepted = False
         if details.get("invalid") or "error" not in details:
             accepted = state.authenticate(auth.order, invalid=bool(details.get("invalid")))
-        if auth.measurement != state.measurement:
-            if accepted:
-                self.changed()
-            return
-        self._measured(state, details)
-        if state.usage_epoch != auth.usage_epoch:
-            state.stale = True
-        self.changed()
+        if auth.usage_epoch == state.usage_epoch and auth.measurement >= state.measured_order:
+            self._measured(state, details, auth.measurement)
+            self.changed()
+        elif accepted:
+            self.changed()
 
     def finish_receipt(self, auth, result):
         state = auth.state

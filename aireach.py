@@ -1,6 +1,6 @@
 """Public account projections. Inputs are typed measurements, never provider responses."""
 import math
-from decimal import Decimal
+from fractions import Fraction
 
 # OpenRouter's image balance check, observed 19 December 2026.
 IMAGE_MIN = 1
@@ -16,18 +16,18 @@ def unit_costs(days, flash=False):
     for provider, kinds in ACTIONS.items():
         for kind in kinds:
             sample = 0
-            total = Decimal(0)
+            total = Fraction(0)
             for day in days:
                 row = day.get(provider, {}).get(kind, {})
                 count = row.get("measured_n", 0)
                 if 0 < count <= row.get("n", 0) and "measured" in row:
                     sample += count
-                    total += Decimal(str(row["measured"]))
+                    total += Fraction(str(row["measured"]))
             unit = total / sample if sample >= 3 else 0
             basis = "ledger"
             if not unit or not math.isfinite(unit):
                 basis = "list"
-                unit = Decimal(str(3 if kind == "tts" and flash else PRICES[kind]))
+                unit = Fraction(str(3 if kind == "tts" and flash else PRICES[kind]))
             items[kind] = dict(kind=kind, unit=unit, sample=sample, basis=basis)
     return items
 
@@ -40,13 +40,13 @@ def _count(amount, unit):
     if amount is None:
         return None
     # Avoid losing the last item at a decimal boundary (e.g. 0.3 / 0.1).
-    return max(0, math.floor(Decimal(str(amount)) / Decimal(str(unit))))
+    return max(0, Fraction(str(amount)) // unit)
 
 
 def _images(balance, cap, unit):
     count = None
     if balance is not None:
-        count = 0 if balance < IMAGE_MIN else 1 + _count(Decimal(str(balance)) - IMAGE_MIN, unit)
+        count = 0 if balance < IMAGE_MIN else 1 + _count(Fraction(str(balance)) - IMAGE_MIN, unit)
     return _min(count, _count(cap, unit))
 
 

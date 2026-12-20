@@ -26,7 +26,7 @@ import unicodedata
 import uuid
 import weakref
 from collections import deque
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -6014,7 +6014,10 @@ def _cost_record(provider, action, usd=None, chars=None, seconds=None, units=Non
             measured = usd if provider == "openrouter" else units
             if not estimated and _cost_num(measured) is not None:
                 a["measured_n"] = a.get("measured_n", 0) + 1
-                a["measured"] = float(Decimal(str(a.get("measured", 0))) + Decimal(str(measured)))
+                # Preserve all decimal places across saves, even for mixed exponents.
+                with localcontext() as ctx:
+                    ctx.prec = 700  # spans the full range of finite JSON floats
+                    a["measured"] = str(Decimal(str(a.get("measured", 0))) + Decimal(str(measured)))
             if _cost_num(chars) is not None:
                 a["chars"] = a.get("chars", 0) + int(chars)
             if _cost_num(units) is not None:
@@ -6084,10 +6087,19 @@ def _costs_load(path=None):
                 if isinstance(n, bool) or not isinstance(n, int) or n < 0:
                     continue
                 rec = {"n": n}
-                for k in ("usd", "chars", "units", "units_n", "seconds", "measured", "measured_n"):
+                for k in ("usd", "chars", "units", "units_n", "seconds"):
                     x = _cost_num(v.get(k))
                     if x is not None:
-                        rec[k] = int(x) if k in ("chars", "units_n", "measured_n") else float(x)
+                        rec[k] = int(x) if k in ("chars", "units_n") else float(x)
+                count = v.get("measured_n")
+                if type(count) is int and 0 < count <= n:
+                    try:
+                        total = Decimal(str(v.get("measured")))
+                        if (total.is_finite() and total >= 0 and total.adjusted() <= 308
+                                and total.as_tuple().exponent >= -324 and math.isfinite(float(total))):
+                            rec.update(measured_n=count, measured=str(total))
+                    except InvalidOperation:
+                        pass
                 days.setdefault(day, {}).setdefault(prov, {})[act] = rec
     # FUNK-97: when counting began. Kept from the file; else the earliest recorded day (a FUNK-52 file had no
     # start); else now, the first start of this version. Saved at once, so a restart never moves it forward.
@@ -7140,6 +7152,16 @@ def _voice_binding(auth):
     return dict(boot_id=ai_accounts.boot_id, account_id=auth.account_id, generation=auth.state.generation)
 
 
+def _voice_matches(data, auth):
+    return (auth is not None and type(data.get("generation")) is int
+            and all(data.get(k) == v for k, v in _voice_binding(auth).items()))
+
+
+def _voice_conflict():
+    return web.json_response({"error_code": "voice_binding",
+                              "error": "Das Konto hat sich geändert. Bitte wähle die Stimme erneut."}, status=409)
+
+
 def _save_voice_selection(request, code, data):
     if _overtaken(request, "voice " + code):
         return web.json_response(_OVERTAKEN, status=409)
@@ -7152,10 +7174,8 @@ def _save_voice_selection(request, code, data):
         if not _VOICE_ID_RE.match(vid):
             return web.json_response({"error": "Ungültige Stimmen-ID"}, status=400)
         auth = ai_accounts.elevenlabs_auth()
-        if (not auth or type(data.get("generation")) is not int or
-                any(data.get(k) != v for k, v in _voice_binding(auth).items())):
-            return web.json_response({"error_code": "voice_binding",
-                                      "error": "Das Konto hat sich geändert. Bitte wähle die Stimme erneut."}, status=409)
+        if not _voice_matches(data, auth):
+            return _voice_conflict()
         cfg["voice_id"] = vid
         cfg["voice_name"] = _voice_name(data.get("voice_name") or KNOWN_VOICE_NAMES.get(vid, ""))
         # FUNK-89: the language the voice itself speaks (from the library or account), if known
@@ -7300,18 +7320,27 @@ async def api_voice_test(request):
     name = hashlib.sha1(f"{profile['voice_id']}|{profile['model']}|{lang}|{text}".encode()).hexdigest()[:20] + ".mp3"
     url = f"/api/voices/test-audio/{name}"
     used = {"voice_id": profile["voice_id"], "model": profile["model"], "lang": lang}   # what was spoken (FUNK-87)
-    if _safe_file(_voice_test_dir(), name):
-        return web.json_response({"ok": True, "url": url, "text": text, "cached": True, **used})
-    bound = ai_accounts.bind(names=True)
-    if not bound["elevenlabs"]:
-        return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
+    cached = _safe_file(_voice_test_dir(), name)
+    with ai_accounts.transaction():
+        if data.get("voice_id") and not _voice_matches(data, ai_accounts.elevenlabs_auth()):
+            return _voice_conflict()
+        if cached:
+            return web.json_response({"ok": True, "url": url, "text": text, "cached": True, **used})
+        bound = ai_accounts.bind(names=True)
+        if not bound["elevenlabs"]:
+            return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
+        if data.get("voice_id"):
+            bound["_voice_generation"] = data["generation"]
     task = _voice_test_inflight.get(name)
     shared = task is not None
     if task is None:                        # the same test already running (card and picker): wait for that one
         task = asyncio.ensure_future(_voice_test_make(name, text, profile, lang, bound))
         _voice_test_inflight[name] = task
         task.add_done_callback(lambda _t, n=name: _voice_test_inflight.pop(n, None))
-    err = await asyncio.shield(task)
+    try:
+        err = await asyncio.shield(task)
+    except aiaccounts.AccountUnavailable:
+        return _voice_conflict()
     if err:
         msg, code = err
         return web.json_response({"error": msg, "error_code": code}, status=502)
@@ -7328,6 +7357,8 @@ async def _voice_test_make(name, text, profile, lang, bound):
         audio = await asyncio.get_running_loop().run_in_executor(None, functools.partial(_tts_bytes, text, profile, bound=bound))
         os.makedirs(_voice_test_dir(), exist_ok=True)
         await asyncio.to_thread(ai_accounts.save_provider_file, os.path.join(_voice_test_dir(), name), audio)
+    except aiaccounts.AccountUnavailable:
+        raise
     except Exception as e:
         msg, code, kind = _provider_error("elevenlabs", e)
         _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind, **_attribution(bound, "elevenlabs"))
@@ -8005,10 +8036,11 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             suggestion = {k: suggestion[k] for k in ("word", "word_en", "sound_description", "image_description")
                           if isinstance(suggestion.get(k), str)}
             suggested_word = _suggested_word(suggestion.get("word", ""))      # FUNK-84: NFC, no article
+            if not suggested_word:
+                raise ValueError
             suggestion["word"] = suggested_word
             auth.check_fields(suggestion.values())
-            if suggested_word:
-                auth.succeeded("suggest")
+            auth.succeeded("suggest")
 
             if suggested_word.lower() in excluded_norm:     # FUNK-84: stored words compared the same way
                 _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost, **_attribution(bound, "openrouter"))
@@ -8148,7 +8180,7 @@ def _free_check(auth, management, steps, details, *, progress=False):
                    reset=view["limit_reset"], budget=remaining))
     steps.append(dict(label="API-Schlüssel", state="ok", free=True))
     if progress:
-        sse_broadcast("ai_test_step", {"id": auth.account_id, "step": "credits"})
+        sse_broadcast("ai_test_step", {"origin": ai_accounts.origin, "id": auth.account_id, "step": "credits"})
     warning = "Guthaben unbekannt. Für dieses Konto braucht OpenRouter einen Verwaltungsschlüssel."
     try:
         if management and not _management_matches(management, key):
@@ -8211,7 +8243,7 @@ def _paid_check(auth, details, steps):
         if skip:
             steps.append(dict(kind=kind, label=label, state="skip", note="Übersprungen"))
             continue
-        sse_broadcast("ai_test_step", {"id": auth.account_id, "step": kind})
+        sse_broadcast("ai_test_step", {"origin": ai_accounts.origin, "id": auth.account_id, "step": kind})
         step = dict(kind=kind, label=label, state="ok")
         steps.append(step)
         try:
@@ -8257,7 +8289,7 @@ def _check_account(ident, paid, rev, *, activating=None, generation=None, force=
     auth, management = pair
     steps, details = [], {}
     if paid:
-        sse_broadcast("ai_test_step", {"id": ident, "step": "check"})
+        sse_broadcast("ai_test_step", {"origin": ai_accounts.origin, "id": ident, "step": "check"})
     try:
         _free_check(auth, management, steps, details, progress=paid)
     except Exception as exc:
@@ -8267,7 +8299,7 @@ def _check_account(ident, paid, rev, *, activating=None, generation=None, force=
         if code == 401 and failure == Failure.KEY_INVALID:
             details["invalid"] = True
             message = aireach.error_text(failure, None, ident.startswith("env-"))
-        details.update(error=message, code=code)
+        details.update(error=message, code=code, failure=failure)
         steps.append(dict(label="Konto prüfen", state="fail", note=message, failure=failure))
         if auth.provider == "openrouter":
             steps.append(dict(label="Kontoguthaben", state="skip", note="Übersprungen"))
@@ -8309,17 +8341,23 @@ def _save_checked_account(ident, body):
             ai_accounts.save_candidate(ident, body, None)
             return _account_snapshot()
     details = {}
+    invalid = False
     try:
         _free_check(auth, management, [], details)
     except aiaccounts.AccountRefusal:
         raise
     except Exception as exc:
-        message, code, _ = _provider_error(auth.provider, exc)
+        message, code, failure = _provider_error(auth.provider, exc)
+        invalid = code == 401 and failure == Failure.KEY_INVALID
         if management:
             message = "Guthaben unbekannt. " + message
         if code in (400, 401, 403, 422):
             raise aiaccounts.AccountRefusal(422, "key_rejected", message) from None
         raise aiaccounts.AccountRefusal(502, "provider", message) from None
+    finally:
+        # /key is validated before looking up membership or reading credits.
+        if ident and management and (invalid or "limit" in details):
+            rev = ai_accounts.candidate_evidence(auth, invalid, rev)
     details["at"] = int(time.time())
     if (details.get("quota", {}).get("remaining") == 0 or details.get("balance", {}).get("usd") == 0
             or details.get("limit", {}).get("remaining") == 0 or details.get("limit", {}).get("budget") == 0):
@@ -8330,7 +8368,7 @@ def _save_checked_account(ident, body):
         return dict(_account_snapshot(), created=saved) if not ident else _account_snapshot()
 
 
-def _activate_checked(ident, body):
+def _activate_checked(ident, body, *, require_fresh=False):
     """The check, selection, audit and returned snapshot share one transaction."""
     for group in _account_snapshot()["providers"].values():
         for a in group["accounts"]:
@@ -8338,6 +8376,10 @@ def _activate_checked(ident, body):
                 continue
             if not a["available"]:
                 raise aiaccounts.AccountUnavailable
+            if require_fresh and (not a["measured_at"] or a["stale"] or a["check_error"]
+                                  or a["health"]["state"] == "unknown"
+                                  or not (a["quota"] or a["balance"].get("usd") is not None)):
+                return None
             if group["active"] != ident:
                 if a["health"]["tone"] == "err" and body.get("confirm_unready") is not True:
                     raise aiaccounts.AccountRefusal(409, "needs_confirm", a["health"]["text"])
@@ -8355,9 +8397,9 @@ def _change_account(action, ident, body):
         if action != "activate":
             ai_accounts.edit(action, ident, body)
             return _account_snapshot()
-        state = ai_accounts.states.get(ident)
-        if state and state.measured_at and not state.check_error and not state.stale:
-            return _activate_checked(ident, body)
+        activated = _activate_checked(ident, body, require_fresh=True)
+        if activated is not None:
+            return activated
     return _check_account(ident, False, body["rev"], activating=body)
 
 
@@ -8410,6 +8452,11 @@ async def _recheck_balances(app):
 _ACCOUNT_OPS = web.AppKey("ai_account_operations", dict)
 
 
+def _account_request(action, ident, body, origin):
+    with ai_accounts.page(origin):
+        return _change_account(action, ident, body)
+
+
 async def api_accounts(request, action):
     ident = request.match_info.get("account_id")
     try:
@@ -8446,7 +8493,7 @@ async def api_accounts(request, action):
                 if op in ops and body["rev"] not in (ops[op][2], ai_accounts.rev):
                     raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
                 if op not in ops:
-                    task = asyncio.create_task(asyncio.to_thread(_change_account, action, ident, body))
+                    task = asyncio.create_task(asyncio.to_thread(_account_request, action, ident, body, _origin(request)))
                     ops[op] = (ident, task, body["rev"])
                     def settled(done):
                         if done.cancelled():
@@ -8460,7 +8507,7 @@ async def api_accounts(request, action):
                     raise aiaccounts.AccountRefusal(409, "not_run", "Kein Test gelaufen, nichts berechnet.")
                 payload = await asyncio.shield(ops[op][1])
             else:
-                payload = await asyncio.to_thread(_change_account, action, ident, body)
+                payload = await asyncio.to_thread(_account_request, action, ident, body, _origin(request))
         if payload.get("error_code") in ("account_gone", "snapshot_unavailable"):
             status = 409
         else:
@@ -8483,7 +8530,8 @@ async def api_accounts(request, action):
 def _account_routes(app):
     app[_ACCOUNT_OPS] = {}
     app.cleanup_ctx.append(_recheck_balances)
-    ai_accounts.on_change = lambda rev: sse_broadcast("ai_accounts", {"rev": rev, "boot_id": ai_accounts.boot_id})
+    ai_accounts.on_change = lambda rev: sse_broadcast("ai_accounts", {
+        "rev": rev, "boot_id": ai_accounts.boot_id, "origin": ai_accounts.origin})
     for method, suffix, action in (
         ("GET", "", "read"), ("POST", "", "add"), ("POST", "/names", "names"),
         ("PATCH", "/{account_id}", "rename"), ("PUT", "/{account_id}/key", "replace"),

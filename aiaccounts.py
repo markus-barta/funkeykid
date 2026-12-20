@@ -18,6 +18,7 @@ import base64
 import hashlib
 import hmac
 import http.client
+import itertools
 import json
 import logging
 import os
@@ -30,8 +31,9 @@ import urllib.request
 import uuid
 from concurrent.futures import Future
 from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import StrEnum
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -47,6 +49,8 @@ HOST = {
 }
 RETENTION = 7 * 86400
 log = logging.getLogger(__name__)
+_page = ContextVar("account_page", default="")
+_PAGE_ID = re.compile(r"[0-9a-f]{12}")
 
 
 def _decode(value):
@@ -93,8 +97,11 @@ def _unseal(cipher, account, prefix=""):
         return cipher.decrypt(nonce, encrypted, _aad(account, prefix + "ciphertext")).decode()
 
 
+# Migration: v1 and v2 share the sealing format. Upgrade on the next atomic
+# write. A PR-1-only downgrade is unsupported (its strict reader quarantines
+# v2). The rollback target is release 84, which ignores .vault/.
 def _empty():
-    return {"version": 1, "rev": 0, "kid": None, "active": dict.fromkeys(HOST), "accounts": [], "audit": []}
+    return {"version": 2, "rev": 0, "kid": None, "active": dict.fromkeys(HOST), "accounts": [], "audit": []}
 
 
 def sensitive(content, secrets):
@@ -165,7 +172,7 @@ def _id(value):
 
 def _validate(doc, cipher):
     if (not isinstance(doc, dict) or doc.keys() != _empty().keys()
-            or type(doc["version"]) is not int or doc["version"] != 1
+            or type(doc["version"]) is not int or doc["version"] not in (1, 2)
             or type(doc["rev"]) is not int or doc["rev"] < 0
             or not isinstance(doc["accounts"], list) or not isinstance(doc["audit"], list)
             or len(doc["audit"]) != min(doc["rev"], 200)
@@ -183,7 +190,10 @@ def _validate(doc, cipher):
             raise ValueError
         seen[ident] = a
         if a["source"] == "env":
-            if (set(a) != common | {"env_var"} or a["env_var"] != HOST[provider][0]
+            fields = common | {"env_var"}
+            if "named" in a and a["named"] is True:
+                fields.add("named")
+            if (set(a) != fields or a["env_var"] != HOST[provider][0]
                     or ident != "env-" + provider or deleted is not None):
                 raise ValueError
         elif a["source"] == "vault" and doc["kid"] and _id(ident):
@@ -200,14 +210,31 @@ def _validate(doc, cipher):
         if ident is not None and (seen[ident]["provider"] != provider or seen[ident]["deleted_at"] is not None):
             raise ValueError
     for row in doc["audit"]:
-        if (not isinstance(row, dict) or set(row) != {"event", "id", "at"} or not _timestamp(row["at"])):
+        if not isinstance(row, dict) or not _timestamp(row.get("at")):
+            raise ValueError
+        fields = {"event", "id", "at"}
+        if row.get("event") == "activate" and "to_name" in row:
+            fields.update(("from_name", "to_name", "provider"))
+            if row["provider"] not in HOST:
+                raise ValueError
+        # Earlier vaults have no attribution or names on ordinary edits.
+        if "origin" in row:
+            if not isinstance(row["origin"], str) or not _PAGE_ID.fullmatch(row["origin"]):
+                raise ValueError
+            fields.add("origin")
+        if "names" in row:
+            if not isinstance(row["names"], list):
+                raise ValueError
+            fields.add("names")
+        fields.update(k for k in ("name", "old_name") if k in row)
+        if set(row) != fields:
             raise ValueError
         event, ident = row["event"], row["id"]
         # A purged account can still have events in the last 200 changes.
-        if event in ("initialize", "purge"):
+        if event in ("initialize", "purge", "names"):
             if ident is not None:
                 raise ValueError
-        elif event in ("add", "delete", "activate", "rename"):
+        elif event in ("add", "delete", "activate", "rename", "restore", "replace"):
             if not _id(ident) and not (event in ("activate", "rename") and ident in seen):
                 raise ValueError
         else:
@@ -216,44 +243,59 @@ def _validate(doc, cipher):
     return decrypted
 
 
+_generations = itertools.count(1)
+_auth_orders = itertools.count(1)
+
+
+@dataclass(eq=False, repr=False)
+class FreeCheck:
+    """One shared provider read. Only its owner does I/O, always outside the vault lock."""
+    done: Future = field(default_factory=Future)
+    previous: Future | None = None
+    follow: "FreeCheck | None" = None
+    auth: "Auth | None" = None
+    management: "Auth | None" = None
+    proposal: "Auth | None" = None
+    rejection: str | None = None
+    detached: bool = False
+    phase: str = "check"
+    progress: list = field(default_factory=list)
+
+
 @dataclass
 class State:
-    health: str = "unknown"
-    balance: float | None = None
-    last_test: int | None = None
-    error_code: int | None = None
-    sequence: int = 0
-    _view: dict | None = field(default=None, repr=False)
-    _lock: object = field(default_factory=threading.Lock, repr=False)
+    generation: int = field(default_factory=_generations.__next__)
+    invalid: bool = False
+    last_errors: dict = field(default_factory=dict)
+    attempted_at: int | None = None
+    measured_at: int | None = None
+    checking: FreeCheck | None = field(default=None, repr=False)
+    check_failure: str | None = None
+    measured_usd: float | None = None
+    check_error: str | None = None
+    stale: bool = False
+    usage_epoch: int = 0
+    receipt: int = 0
+    last_receipt: int = 0
+    auth_order: int = 0
+    details: dict = field(default_factory=dict)
+    test: dict | None = None
+    refreshed: float = float("-inf")
 
-    def start_test(self):
-        with self._lock:
-            self.sequence += 1
-            return self.sequence
-
-    def denied(self, code):
-        # A paid denial has priority at receipt, even over checks started while it was in flight.
-        with self._lock:
-            self.sequence += 1
-            self.health, self.error_code = "error", code
-            self._view = None
-
-    def current(self):
-        with self._lock:
-            return self._view, self.error_code
-
-    def tested(self, sequence, health, balance=None, code=None, view=None):
-        with self._lock:
-            if sequence != self.sequence:
-                return
-            self.last_test = int(time.time())
-            self.health, self.error_code = health, code
-            self._view = view
-            if health != "error":
-                self.balance = balance
+    def authenticate(self, order, *, invalid):
+        # Only validated credentials and definitive invalid-key responses
+        # participate. Counters and receipts have independent orderings.
+        if order > self.auth_order:
+            self.auth_order = order
+            self.invalid = invalid
+            if not invalid and self.check_failure == Failure.KEY_INVALID:
+                self.check_error = self.check_failure = None
+            return True
+        return False
 
 
 class Failure(StrEnum):
+    VOICE = "voice"
     QUOTA = "quota"
     PAYMENT = "payment"
     ACCOUNT_GONE = "account_gone"
@@ -270,6 +312,7 @@ HTTP_KIND = {400: Failure.VALIDATION, 401: Failure.KEY_INVALID, 402: Failure.PAY
               403: Failure.PERMISSION, 422: Failure.VALIDATION, 429: Failure.RATE_LIMIT}
 _PROVIDER_KIND = {
     "quota_exceeded": Failure.QUOTA, "insufficient_quota": Failure.QUOTA, "quota_exhausted": Failure.QUOTA,
+    "voice_not_found": Failure.VOICE, "voice_not_allowed": Failure.VOICE, "voice_access_denied": Failure.VOICE,
     "missing_permissions": Failure.PERMISSION, "voices_read": Failure.PERMISSION,
     "invalid_api_key": Failure.KEY_INVALID, "rate_limit_exceeded": Failure.RATE_LIMIT,
 }
@@ -435,8 +478,6 @@ class _Transfer:
                     response.close()
                     raise ValueError
             except urllib.error.HTTPError as error:
-                if error.code in (401, 402) and auth.test_sequence is None:
-                    auth.state.denied(error.code)
                 self._stream = error.fp
                 self._headers.set_exception(classify_http_error(error))
                 return
@@ -476,11 +517,19 @@ class Auth:
     state: State = field(repr=False)
     provider: str
     store: "Accounts" = field(repr=False)
-    test_sequence: int | None = None
+    role: str = "normal"
+    usage_epoch: int = 0
+    receipt: int = 0
+    order: int = field(default_factory=_auth_orders.__next__)
+
+    def next_call(self):
+        return replace(self, order=next(_auth_orders))
 
     @contextmanager
-    def open(self, request, timeout, *, prerequisites=None, limit=JSON_LIMIT):
+    def open(self, request, timeout, *, prerequisites=None, limit=JSON_LIMIT, action=None):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
+        if self.role in ("candidate", "management") and request.get_method() != "GET":
+            raise AccountUnavailable
         # Do not mutate the caller's request with transport-only credentials.
         request = urllib.request.Request(request.full_url, data=request.data,
                                          headers=dict(request.header_items()), method=request.get_method())
@@ -489,13 +538,37 @@ class Auth:
         if request.data is not None:
             request.add_header("Content-Type", "application/json")
         with self.store.reserve(self, prerequisites):
-            transfer = _Transfer(self, request, timeout, limit, prerequisites)
+            try:
+                transfer = _Transfer(self, request, timeout, limit, prerequisites)
+            except ProviderError as error:
+                if action:
+                    self.store.refused(self, action, error.kind, error.code)
+                raise
+            except (ConnectionError, TimeoutError, ValueError):
+                if action:
+                    self.store.refused(self, action, Failure.NETWORK)
+                raise
+            if action:
+                self.store.possible_spend(self)
             try:
                 yield transfer
+            except (ValueError, ConnectionError, TimeoutError) as exc:
+                if action:
+                    kind = Failure.INVALID_RESPONSE if isinstance(exc, ValueError) else Failure.NETWORK
+                    self.store.refused(self, action, kind)
+                raise
             finally:
                 # A caller may stop after inspecting only the headers.
                 if not transfer._body.done():
                     transfer.read()
+
+    def succeeded(self, action):
+        """Called only after validating the complete paid response."""
+        with self.store._lock:
+            if self.store.states.get(self.account_id) is self.state:
+                self.state.authenticate(self.order, invalid=False)
+                self.state.last_errors.pop(action, None)
+                self.store.changed()
 
     def check_output(self, *parts):
         check_output(self.store.snapshot()._values + (self.key.encode(),), *parts)
@@ -521,14 +594,20 @@ class Auth:
         self.check_fields((content,))
         return content
 
-    def tested(self, health, balance=None, code=None, view=None):
-        with self.store._lock:
-            if self.store._selected(self.provider) == self.account_id:
-                self.state.tested(self.test_sequence, health, balance, code, view)
-
 
 class AccountUnavailable(Exception):
     """The selected credential disappeared before a paid dispatch."""
+
+
+class DuplicateKey(ValueError):
+    pass
+
+
+class AccountRefusal(Exception):
+    def __init__(self, status, code, message, *, confirm_rev=None):
+        super().__init__(message)
+        self.status, self.code = status, code
+        self.confirm_rev = confirm_rev
 
 
 class Accounts:
@@ -540,12 +619,73 @@ class Accounts:
         self._keys = None
         self.states = {}
         self._inflight = {}
+        self._expired = set()
         self._decrypted = {}
         self._stored = ()
         self._snapshot_lock = threading.Lock()
         self._snapshot = SecretSnapshot(0, ())
         self._snapshot_inputs = None
         self.on_secrets_changed = None
+        self.on_change = None
+        self.reach_signature = None
+        self.boot_id = uuid.uuid4().hex
+        self.on_paid = None
+        self.cooldowns = {}
+        # Public revisions include volatile health and survive a normal restart
+        # without writing balances or test results to the vault.
+        self.rev = time.time_ns() // 1000
+
+    @contextmanager
+    def page(self, value):
+        token = _page.set(value if _PAGE_ID.fullmatch(value) and not self.contains_secret(value) else "")
+        try:
+            yield
+        finally:
+            _page.reset(token)
+
+    @property
+    def origin(self):
+        return _page.get()
+
+    def changed(self):
+        self.rev += 1
+        if self.on_change:
+            self.on_change(self.rev)
+
+    def refused(self, auth, action, kind, code=None):
+        with self._lock:
+            state = auth.state
+            if self.states.get(auth.account_id) is not state:
+                return
+            if code == 401 and kind == Failure.KEY_INVALID:
+                state.authenticate(auth.order, invalid=True)
+            if action == "tts" and code == 404:
+                kind = Failure.VOICE
+            state.last_errors[action] = dict(at=int(time.time()), kind=kind)
+            self.changed()
+
+    def possible_spend(self, auth):
+        # Headers establish possible billing, never successful authentication.
+        with self._lock:
+            state = auth.state
+            if self.states.get(auth.account_id) is not state:
+                return
+            state.stale = True
+            state.usage_epoch += 1
+            if self.on_paid:
+                self.on_paid(auth.account_id, state.generation)
+            self.changed()
+
+    @contextmanager
+    def transaction(self, rev=None, *, write=False, snapshot=False):
+        with self._lock:
+            if write and self.locked:
+                raise PermissionError
+            if rev is not None and (type(rev) is not int or rev != self.rev):
+                raise AccountRefusal(409, "stale", "Die Konten haben sich geändert. Bitte prüfe den neuen Stand.")
+            if write or snapshot:
+                self.purge()
+            yield
 
     @property
     def locked(self):
@@ -615,8 +755,26 @@ class Accounts:
 
     def _save(self, accounts, active, event, ident=None):
         """The caller holds the settings RLock. Publish a new snapshot only after replacement."""
-        audit = self._doc["audit"] + [dict(at=int(time.time()), event=event, id=ident)]
-        doc = dict(self._doc, rev=self._doc["rev"] + 1, accounts=accounts, active=active,
+        entry = dict(at=int(time.time()), event=event, id=ident)
+        if self.origin:
+            entry["origin"] = self.origin
+        if event == "activate":
+            target = self._find(ident)
+            provider = target["provider"]
+            previous = self._selected(provider)
+            entry.update(provider=provider, from_name=self._find(previous)["name"] if previous else None,
+                         to_name=target["name"])
+        elif ident:
+            entry["name"] = next(a["name"] for a in accounts if a["id"] == ident)
+            if event == "rename":
+                entry["old_name"] = self._find(ident)["name"]
+        else:
+            before, after = self._doc["accounts"], accounts
+            if event == "purge":
+                before, after = after, before
+            entry["names"] = [a["name"] for a in after if a not in before]
+        audit = self._doc["audit"] + [entry]
+        doc = dict(self._doc, version=2, rev=self._doc["rev"] + 1, accounts=accounts, active=active,
                    kid=self._keys[2] if self._keys else None, audit=audit[-200:])
         decrypted, stored = self._validate_document(doc, self._keys)
         payload = json.dumps(doc, ensure_ascii=False).encode()
@@ -630,8 +788,29 @@ class Accounts:
         self._publish(doc, decrypted, stored)
 
     def _publish(self, doc, decrypted, stored):
+        last = doc["audit"][-1]
+        ident = last["id"]
+        # Also invalidate on directory fsync errors after a successful rename.
+        if last["event"] == "delete" or (last["event"] == "replace" and
+                                          self._decrypted.get(ident) != decrypted.get(ident)):
+            self.states.pop(ident, None)
+        elif last["event"] == "replace" and ident + "-mgmt" not in decrypted:
+            state = self.states.setdefault(ident, State())
+            if state.checking:
+                state.checking.detached = True
+            state.details = dict(state.details, balance={"state": "unknown", "usd": None})
+            state.check_error = state.check_failure = None
+            state.refreshed = float("-inf")
         self._doc, self._decrypted, self._stored = doc, decrypted, stored
         self.snapshot()
+        if last["event"] == "activate":
+            # Like server.py, write to the service's stdout. A closed log
+            # stream must not turn a committed switch into a failed request.
+            try:
+                print(f"[ai-accounts] {last['from_name'] or '–'} → {last['to_name']}", flush=True)
+            except (OSError, UnicodeError):
+                pass
+        self.changed()
 
     def _host_key(self, provider):
         return _usable_key(provider, self._env.get(HOST[provider][0]))
@@ -662,6 +841,13 @@ class Accounts:
         secrets = tuple(stored) if loading else self._host_secrets() + tuple(stored)
         for account in doc["accounts"]:
             _validate_name(account["name"], secrets)
+        for row in doc["audit"]:
+            for name in row.get("names", []) + [row[k] for k in ("name", "old_name") if k in row]:
+                _validate_name(name, secrets)
+            if "to_name" in row:
+                _validate_name(row["to_name"], secrets)
+                if row["from_name"] is not None:
+                    _validate_name(row["from_name"], secrets)
         return decrypted, tuple(stored)
 
     @property
@@ -718,40 +904,46 @@ class Accounts:
             accounts = [dict(a, name=name) if a is target else a for a in self._doc["accounts"]]
             self._save(accounts, self._doc["active"], "rename", ident)
 
-    def add(self, provider, name, key, management_key=None):
+    def _check_new(self, provider, supplied):
+        if any(not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value)
+               for value in supplied):
+            raise ValueError("Der Schlüssel hat kein gültiges Format.")
+
+        def fingerprint(value):
+            return hmac.digest(self._keys[1], value.encode(), hashlib.sha256)
+
+        # Host keys can change. Compare live fingerprints without storing them.
+        existing = self._credentials()
+        fingerprints = [fingerprint(value) for value in existing]
+        duplicate = False
+        for value in supplied:
+            wanted = fingerprint(value)
+            for other in fingerprints:
+                duplicate |= hmac.compare_digest(wanted, other)
+            fingerprints.append(wanted)
+        if duplicate:
+            raise DuplicateKey("Dieser Schlüssel ist bereits hinterlegt.")
+        for value in supplied:
+            _check_key(provider, value)
+
+    def add(self, provider, name, key, management_key=None, *, select_first=False):
         with self._lock:
             if self.locked:
                 raise PermissionError
             if (provider not in HOST
                     or management_key is not None and provider != "openrouter"):
                 raise ValueError
-            supplied = [key] if management_key is None else [key, management_key]
-            if any(not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value)
-                   for value in supplied):
-                raise ValueError("Der Schlüssel hat kein gültiges Format.")
-
-            def fingerprint(value):
-                return hmac.digest(self._keys[1], value.encode(), hashlib.sha256)
-
-            # Host keys can change. Compare live fingerprints without storing them.
-            existing = self._credentials()
-            fingerprints = [fingerprint(value) for value in existing]
-            duplicate = False
-            for value in supplied:
-                wanted = fingerprint(value)
-                for other in fingerprints:
-                    duplicate |= hmac.compare_digest(wanted, other)
-                fingerprints.append(wanted)
-            if duplicate:
-                raise ValueError("Dieser Schlüssel ist bereits hinterlegt.")
-            for value in supplied:
-                _check_key(provider, value)
+            self.purge()
+            self._check_new(provider, [key] if management_key is None else [key, management_key])
             account = dict(id=uuid.uuid4().hex, provider=provider, name=name, source="vault",
                            created_at=int(time.time()), deleted_at=None)
             account.update(_seal(self._keys[0], account, key))
             if management_key:
                 account.update(_seal(self._keys[0], account, management_key, "mgmt_"))
-            self._save(self._doc["accounts"] + [account], self._doc["active"], "add", account["id"])
+            active = dict(self._doc["active"])
+            if select_first and not self._selected(provider):
+                active[provider] = account["id"]
+            self._save(self._doc["accounts"] + [account], active, "add", account["id"])
             return account["id"]
 
     def _find(self, ident):
@@ -784,13 +976,20 @@ class Accounts:
 
     def purge(self):
         with self._lock:
-            if self.locked:
-                return
             cutoff = time.time() - RETENTION
-            keep = [a for a in self._doc["accounts"]
-                    if a["deleted_at"] is None or a["deleted_at"] > cutoff or a["id"] in self._inflight]
-            if len(keep) != len(self._doc["accounts"]):
+            expired = {a["id"] for a in self._doc["accounts"]
+                       if a["deleted_at"] is not None and a["deleted_at"] <= cutoff}
+            removable = set() if self.locked else expired.difference(self._inflight)
+            if removable:
+                keep = [a for a in self._doc["accounts"] if a["id"] not in removable]
                 self._save(keep, self._doc["active"], "purge")
+                for ident in removable:
+                    self.states.pop(ident, None)
+                    self.cooldowns.pop(ident, None)
+            elif self._expired != expired:
+                # A locked vault or an in-flight call can delay physical deletion.
+                self.changed()
+            self._expired = expired - removable
 
     def _selected(self, provider):
         ident = self._doc["active"][provider]
@@ -798,13 +997,22 @@ class Accounts:
             return "env-" + provider if self._host_key(provider) else None
         return ident if self._decrypted.get(ident) else None
 
-    def bind(self):
+    def display_name(self, ident):
+        for a in self._doc["accounts"]:
+            if a["id"] == ident:
+                return a["name"]
+        return next((name for p, (_, name) in HOST.items() if ident == "env-" + p), None)
+
+    def bind(self, *, names=False):
         """Bind provider IDs at enqueue, including optional translation and all bulk retries.
         A switch affects future jobs only. Resolve each credential just before dispatch,
         without holding the write lock over the network or falling back after deletion.
         """
         with self._lock:
-            return {provider: self._selected(provider) for provider in HOST}
+            bound = {provider: self._selected(provider) for provider in HOST}
+            if names:
+                bound["_names"] = {p: self.display_name(ident) for p, ident in bound.items()}
+            return bound
 
     def _resolve(self, provider, ident):
         if ident == "env-" + provider:
@@ -821,15 +1029,6 @@ class Accounts:
             raise AccountUnavailable
         return key
 
-    def current_status(self):
-        """Take both active selections and their latest health views together."""
-        with self._lock:
-            result = {}
-            for provider in HOST:
-                ident = self._selected(provider)
-                result[provider] = self.states.setdefault(ident, State()).current() if ident else None
-            return result
-
     def preflight_sound(self, bound):
         """Both accounts stay prerequisites even when translation is cached.
         Only jobs bound without OpenRouter may skip it.
@@ -841,7 +1040,18 @@ class Accounts:
 
     def check_dispatch(self, auth, prerequisites):
         with self._lock:
-            if self._resolve(auth.provider, auth.account_id) != auth.key:
+            if auth.role == "candidate":
+                # Only used by the free validation calls, before a key is stored.
+                if self.locked:
+                    raise AccountUnavailable
+                return
+            if self.states.get(auth.account_id) is not auth.state:
+                raise AccountUnavailable
+            if auth.role == "management":
+                self._resolve(auth.provider, auth.account_id)
+                if self._decrypted.get(auth.account_id + "-mgmt") != auth.key:
+                    raise AccountUnavailable
+            elif self._resolve(auth.provider, auth.account_id) != auth.key:
                 raise AccountUnavailable
             if prerequisites is not None:
                 self.preflight_sound(prerequisites)
@@ -863,18 +1073,234 @@ class Accounts:
                 if not self._inflight[ident]:
                     del self._inflight[ident]
 
-    def _auth(self, provider, bound, test):
+    def _auth(self, provider, bound):
         with self._lock:
             ident = self._selected(provider) if bound is None else bound[provider]
             if ident is None:
                 return None
             key = self._resolve(provider, ident)
-            headers = {"Authorization": f"Bearer {key}"} if provider == "openrouter" else {"xi-api-key": key}
             state = self.states.setdefault(ident, State())
-            return Auth(ident, key, headers, state, provider, self, state.start_test() if test else None)
+            if bound and provider == "elevenlabs" and bound.get("_voice_generation", state.generation) != state.generation:
+                raise AccountUnavailable
+            return self._make_auth(provider, ident, key, state)
 
-    def openrouter_auth(self, bound=None, *, test=False):
-        return self._auth("openrouter", bound, test)
+    def _make_auth(self, provider, ident, key, state, role="normal"):
+        headers = {"Authorization": f"Bearer {key}"} if provider == "openrouter" else {"xi-api-key": key}
+        return Auth(ident, key, headers, state, provider, self, role,
+                    state.usage_epoch, state.receipt)
 
-    def elevenlabs_auth(self, bound=None, *, test=False):
-        return self._auth("elevenlabs", bound, test)
+    def openrouter_auth(self, bound=None):
+        return self._auth("openrouter", bound)
+
+    def elevenlabs_auth(self, bound=None):
+        return self._auth("elevenlabs", bound)
+
+    # The following operations are called inside transaction(). The caller
+    # drops it for provider I/O and checks the revision again before saving.
+    def _measurements(self, ident):
+        state = self.states.setdefault(ident, State())
+        return dict(generation=state.generation, stale=state.stale, invalid=state.invalid,
+                    last_errors=dict(state.last_errors), attempted_at=state.attempted_at,
+                    measured_at=state.measured_at, measured_usd=state.measured_usd, check_error=state.check_error,
+                    details=state.details, test=state.test)
+
+    def rows(self):
+        rows = []
+        for a in self._doc["accounts"]:
+            ident, provider = a["id"], a["provider"]
+            deleted = a["deleted_at"]
+            if ident in self._expired:
+                continue
+            host = a["source"] == "env"
+            available = bool(self._host_key(provider) if host else not self.locked and self._decrypted.get(ident))
+            rows.append(dict(id=ident, provider=provider, name=a["name"], source=a["source"],
+                             pending=host and not a.get("named"), available=available,
+                             removable=not host and self._doc["active"][provider] != ident,
+                             management_key="mgmt_ciphertext" in a,
+                             expires=deleted + RETENTION if deleted is not None else None,
+                             **self._measurements(ident)))
+        # A corrupt or locked document may never have imported a working host.
+        for provider, (_, name) in HOST.items():
+            ident = "env-" + provider
+            if self._host_key(provider) and not any(a["id"] == ident for a in rows):
+                rows.append(dict(id=ident, provider=provider, name=name, source="env", pending=False,
+                                 available=True, removable=False, management_key=False, expires=None,
+                                 **self._measurements(ident)))
+        return rows
+
+    def switches(self):
+        return [dict(rev=self._doc["rev"] - i, at=r["at"], provider=r["provider"],
+                     old=r["from_name"], new=r["to_name"], origin=r.get("origin", ""))
+                for i, r in enumerate(reversed(self._doc["audit"])) if "to_name" in r][:20]
+
+    def _name(self, provider, name, ident=None):
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or not name.strip().isprintable():
+            raise AccountRefusal(422, "name", "Bitte gib einen Kontonamen mit 1 bis 60 Zeichen ein.")
+        name = name.strip()
+        _validate_name(name, self.snapshot()._values)
+        if any(a["provider"] == provider and a["id"] != ident and a["deleted_at"] is None
+               and a["name"].casefold() == name.casefold() for a in self._doc["accounts"]):
+            raise AccountRefusal(409, "name_taken", "Diesen Kontonamen gibt es schon.")
+        return name
+
+    def edit(self, action, ident, body):
+        accounts = self._doc["accounts"]
+        if action == "names":
+            names = body.get("names")
+            pending = {a["id"] for a in accounts if a["source"] == "env" and not a.get("named")}
+            if not pending or not isinstance(names, dict) or set(names) != pending:
+                raise AccountRefusal(409, "names", "Bitte lade die Konten neu. Die Liste hat sich geändert.")
+            accounts = [dict(a, named=True, name=self._name(a["provider"], names[a["id"]], a["id"]))
+                        if a["id"] in pending else a for a in accounts]
+        elif action == "restore":
+            target = next((a for a in accounts if a["id"] == ident and a["deleted_at"] is not None
+                           and a["deleted_at"] + RETENTION > time.time()), None)
+            if not target:
+                raise KeyError
+            self._name(target["provider"], target["name"], ident)
+            accounts = [dict(a, deleted_at=None) if a is target else a for a in accounts]
+        elif action == "rename":
+            target = self._find(ident)
+            return self.rename(ident, self._name(target["provider"], body.get("name"), ident))
+        elif action == "delete":
+            target = self._find(ident)
+            if target["source"] == "env" or ident in self._doc["active"].values():
+                raise AccountRefusal(409, "protected", "Host-Konten und aktive Konten bleiben erhalten.")
+            return self.delete(ident)
+        else:
+            raise ValueError
+        self._save(accounts, self._doc["active"], action, ident)
+
+    def candidate(self, ident, body):
+        """Validate locally before sending anything. Keep credentials inside Auth."""
+        if ident:
+            target = self._find(ident)
+            if target["source"] != "vault":
+                raise AccountRefusal(409, "host", "Diesen Schlüssel kannst du nur am Host ändern.")
+            provider = target["provider"]
+            if ("key" in body) == ("mgmt_key" in body):
+                raise ValueError
+        else:
+            provider = body.get("provider")
+            if provider not in HOST or "key" not in body:
+                raise ValueError
+        if "mgmt_key" in body and provider != "openrouter":
+            raise ValueError
+        supplied = [body[k] for k in ("key", "mgmt_key") if k in body and not (k == "mgmt_key" and body[k] is None)]
+        try:
+            self._check_new(provider, supplied)
+        except DuplicateKey:
+            raise AccountRefusal(409, "duplicate", "Dieser Schlüssel ist bereits hinterlegt. Prüfe auch den Papierkorb.") from None
+        if not ident:
+            name = self._name(provider, body.get("name"))
+            _validate_name(name, tuple(v.encode() for v in supplied))
+        management = body.get("mgmt_key")
+        def provisional(value):
+            return self._make_auth(provider, uuid.uuid4().hex, value, State(), "candidate")
+        auth = provisional(body["key"]) if "key" in body else None
+        return auth, provisional(management) if management else None
+
+    def save_candidate(self, ident, body, details):
+        if not ident:
+            ident = self.add(body["provider"], body["name"].strip(), body["key"], body.get("mgmt_key"), select_first=True)
+        else:
+            target = self._find(ident)
+            updated = dict(target)
+            updated.pop("mgmt_ciphertext", None)
+            updated.pop("mgmt_nonce", None)
+            if "key" in body:
+                updated.update(_seal(self._keys[0], target, body["key"]))
+            elif body["mgmt_key"]:
+                updated.update(_seal(self._keys[0], target, body["mgmt_key"], "mgmt_"))
+            accounts = [updated if a is target else a for a in self._doc["accounts"]]
+            self._save(accounts, self._doc["active"], "replace", ident)
+        if "key" in body:
+            self.states[ident] = State(refreshed=time.monotonic())
+            self._measured(self.states[ident], details)
+        return ident
+
+    def begin_check(self, ident, paid, *, force=False, proposal=None, progress_id=None):
+        """Reserve the caller's receipt separately from the shared free phase."""
+        row = next((a for a in self.rows() if a["id"] == ident and not a["expires"]), None)
+        if not row:
+            raise KeyError
+        if not row["available"]:
+            if self.locked and row["source"] == "vault":
+                raise PermissionError
+            raise AccountUnavailable
+        state = self.states.setdefault(ident, State())
+        now = time.monotonic()
+        if paid and now - self.cooldowns.get(ident, float("-inf")) < 10:
+            raise AccountRefusal(429, "cooldown", "Bitte warte zehn Sekunden bis zum nächsten Test.")
+        if not state.checking and not paid and not force and now - state.refreshed < 10:
+            return None
+        if paid:
+            self.cooldowns[ident] = now
+            state.receipt += 1
+        auth = self._auth(row["provider"], {row["provider"]: ident})
+        check = state.checking
+        owner = check is None
+        if owner:
+            state.checking = check = FreeCheck()
+            self.start_check(check, auth)
+        elif check.auth and (check.auth.usage_epoch != state.usage_epoch or check.detached):
+            # Reserve exactly one successor, even if a waiter wakes after it finishes.
+            owner = check.follow is None
+            if owner:
+                check.follow = FreeCheck(previous=check.done)
+            check = check.follow
+        if proposal and not check.proposal:
+            check.proposal = proposal
+        if progress_id:
+            check.progress.append((self.origin, progress_id))
+        return auth, check, owner
+
+    def start_check(self, check, auth):
+        ident, state = auth.account_id, auth.state
+        if self.states.get(ident) is not state:
+            raise AccountUnavailable
+        state.refreshed = time.monotonic()
+        check.auth = self._auth(auth.provider, {auth.provider: ident}) if check.previous else auth
+        management = self._decrypted.get(ident + "-mgmt")
+        if management:
+            check.management = self._make_auth(auth.provider, ident, management, state, "management")
+
+    @staticmethod
+    def _measured(state, details):
+        # Commit the attempt, validated metadata and balance together. Missing
+        # credits make spendable unknown without undoing a known minimum refusal.
+        state.attempted_at = details["at"]
+        state.check_failure = details.get("failure")
+        state.check_error = details.get("error") or details.get("balance", {}).get("warning")
+        if state.check_failure == Failure.KEY_INVALID and not state.invalid:
+            state.check_error = state.check_failure = None
+        if "error" not in details:
+            state.details = details
+            if "quota" in details or details.get("balance", {}).get("usd") is not None:
+                state.measured_usd = details.get("balance", {}).get("usd")
+                state.measured_at = details["at"]
+                state.stale = False
+
+    def finish_measurement(self, check, details):
+        auth = check.auth
+        state = auth.state
+        if self.states.get(auth.account_id) is not state:
+            raise AccountUnavailable
+        previous = state.invalid, state.check_error
+        if details.get("invalid") or "error" not in details:
+            state.authenticate(auth.order, invalid=bool(details.get("invalid")))
+        if auth.usage_epoch == state.usage_epoch and not check.detached:
+            self._measured(state, details)
+        elif previous == (state.invalid, state.check_error):
+            return  # Superseded counters alone must not invalidate a waiting selection.
+        self.changed()
+
+    def finish_receipt(self, auth, result):
+        state = auth.state
+        if self.states.get(auth.account_id) is not state:
+            return False
+        if auth.receipt > state.last_receipt:
+            state.last_receipt = auth.receipt
+            state.test = result
+            self.changed()
+        return True

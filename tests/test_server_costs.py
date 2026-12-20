@@ -79,7 +79,7 @@ def test_the_ledger_is_saved_by_the_writer_and_read_back(ledger):
     assert server._ai_log_flush(5)
     saved = json.loads(ledger.read_text(encoding="utf-8"))
     day = server._cost_day()
-    assert saved["days"][day]["openrouter"]["image"] == {"n": 1, "usd": 0.04}
+    assert saved["days"][day]["openrouter"]["image"] == {"n": 1, "usd": 0.04, "measured_n": 1, "measured": "0.04"}
     server._costs["days"] = {}
     server._costs_load()
     assert server._costs["days"][day]["elevenlabs"]["tts"] == {"n": 1, "chars": 33}
@@ -167,7 +167,7 @@ def test_a_translation_counts_openrouters_cost_and_logs_it(ledger, monkeypatch):
     out, err = server._to_english_ex("bellender Hund", "sound")
     assert (out, err) == ("barking dog", None)
     day = server._cost_day()
-    assert server._costs["days"][day]["openrouter"]["translate"] == {"n": 1, "usd": 0.00021}
+    assert server._costs["days"][day]["openrouter"]["translate"] == {"n": 1, "usd": 0.00021, "measured_n": 1, "measured": "0.00021"}
     assert server.ai_log[-1]["cost_usd"] == 0.00021 and server.ai_log[-1]["action"] == "translate"
 
 
@@ -251,7 +251,7 @@ def test_elevenlabs_own_figure_is_used_when_it_sends_one(ledger, monkeypatch):
             self.headers = {**self.headers, "character-cost": "7"}
     monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: WithHeader())
     server._tts_bytes("Bär. Eis.", {"voice_id": "v1", "model": "eleven_flash_v2_5", "lang": "de"})
-    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 7.0, "units_n": 1}
+    assert server._costs["days"][server._cost_day()]["elevenlabs"]["tts"] == {"n": 1, "chars": 9, "units": 7.0, "units_n": 1, "measured_n": 1, "measured": "7"}
     assert server._el_units(type("R", (), {"headers": {"character-cost": "x"}})(), 4.5) == 4.5
 
 
@@ -344,3 +344,23 @@ def test_recorded_spending_is_shown_even_after_a_clock_correction(ledger, monkey
     s = server._costs_summary(ts("2026-11-30", 23) + 3595)
     assert s["today"]["openrouter"]["usd"] == 0.04 and s["coverage"]["today"] == "partial"
     assert s["coverage"]["month"] == "partial"
+
+
+@pytest.mark.parametrize("header", ["", "NaN", "inf", "1e2", "1,5", "1.2.3", "-0.1", "1000000000000", "1"*50])
+def test_bad_character_cost_uses_estimate(header):
+    assert server._el_units(type("R", (), {"headers": {"character-cost": header}})(), 4.5) == 4.5
+
+
+@pytest.mark.parametrize("header, expected", [("0.0", 0), (" 3.5 ", 3.5), ("6.125", 6.125)])
+def test_fractional_voice_charge_survives_ledger_reload(ledger, monkeypatch, header, expected):
+    def charged(*args, **kwargs):
+        resp = FakeResp(b"ID3" + b"0"*1997)
+        resp.headers = {**resp.headers, "character-cost": header}
+        return resp
+    monkeypatch.setattr("aiaccounts._Transfer._open", charged)
+    server._tts_bytes("Test", {"voice_id": "v1", "model": "eleven_v4"})
+    server._costs_persist()
+    server._costs_load()
+    row = server._costs["days"][server._cost_day()]["elevenlabs"]["tts"]
+    assert row["measured"] == str(expected) and row["units"] == expected
+    assert server._costs_summary()["today"]["elevenlabs"]["units"] == expected

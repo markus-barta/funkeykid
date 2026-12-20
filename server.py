@@ -6694,11 +6694,13 @@ async def api_generate_sound(request):
 
 def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
     """Background worker for image generation."""
-    import urllib.request, base64, shutil
+    import urllib.request, base64
+    from io import BytesIO
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
     bound = bound or ai_accounts.bind()
     try:                                    # FUNK-146: before anything is sent: no call, no cost
+        from PIL import Image
         model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
         os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
         os.makedirs(AI_IMAGES_RESIZED_DIR, exist_ok=True)
@@ -6726,20 +6728,17 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
         b64 = url.split(",", 1)[1]
         img_data = auth.checked(base64.b64decode(b64))
         # FUNK-73: staged first, then published exclusively (never over a file, never through a link)
-        orig = _staging(filename.rpartition(".")[2] or "png")
-        small = _staging(filename.rpartition(".")[2] or "png")
+        orig, small = _staging("png"), _staging("png")
         try:
-            with open(orig, "xb") as f:
-                f.write(img_data)
-            try:
-                from PIL import Image
-                from io import BytesIO
-                img = Image.open(BytesIO(img_data))
-                img = img.resize((64, 64), Image.LANCZOS)
-                img.save(small, format=img.format or "PNG")
-            except ImportError:
-                with open(small, "wb") as f:
+            with Image.open(BytesIO(img_data)) as image:
+                if image.format != "PNG":
+                    encoded = BytesIO()
+                    image = image.convert("RGBA")
+                    image.save(encoded, format="PNG")
+                    img_data = auth.checked(encoded.getvalue())
+                with open(orig, "xb") as f:
                     f.write(img_data)
+                image.resize((64, 64), Image.LANCZOS).save(small, format="PNG")
             os.makedirs(IMAGES_DIR, exist_ok=True)
             with ai_accounts.provider_commit(img_data, Path(small).read_bytes()):
                 _publish_exact(small, os.path.join(IMAGES_DIR, filename))
@@ -6804,7 +6803,7 @@ async def api_generate_image(request):
     prompt = data.get("prompt", _get_image_prompt().format(description=description))
     filename = _claim_generation_name(data.get("filename"), _slugify(word), "image")
     if not filename:
-        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit .png, .jpg, .jpeg oder .gif."}, status=400)
+        return web.json_response({"error": "Bitte wähle einen gültigen Dateinamen mit der Endung .png."}, status=400)
     model = data.get("model")
     try:
         target = _job_target(data.get("target"), "IMG")
@@ -8680,14 +8679,16 @@ _MEDIA_NAME = re.compile(r"[^/\\\x00]{1,%d}" % MEDIA_NAME_MAX)
 
 def _claim_generation_name(requested, base, kind):
     """Only claim names the library can serve. Uploads have separate conversion rules."""
-    extensions = ("mp3",) if kind == "sound" else UPLOAD_EXTS["image"]
+    if kind == "sound":
+        extension, allowed, folders = "mp3", ("mp3",), SOUND_DIRS
+    else:
+        extension, allowed, folders = "png", UPLOAD_EXTS["image"], IMAGE_DIRS
     if isinstance(requested, str) and "." in requested:
         stem, _, ext = requested.rpartition(".")
-        if ext.lower() not in extensions:
+        if ext.lower() not in allowed:
             return None
-        requested = stem + "." + ext.lower()
-    folders = SOUND_DIRS if kind == "sound" else IMAGE_DIRS
-    return _claim_media_name(requested, base, extensions[0], folders)
+        requested = stem + "." + extension
+    return _claim_media_name(requested, base, extension, folders)
 
 
 def _claim_media_name(requested, base, ext, folders):

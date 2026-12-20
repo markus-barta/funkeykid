@@ -207,6 +207,29 @@ def test_the_image_worker_publishes_a_picture_and_its_cost(server, world):
     assert os.listdir(os.path.join(server.DATA_DIR, ".staging")) == []
 
 
+@pytest.mark.parametrize("ext", ["png", "jpg", "JPEG", "gif"])
+def test_generated_names_and_all_three_images_are_png(server, world, monkeypatch, ext):
+    from PIL import Image
+
+    # A provider may supply JPEG regardless of the requested library name.
+    source = io.BytesIO()
+    Image.new("RGB", (96, 80), "red").save(source, format="JPEG")
+    url = "data:image/jpeg;base64," + base64.b64encode(source.getvalue()).decode()
+    world.answer = {"choices": [{"message": {"images": [{"image_url": {"url": url}}]}}]}
+    monkeypatch.setattr(server, "_issued_media_names", {"ball.png"})
+    monkeypatch.setattr(server, "settings", {})
+    monkeypatch.setattr(server, "_job_start", lambda *args: server._job_run(*args) or True)
+    response = asyncio.run(server.api_generate_image(Req({"word": "Ball", "filename": "ball." + ext})))
+    result = json.loads(response.body)
+    assert response.status == 200 and result["filename"] == "ball-2.png"
+    assert server.gen_jobs[result["job_id"]]["path"] == "/images/ball-2.png"
+    for folder in server.IMAGE_DIRS:
+        with Image.open(os.path.join(folder, result["filename"])) as saved:
+            saved.load()
+            assert saved.format == "PNG"
+            assert saved.size == ((96, 80) if folder == server.AI_IMAGES_ORIG_DIR else (64, 64))
+
+
 def test_an_answer_without_a_picture_is_paid_and_says_so(server, world):
     world.answer = {"choices": [{"message": {"content": "Ich kann keine Bilder."}}], "usage": {"cost": 0.01}}
     job(server)

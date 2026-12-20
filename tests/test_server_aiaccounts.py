@@ -1423,8 +1423,6 @@ def test_unsupported_generation_names_are_refused_before_dispatch(accounts, tmp_
 
     asyncio.run(run())
     assert not server.gen_jobs and not server._issued_media_names
-    for ext in server.UPLOAD_EXTS["image"]:
-        assert server._claim_generation_name("bild." + ext.upper(), "x", "image") == "bild." + ext
     assert server._claim_generation_name("Wort", "x", "sound") == "Wort.mp3"
 
 

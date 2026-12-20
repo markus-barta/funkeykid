@@ -181,12 +181,21 @@ def random_color():
 
 def tts_speak(text, config):
     """Speak text via ElevenLabs TTS with caching."""
+    model = "eleven_multilingual_v2"
+    try:
+        aiaccounts.check_tts_input(text, model)
+    except aiaccounts.TTSInputError as e:
+        mqtt_log(str(e), "warning")
+        return
     tts_config = config.get("tts", {})
     cache_dir = tts_config.get("cache_dir", "/var/lib/funkeykid-sounds/tts-cache")
     os.makedirs(cache_dir, exist_ok=True)
 
     # Check cache first
     safe_name = text.replace(" ", "_").replace("/", "_")
+    if len(os.fsencode(safe_name)) > 250:
+        import hashlib
+        safe_name = hashlib.sha256(text.encode()).hexdigest()
     cache_file = os.path.join(cache_dir, f"{safe_name}.mp3")
 
     if os.path.exists(cache_file):
@@ -205,7 +214,7 @@ def tts_speak(text, config):
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
             data=json.dumps({
                 "text": text,
-                "model_id": "eleven_multilingual_v2",
+                "model_id": model,
                 "voice_settings": {"stability": 0.75, "similarity_boost": 0.75},
             }).encode(),
         )

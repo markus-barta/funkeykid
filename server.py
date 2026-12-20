@@ -755,7 +755,7 @@ class _BadRequest(_Refused):
 
 
 # Their texts are written for the parent. Every other ValueError is Python's own (a body that is not JSON).
-_REFUSALS = (_Refused, keymap.KeymapError, profiles.ProfileError, progress.ProgressError, quiz.QuizError, setbundle.BundleError)
+_REFUSALS = (_Refused, aiaccounts.TTSInputError, keymap.KeymapError, profiles.ProfileError, progress.ProgressError, quiz.QuizError, setbundle.BundleError)
 
 
 def _refused(e):
@@ -6273,6 +6273,8 @@ def _provider_error(provider, exc):
         return _http_message(provider, exc.code, kind), exc.code, kind
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
         return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, Failure.NETWORK
+    if isinstance(exc, aiaccounts.TTSInputError):
+        return str(exc), None, Failure.VALIDATION
     if isinstance(exc, _MissingImage):
         return "OpenRouter: Keine Bilddaten erhalten", None, Failure.INVALID_RESPONSE
     if isinstance(exc, _Refused):                   # our own checks: empty result, no image data
@@ -6829,6 +6831,7 @@ def _tts_request(text, profile):
 
 def _tts_bytes(text, profile, timeout=30, *, bound=None):
     """MP3 bytes for text in the profile's voice (blocking)."""
+    aiaccounts.check_tts_input(text, profile["model"])
     req = _tts_request(text, profile)
     auth = ai_accounts.elevenlabs_auth(bound)
     if not auth:
@@ -6905,12 +6908,16 @@ def _gen_tts_worker(job_id, text, voice, filename, bound=None):
 
 
 async def api_generate_tts(request):
-    """Start TTS generation — returns job ID immediately. Uses ElevenLabs multilingual v2."""
+    """Start TTS generation using the German voice profile."""
     data = await _json_object(request)
     text = (data.get("text") or "").strip()
     if not text:
         return _bad_request("text missing")
     profile = _voice_profile("de")                  # FUNK-85: the German voice, not numbers_tts
+    try:
+        aiaccounts.check_tts_input(text, profile["model"])
+    except aiaccounts.TTSInputError as e:
+        return _refused(e)
     if data.get("voice_id") and _VOICE_ID_RE.match(str(data["voice_id"])):
         profile = dict(profile, voice_id=data["voice_id"], voice_name=KNOWN_VOICE_NAMES.get(data["voice_id"], ""))
     filename = _claim_media_name(data.get("filename"), _slugify(text), "mp3", SOUND_DIRS)
@@ -7002,6 +7009,10 @@ async def api_generate_track(request):
         # fall back to the word (works for DE; EN callers should send an English word).
         text = want
         profile = _profile_for_kind(kind)               # FUNK-85: the language's voice, model and code
+        try:
+            aiaccounts.check_tts_input(text, profile["model"])
+        except aiaccounts.TTSInputError as e:
+            return _refused(e)
         if data.get("bulk") and not _voice_approved(profile):
             # FUNK-87: many words at once only in a voice the parent heard and approved (another page may have
             # switched the voice since this page looked)

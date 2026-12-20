@@ -282,6 +282,22 @@ IMAGE_LIMIT = 32 * 1024 * 1024  # includes the base64 envelope
 _transfers = threading.BoundedSemaphore(32)
 
 
+# At 128 kbit/s the 16 MiB response budget fits about 17 minutes.
+# Aim for <= 8 minutes at ~1,000 characters/min, leaving room for slow
+# voices. Duration varies, so the byte limit still applies independently.
+TTS_CHAR_LIMIT = {"eleven_v4": 8000, "eleven_flash_v2_5": 8000, "eleven_multilingual_v2": 4000}
+
+
+class TTSInputError(ValueError):
+    """Local validation, safe to show to the parent."""
+
+
+def check_tts_input(text, model):
+    limit = TTS_CHAR_LIMIT.get(model, 4000)
+    if len(text) > limit:
+        raise TTSInputError(f"Der Text für die Sprachausgabe ist zu lang. Bitte kürze ihn auf höchstens {limit} Zeichen.")
+
+
 class ProviderError(urllib.error.HTTPError):
     """Only these local values cross from the transport to the application."""
 

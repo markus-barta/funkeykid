@@ -1172,6 +1172,12 @@ def test_complete_audio_required_by_server_and_player(accounts, tmp_path, monkey
     if good:
         speak("Test", {"tts": {"cache_dir": str(cache)}})
         assert len(played) == 2 and len(sockets) == 2
+        messages = []
+        monkeypatch.setitem(speak.__globals__, "mqtt_log", lambda msg, level="": messages.append(msg))
+        speak("a" * 4001, {"tts": {"cache_dir": str(cache)}})
+        assert "höchstens 4000 Zeichen" in messages[-1] and len(sockets) == 2
+        speak("a" * 4000, {"tts": {"cache_dir": str(cache)}})
+        assert len(played) == 3 and len(sockets) == 3 and Path(played[-1]).is_file()
 
 
 @pytest.mark.parametrize("redirect", [301, 302, 303, 307, 308])
@@ -1230,3 +1236,37 @@ def test_chunked_response_obeys_limit(accounts, monkeypatch, size):
         else:
             with pytest.raises(ValueError):
                 body.read()
+
+
+@pytest.mark.parametrize("model", server.TTS_MODELS)
+def test_tts_budget_before_dispatch(accounts, model, monkeypatch):
+    cap = aiaccounts.TTS_CHAR_LIMIT[model]
+    profile = {"model": model, "voice_id": "voice1234"}
+    charges = []
+    monkeypatch.setattr(server, "_cost_record", lambda *args, **kw: charges.append(kw))
+    sockets = offline_connection(monkeypatch, b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n\r\n" + b"x" * 1024)
+    with pytest.raises(aiaccounts.TTSInputError) as failed:
+        server._tts_bytes("ä" * (cap + 1), profile)
+    assert server._provider_error("elevenlabs", failed.value)[2] == server.Failure.VALIDATION
+    assert not sockets and not charges
+    assert len(server._tts_bytes("ä" * cap, profile)) == 1024
+    assert len(sockets) == len(charges) == 1
+
+
+def test_long_flash_request_never_starts_a_job(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    server.settings["voice_languages"]["de"]["model"] = "eleven_flash_v2_5"
+    text = "a" * 21599
+    sockets = offline_connection(monkeypatch, b"")
+    charges = []
+    monkeypatch.setattr(server, "_cost_record", lambda *args, **kw: charges.append(kw))
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            for route, data in [("tts", {"text": text}), ("track", {"word": "Apfel", "kind": "DE", "prompt": text})]:
+                async with client.post("/api/generate/" + route, json=data) as result:
+                    assert result.status == 400
+                    assert "höchstens 8000 Zeichen" in (await result.json())["error"]
+
+    asyncio.run(run())
+    assert not server.gen_jobs and not sockets and not charges

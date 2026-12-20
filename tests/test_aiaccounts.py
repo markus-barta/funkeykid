@@ -114,9 +114,9 @@ def test_delete_purge_audit_and_revisions(tmp_path, monkeypatch):
     now = int(time.time())
     monkeypatch.setattr(time, "time", lambda: now)
     store = start(tmp_path)
-    ident = store.add("elevenlabs", "Test", "sk_CANARY-new")
+    ident = store.add("elevenlabs", "Test", "sk_CANARY-new-123")
     store.activate(ident)
-    assert store.elevenlabs_auth().headers == {"xi-api-key": "sk_CANARY-new"}
+    assert store.elevenlabs_auth().headers == {"xi-api-key": "sk_CANARY-new-123"}
     store.delete(ident)
     assert store.elevenlabs_auth().key == HOST["ELEVENLABS_API_KEY"]
     with pytest.raises(KeyError):
@@ -153,7 +153,7 @@ def test_write_failure_before_and_after_replace(tmp_path, monkeypatch):
                                     "source", "kid", "active", "name", "extra", "mgmt", "date"])
 def test_invalid_schema_quarantined_before_host_import(tmp_path, damage):
     store = start(tmp_path, host={})
-    store.add("elevenlabs", "Voice", SECRET)
+    store.add("elevenlabs", "Voice", "sk_CANARY-new-123")
     doc = read(store)
     a = doc["accounts"][0]
     if damage == "version":
@@ -194,11 +194,11 @@ def test_invalid_schema_quarantined_before_host_import(tmp_path, damage):
 
 def test_add_and_rename_never_store_known_credentials(tmp_path):
     store = start(tmp_path, host={"OPENROUTER_API_KEY": "opaque-host"})
-    ident = store.add("openrouter", "Router", "opaque-key", "opaque-mgmt")
+    ident = store.add("openrouter", "Router", "0123456789abcdef" * 2, "fedcba9876543210" * 2)
     before = store.path.read_bytes()
-    for secret in ("opaque-key", "opaque-host", "opaque-mgmt", MASTER, "sk_abc…xyz", "sk-or-v1-a...b", "xi-a...x"):
+    for secret in ("0123456789abcdef" * 2, "opaque-host", "fedcba9876543210" * 2, MASTER, "sk_abc…xyz", "sk-or-v1-a...b", "xi-a...x"):
         with pytest.raises(ValueError):
-            store.add("openrouter", "My " + secret, "another")
+            store.add("openrouter", "My " + secret, SECRET)
         with pytest.raises(ValueError):
             store.rename(ident, "My " + secret)
         assert store.path.read_bytes() == before
@@ -241,3 +241,39 @@ def test_busy_vault_never_truncates_even_if_next_write_fails(tmp_path, monkeypat
         store.add("openrouter", "Router", SECRET)
     assert exc.value.errno == errno.ENOSPC
     assert store.path.read_bytes() == before and store._doc == read(store)
+
+
+def test_reverse_name_collision_and_backwards_clock(tmp_path, monkeypatch):
+    store = start(tmp_path)
+    future = "abc123ef" * 4
+    ident = store.add("openrouter", "Router " + future, SECRET)
+    before, rev = store.path.read_bytes(), store._doc["rev"]
+    for key in (future, "ElevenLabs", "a" * 32, "sk-or-v1-CANARY-wrong"):
+        with pytest.raises(ValueError, match="Schlüssel"):
+            store.add("elevenlabs", "Voice", key)
+        assert (store.path.read_bytes(), store._doc["rev"]) == (before, rev)
+    with pytest.raises(ValueError, match="Kontoname"):
+        store.add("openrouter", "Router", MGMT, future)
+    assert (store.path.read_bytes(), store._doc["rev"]) == (before, rev)
+    monkeypatch.setattr(ai.time, "time", lambda: 5)
+    store.delete(ident)
+    deleted = read(store)["accounts"][-1]
+    assert deleted["created_at"] == deleted["deleted_at"]
+    before = store.path.read_bytes()
+    assert not start(tmp_path).locked and store.path.read_bytes() == before
+
+
+def test_output_checks_snapshot_all_secrets_without_decrypting(tmp_path, monkeypatch):
+    store = start(tmp_path)
+    store.add("openrouter", "Router", SECRET, MGMT)
+    auth = store.elevenlabs_auth()
+    row = read(store)["accounts"][-1]
+    monkeypatch.setattr(ai, "_unseal", lambda *args: pytest.fail("decryption during publication"))
+    for value in (SECRET, MGMT, MASTER, *HOST.values(), row["nonce"], row["mgmt_nonce"],
+                  row["ciphertext"], row["mgmt_ciphertext"]):
+        for content in ("words " + value, b"\xff" + value.encode()):
+            with pytest.raises(ValueError):
+                auth.checked(content)
+    store._env.pop("ELEVENLABS_API_KEY")
+    with pytest.raises(ValueError):
+        auth.checked(HOST["ELEVENLABS_API_KEY"])

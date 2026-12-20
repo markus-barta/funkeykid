@@ -72,15 +72,24 @@ def _empty():
     return {"version": 1, "rev": 0, "kid": None, "active": dict.fromkeys(HOST), "accounts": [], "audit": []}
 
 
-# Drop the entire field, including any suffix following a masked prefix. The same
-# prefixes cover full keys, short previews and either spelling of the ellipsis.
-_CREDENTIAL = re.compile(
-    r"sk-or-v1-|xi_api_key_preview|\bBearer\s+\S+|(?:sk_|xi-)\S*(?:…|\.\.\.)"
-    r"|\b(?:sk_|xi-)[a-z0-9_-]{3,}", re.I)
+def sensitive(content, secrets):
+    data = content if isinstance(content, bytes) else content.encode("utf-8")
+    return any(secret in data for secret in secrets)
 
 
-def sensitive(text, secrets=()):
-    return bool(_CREDENTIAL.search(text)) or any(key and key in text for key in secrets)
+def _check_key(provider, value):
+    # Accept both opaque tokens and provider-prefixed keys. Reject pasted names,
+    # previews, placeholders and credentials for the other provider.
+    prefix = r"sk-or-v1-" if provider == "openrouter" else r"(?:sk_|xi-)"
+    if (not re.fullmatch(rf"(?:{prefix}[A-Za-z0-9_-]{{12,}}|[A-Za-z0-9]{{32,}})", value)
+            or len(set(value)) < 6):
+        raise ValueError("Der Schlüssel hat kein gültiges Format für diesen Anbieter.")
+
+
+def _validate_name(name, secrets):
+    if (not isinstance(name, str) or not name.strip() or sensitive(name, secrets)
+            or re.search(r"\b(?:sk-or-v1-|sk_|xi-)\S+", name, re.I)):
+        raise ValueError("Der Kontoname darf keinen Schlüssel enthalten.")
 
 
 def _unique_object(pairs):
@@ -109,6 +118,7 @@ def _validate(doc, cipher):
             or not isinstance(doc["active"], dict) or set(doc["active"]) != set(HOST)
             or doc["kid"] is not None and not _id(doc["kid"])):
         raise ValueError
+    decrypted = {}
     seen = {}
     common = {"provider", "id", "source", "name", "created_at", "deleted_at"}
     for a in doc["accounts"]:
@@ -124,10 +134,10 @@ def _validate(doc, cipher):
                 raise ValueError
         elif a["source"] == "vault" and doc["kid"] and _id(ident):
             fields = common | {"ciphertext", "nonce"}
-            _unseal(cipher, a)
+            decrypted[ident] = _unseal(cipher, a)
             if provider == "openrouter" and "mgmt_ciphertext" in a:
                 fields.update(("mgmt_ciphertext", "mgmt_nonce"))
-                _unseal(cipher, a, "mgmt_")
+                decrypted[ident + "-mgmt"] = _unseal(cipher, a, "mgmt_")
             if set(a) != fields:
                 raise ValueError
         else:
@@ -148,6 +158,8 @@ def _validate(doc, cipher):
                 raise ValueError
         else:
             raise ValueError
+
+    return decrypted
 
 
 @dataclass
@@ -186,6 +198,7 @@ class Auth:
     key: str = field(repr=False)
     headers: dict = field(repr=False)
     state: State = field(repr=False)
+    store: "Accounts" = field(repr=False)
     test_sequence: int | None = None
 
     def open(self, request, timeout):
@@ -203,8 +216,7 @@ class Auth:
 
     def checked(self, content):
         """Reject a credential echoed in a successful provider response before storing it."""
-        text = content.decode("utf-8", "replace") if isinstance(content, bytes) else content
-        if sensitive(text, (self.key,)):
+        if sensitive(content, self.store.snapshot() + (self.key.encode(),)):
             raise ValueError
         return content
 
@@ -224,6 +236,8 @@ class Accounts:
         self._doc = _empty()
         self._keys = None
         self.states = {}
+        self._decrypted = {}
+        self._stored = ()
 
     @property
     def locked(self):
@@ -259,10 +273,7 @@ class Accounts:
             doc = json.loads(self.path.read_bytes(), object_pairs_hook=_unique_object)
             if keys and doc["kid"] not in (None, keys[2]):
                 keys = None
-            _validate(doc, keys[0] if keys else None)
-            credentials = self._credentials(doc, keys)
-            for account in doc["accounts"]:
-                self._validate_name(account["name"], credentials)
+            self._decrypted, self._stored = self._validate_document(doc, keys)
         elif any(folder.glob(self.path.name + ".corrupt-*")):
             log.warning("AI vault awaiting recovery, locked.")
             return
@@ -280,7 +291,11 @@ class Accounts:
                                      env_var=var, created_at=now, deleted_at=None))
                 active[provider] = active[provider] or ident
         if accounts != doc["accounts"] or (keys and not doc["kid"]):
-            self._save(accounts, active, "initialize")
+            try:
+                self._save(accounts, active, "initialize")
+            except ValueError:
+                # A conflict with a proposed host import is not corruption of the file.
+                log.warning("AI vault host import refused.")
         self.purge()
 
     def _save(self, accounts, active, event, ident=None):
@@ -288,50 +303,53 @@ class Accounts:
         audit = self._doc["audit"] + [dict(at=int(time.time()), event=event, id=ident)]
         doc = dict(self._doc, rev=self._doc["rev"] + 1, accounts=accounts, active=active,
                    kid=self._keys[2] if self._keys else None, audit=audit[-200:])
+        decrypted, stored = self._validate_document(doc, self._keys)
         payload = json.dumps(doc, ensure_ascii=False).encode()
         try:
             atomicwrite.replace(self.path, payload, mode=0o600, require_atomic=True)
         except OSError:
             # Directory fsync may have failed after the rename.
             if self.path.exists() and self.path.read_bytes() == payload:
-                self._doc = doc
+                self._doc, self._decrypted, self._stored = doc, decrypted, stored
             raise
-        self._doc = doc
+        self._doc, self._decrypted, self._stored = doc, decrypted, stored
 
-    def _key(self, account):
-        if account["source"] == "env":
-            return self._env.get(HOST[account["provider"]][0])
-        if self._keys:
-            return _unseal(self._keys[0], account)
+    def _credentials(self):
+        return [v for v in [*(self._env.get(var) for var, _ in HOST.values()),
+                            *self._decrypted.values()] if v]
 
-    def _credentials(self, doc, keys):
-        values = [self._env.get(var) for var, _ in HOST.values()]
-        if keys:
-            for a in doc["accounts"]:
-                if a["source"] == "vault":
-                    values.append(_unseal(keys[0], a))
-                    if "mgmt_ciphertext" in a:
-                        values.append(_unseal(keys[0], a, "mgmt_"))
-        return [v for v in values if v]
+    def _host_secrets(self):
+        master = self._env.get("FUNKEYKID_VAULT_KEY")
+        values = [self._env.get(var) for var, _ in HOST.values()] + [master]
+        return tuple(v.encode() for v in values if v)
+
+    def _validate_document(self, doc, keys):
+        # Decrypt once per revision. Check relationships in BOTH directions:
+        # a new key could already occur in an older account's name.
+        decrypted = _validate(doc, keys[0] if keys else None)
+        stored = [v.encode() for v in decrypted.values() if v]
+        for account in doc["accounts"]:
+            for field in ("ciphertext", "nonce", "mgmt_ciphertext", "mgmt_nonce"):
+                if field in account:
+                    stored.append(account[field].encode())
+        secrets = self._host_secrets() + tuple(stored)
+        for account in doc["accounts"]:
+            _validate_name(account["name"], secrets)
+        return decrypted, tuple(stored)
+
+    def snapshot(self):
+        """One immutable set of exact byte strings for a whole response or log scan."""
+        with self._lock:
+            return self._host_secrets() + self._stored
 
     def contains_secret(self, text):
-        with self._lock:
-            credentials = self._credentials(self._doc, self._keys)
-            credentials.append(self._env.get("FUNKEYKID_VAULT_KEY"))
-        return sensitive(text, credentials)
-
-    def _validate_name(self, name, credentials):
-        if (not isinstance(name, str) or not name.strip() or sensitive(name, credentials)
-                or self._env.get("FUNKEYKID_VAULT_KEY") and self._env["FUNKEYKID_VAULT_KEY"] in name):
-            raise ValueError
-        name.encode("utf-8")
+        return sensitive(text, self.snapshot())
 
     def rename(self, ident, name):
         with self._lock:
             if self.locked:
                 raise PermissionError
             target = self._find(ident)
-            self._validate_name(name, self._credentials(self._doc, self._keys))
             accounts = [dict(a, name=name) if a is target else a for a in self._doc["accounts"]]
             self._save(accounts, self._doc["active"], "rename", ident)
 
@@ -351,8 +369,7 @@ class Accounts:
                 return hmac.digest(self._keys[1], value.encode(), hashlib.sha256)
 
             # Host keys can change. Compare live fingerprints without storing them.
-            existing = self._credentials(self._doc, self._keys)
-            self._validate_name(name, existing + supplied)
+            existing = self._credentials()
             fingerprints = [fingerprint(value) for value in existing]
             duplicate = False
             for value in supplied:
@@ -362,6 +379,9 @@ class Accounts:
                 fingerprints.append(wanted)
             if duplicate:
                 raise ValueError("duplicate key")
+            for value in supplied:
+                _check_key(provider, value)
+            _validate_name(name, self.snapshot())
             account = dict(id=uuid.uuid4().hex, provider=provider, name=name, source="vault",
                            created_at=int(time.time()), deleted_at=None)
             account.update(_seal(self._keys[0], account, key))
@@ -389,7 +409,8 @@ class Accounts:
             target = self._find(ident)
             if self.locked or target["source"] != "vault":
                 raise PermissionError
-            accounts = [dict(a, deleted_at=int(time.time())) if a["id"] == ident else a for a in self._doc["accounts"]]
+            deleted = max(target["created_at"], int(time.time()))
+            accounts = [dict(a, deleted_at=deleted) if a["id"] == ident else a for a in self._doc["accounts"]]
             active = dict(self._doc["active"])
             provider = target["provider"]
             if active[provider] == ident:
@@ -434,12 +455,12 @@ class Accounts:
                     raise AccountUnavailable from None
                 if account["provider"] != provider:
                     raise AccountUnavailable
-                key = self._key(account)
+                key = self._decrypted.get(ident) if self._keys else None
             if not key:
                 raise AccountUnavailable
             headers = {"Authorization": f"Bearer {key}"} if provider == "openrouter" else {"xi-api-key": key}
             state = self.states.setdefault(ident, State())
-            return Auth(ident, key, headers, state, state.start_test() if test else None)
+            return Auth(ident, key, headers, state, self, state.start_test() if test else None)
 
     def openrouter_auth(self, bound=None, *, test=False):
         return self._auth("openrouter", bound, test)

@@ -7993,10 +7993,7 @@ async def api_integrations_status(request):
 
         def get_key(path):
             with auth.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=8) as response:
-                data = _provider_object(_provider_object(json.load(response)).get("data"))
-                if not any(_num(data.get(k)) is not None for k in ("usage", "limit", "limit_remaining")):
-                    raise ValueError
-                return _openrouter_view(data)
+                return _openrouter_view(_provider_object(json.load(response)).get("data"))
 
         try:
             try:
@@ -8040,26 +8037,63 @@ def _openrouter_view(data):
     and limit_remaining belongs to that period. So what is used is limit - limit_remaining (OpenRouter's own count,
     BYOK included when it counts), else usage_<period> plus byok_usage_<period> if include_byok_in_limit; never the
     all-time usage against a period limit, which once showed "$622.96 verwendet von $100.00"."""
-    data = data if isinstance(data, dict) else {}
-    usage, limit, remaining = _num(data.get("usage")) or 0.0, _num(data.get("limit")), _num(data.get("limit_remaining"))
-    reset = data.get("limit_reset") if data.get("limit_reset") in ("daily", "weekly", "monthly") else None
+    _provider_object(data)
+    reset = data.get("limit_reset")
+    byok = data.get("include_byok_in_limit", False)
+    periods = ("daily", "weekly", "monthly")
+    if reset not in (None, *periods) or type(byok) is not bool or "usage" not in data:
+        raise ValueError
+    for field in ("limit", "limit_remaining"):
+        if data.get(field) is not None and _cost_num(data[field]) is None:
+            raise ValueError
+    for prefix in ("usage", "byok_usage"):
+        for suffix in ("", "_daily", "_weekly", "_monthly"):
+            key = prefix + suffix
+            if key in data and _cost_num(data[key]) is None:
+                raise ValueError
+        for period in periods:
+            amount = data.get(prefix + "_" + period)
+            if amount is not None and (amount > data.get(prefix, math.inf) or amount < data.get(prefix + "_daily", 0)):
+                raise ValueError
+
+    usage, limit, remaining = data["usage"], data.get("limit"), data.get("limit_remaining")
     r4 = lambda v: round(v, 4) if v is not None else None
     view = {"status": "ok", "credits_total": r4(usage),
-            "today": r4(_num(data.get("usage_daily"))), "week": r4(_num(data.get("usage_weekly"))),
-            "month": r4(_num(data.get("usage_monthly"))), "limit_reset": reset,
+            "today": r4(data.get("usage_daily")), "week": r4(data.get("usage_weekly")),
+            "month": r4(data.get("usage_monthly")), "limit_reset": reset,
             "credits_limit": None, "credits_remaining": None, "credits_used": r4(usage)}
-    if limit is None:                                   # no limit on the key: pay as you go
+    if limit is None:
+        if remaining is not None or reset is not None:
+            raise ValueError
         return view
-    if remaining is not None:
-        used = limit - remaining                        # OpenRouter's own count against the limit (BYOK included if it counts)
-    else:
-        suffix = "_" + reset if reset else ""           # a lifetime limit counts all-time spend
-        used = _num(data.get("usage" + suffix))
-        if used is None:
-            used = 0.0
-        if data.get("include_byok_in_limit") is True:
-            used += _num(data.get("byok_usage" + suffix)) or 0.0
+
+    # Missing period counters can only be bridged by an explicit balance.
+    # Bound missing values by the supplied daily and lifetime counters.
+    suffix = "_" + reset if reset else ""
+    low = high = 0.0
+    complete = True
+    for prefix in (("usage", "byok_usage") if byok else ("usage",)):
+        amount = data.get(prefix + suffix)
+        if amount is None:
+            complete = False
+            low += data.get(prefix + "_daily", 0)
+            high += data.get(prefix, math.inf)
+        else:
+            low += amount
+            high += amount
+    if not math.isfinite(low):
+        raise ValueError
+    if remaining is None:
+        if not complete:
+            raise ValueError
+        used = low
         remaining = limit - used
+    else:
+        # Allow rounding at the four decimal places displayed by the app.
+        if (remaining > limit or remaining > max(0, limit - low) + .0001
+                or remaining < max(0, limit - high) - .0001):
+            raise ValueError
+        used = limit - remaining
     view.update(credits_limit=r4(limit), credits_remaining=r4(max(0.0, remaining)), credits_used=r4(max(0.0, used)),
                 status="warning" if limit > 0 and remaining / limit < 0.10 else "ok")
     return view

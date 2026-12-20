@@ -25,11 +25,12 @@ def test_a_lifetime_limit_counts_all_time_spend():
     assert (v["credits_used"], v["credits_remaining"], v["status"]) == (95.5, 4.5, "warning")
 
 
-def test_no_limit_and_odd_values():
-    v = server._openrouter_view({"limit": None, "usage": 12.3456789, "usage_daily": True, "limit_reset": "hourly"})
+def test_no_limit_and_exhausted_limit():
+    v = server._openrouter_view({"limit": None, "usage": 12.3456789, "limit_remaining": None})
     assert v["credits_limit"] is None and v["credits_total"] == 12.3457 and v["today"] is None and v["limit_reset"] is None
-    assert server._openrouter_view(None)["credits_total"] == 0.0
-    over = server._openrouter_view({"limit": 10, "limit_reset": "daily", "limit_remaining": -2, "usage_daily": 12})
+    with pytest.raises(ValueError):
+        server._openrouter_view(None)
+    over = server._openrouter_view({"limit": 10, "limit_reset": "daily", "usage": 12, "usage_daily": 12})
     assert over["credits_remaining"] == 0.0 and over["status"] == "warning"
 
 

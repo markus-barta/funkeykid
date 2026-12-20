@@ -76,7 +76,7 @@ def test_status_fallback_only_for_404_and_state_is_ephemeral(accounts, monkeypat
         assert headers["Authorization"] == "Bearer " + OR
         if code != 200 and len(calls) == 1:
             raise rejected(code)
-        return response({"data": {"label": MASK, "limit": 10, "limit_remaining": 3, "usage": 12}})
+        return response({"data": {"label": MASK, "limit": 10, "limit_remaining": 3, "usage": 7}})
 
     monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     result = json.loads(asyncio.run(server.api_integrations_status(None)).body)
@@ -253,7 +253,7 @@ def test_only_typed_voice_and_subscription_metadata_is_published(accounts, monke
 
     def fake(_transfer, req, timeout):
         if req.full_url.endswith("/key"):
-            return response({"data": {"label": MASK, "usage": 0, "usage_daily": nested, "limit_reset": EL}})
+            return response({"data": {"label": MASK, "usage": 0, "unknown": nested, "description": EL}})
         if req.full_url.endswith("/subscription"):
             return response({"tier": nested, "character_count": 3, "character_limit": 10, "extra": EL})
         return response({"voices": [None, {"voice_id": nested}, {"voice_id": "v", "name": "Lea",
@@ -864,6 +864,26 @@ def test_bad_generation_envelope_is_charged_once_and_never_retried(accounts, tmp
     asyncio.run(run())
     assert len(calls) == 1 and charges == [(("openrouter", "suggest"), {"usd": .012})]
     assert server.ai_log[-1]["cost_usd"] == .012 and server.ai_log[-1]["error_kind"] == "invalid_response"
+
+
+@pytest.mark.parametrize("data", [
+    {"usage": "bad", "limit": 100}, {"limit_remaining": 20}, {"usage": -1},
+    {"usage": False, "limit": 10, "limit_remaining": 2}, {"usage": 2, "limit_remaining": 1},
+    {"usage": 2, "limit": 10, "limit_remaining": 9}, {"usage": 2, "limit": 10, "limit_remaining": -1},
+    {"usage": 2, "limit": 10, "limit_remaining": 11}, {"usage": 2, "limit": -2},
+    {"usage": 2, "limit": 10, "limit_reset": "daily"}, {"usage": 1, "usage_daily": 2},
+    {"usage": 1, "usage_weekly": True}, {"usage": 1, "limit_reset": "hourly"},
+    {"usage": 1, "byok_usage": float("inf")}, {"usage": 0, "include_byok_in_limit": 1},
+])
+def test_bad_accounting_never_restores_health(accounts, monkeypatch, data):
+    state = accounts.openrouter_auth().state
+    state.denied(401)
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout:
+                        response({"data": data} if req.full_url.endswith("/key") else
+                                 {"character_count": 1, "character_limit": 5}))
+    result = json.loads(asyncio.run(server.api_integrations_status(None)).body)["openrouter"]
+    assert state.health == result["status"] == "error"
+    assert "unlesbare" in result["error"] and state.balance is None
 
 
 @pytest.mark.parametrize("router,voice", [

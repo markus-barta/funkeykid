@@ -75,7 +75,8 @@ def _empty():
 # Drop the entire field, including any suffix following a masked prefix. The same
 # prefixes cover full keys, short previews and either spelling of the ellipsis.
 _CREDENTIAL = re.compile(
-    r"sk-or-v1-|(?:sk_|xi-)(?:[a-z0-9_-]{3,}|[^\s]*(?:…|\.\.\.))|xi_api_key_preview|\bBearer\s+\S+", re.I)
+    r"sk-or-v1-|xi_api_key_preview|\bBearer\s+\S+|(?:sk_|xi-)\S*(?:…|\.\.\.)"
+    r"|\b(?:sk_|xi-)[a-z0-9_-]{3,}", re.I)
 
 
 def sensitive(text, secrets=()):

@@ -429,3 +429,9 @@ def test_suggestion_rechecks_original_account_on_retry(accounts, tmp_path, monke
                 assert result.status == 200 and body["word"] == "Affe"
     asyncio.run(run())
     assert sent == ["Bearer " + OR] * (1 if delete else 2)
+
+
+def test_ordinary_words_ending_in_xi_are_not_key_prefixes(accounts):
+    text = "Taxi-Fahrt, Taxi-Hupe"
+    assert accounts.openrouter_auth().checked(text) == text
+    assert not accounts.contains_secret(text)

@@ -33,15 +33,14 @@ def quiet(monkeypatch):
 
 
 def openrouter(monkeypatch, answer=None, fail=None):
-    import urllib.request
     calls = []
 
-    def fake(req, timeout=None):
+    def fake(_transfer, req, timeout=None):
         calls.append(json.loads(req.data))
         if fail:
             raise fail
         return Resp(json.dumps({"choices": [{"message": {"content": answer}}]}).encode())
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     return calls
 
@@ -65,7 +64,6 @@ def test_a_rewrite_that_fails_for_credit_says_so(monkeypatch, tmp_path):
 
 def sound_worker(monkeypatch, tmp_path):
     monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
-    import urllib.request
     monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "queued"}})
     monkeypatch.setattr(server, "_loop", None)
     monkeypatch.setattr(server, "sse_broadcast", lambda *a: None)
@@ -74,10 +72,10 @@ def sound_worker(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     sent = []
 
-    def eleven(req, timeout=None):
+    def eleven(_transfer, req, timeout=None):
         sent.append(json.loads(req.data))
         return Resp(b"x" * 2000)
-    monkeypatch.setattr(urllib.request, "urlopen", eleven)
+    monkeypatch.setattr("aiaccounts._Transfer._open", eleven)
     return sent
 
 

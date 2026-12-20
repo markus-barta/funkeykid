@@ -71,11 +71,10 @@ def test_the_request_names_voice_model_and_language(env):
 
 
 def test_the_worker_speaks_with_the_profile_and_records_the_voice(env, monkeypatch):
-    import urllib.request
     sent = []
     monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "queued"}})
     monkeypatch.setattr(server, "_store_generated_sound", lambda data, name: False)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: sent.append(req) or Resp(b"x" * 2000))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout=None: sent.append(req) or Resp(b"x" * 2000))
     server.settings["voice_languages"]["de"].update(voice_id=LEA, voice_name="Lea")
     server._gen_tts_worker("j1", "Bär", server._profile_for_kind("DE"), "b_baer_de.mp3")
     assert sent[0].full_url.endswith("/" + LEA) and json.loads(sent[0].data)["language_code"] == "de"
@@ -121,10 +120,10 @@ def test_the_picker_lists_library_voices_and_caches_them(env, monkeypatch):
 def test_a_key_without_voices_read_says_so(env, monkeypatch):
     import urllib.error
 
-    def denied(req, timeout):
+    def denied(_transfer, req, timeout):
         raise urllib.error.HTTPError("u", 401, "x", {}, io.BytesIO(
             b'{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."},"quota":{"remaining":300}}'))
-    monkeypatch.setattr("urllib.request.urlopen", denied)
+    monkeypatch.setattr("aiaccounts._Transfer._open", denied)
     r = asyncio.run(server.api_voice_list(Req(query={"source": "mine"})))
     assert r.status == 502 and "Voices: Read" in body(r)["error"]
 

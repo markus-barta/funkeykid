@@ -27,6 +27,7 @@ def _isolated_ai_files(tmp_path_factory, monkeypatch):
         pytest.fail("Use a fake provider response in tests")
 
     monkeypatch.setattr("urllib.request.urlopen", offline)
+    monkeypatch.setattr("aiaccounts._ProviderConnection.connect", offline)
     for var in ("OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "FUNKEYKID_VAULT_KEY"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(server, "ai_accounts", server.aiaccounts.Accounts(d, server._settings_write_lock))

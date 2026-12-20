@@ -123,7 +123,6 @@ def test_normalizing_everything_runs_once_at_a_time(server, monkeypatch, tmp_pat
 
 
 def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch):
-    import urllib.request
     monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
@@ -136,10 +135,10 @@ def test_a_word_suggestion_does_not_hold_up_everything_else(server, monkeypatch)
         def __exit__(self, *a):
             pass
 
-    def model(req, timeout=None):                       # answers only after something else was answered
+    def model(_transfer, req, timeout=None):                       # answers only after something else was answered
         assert answered.wait(5), "the event loop is held up"
         return Resp(json.dumps({"choices": [{"message": {"content": '{"word": "Affe"}'}}]}).encode())
-    monkeypatch.setattr(urllib.request, "urlopen", model)
+    monkeypatch.setattr("aiaccounts._Transfer._open", model)
 
     async def both():
         first = asyncio.ensure_future(server.api_suggest_word(Req({"letter": "A"})))

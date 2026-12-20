@@ -10,7 +10,6 @@ import json
 import os
 import sys
 import urllib.error
-import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -67,12 +66,12 @@ def world(server, monkeypatch):
     w = World()
     w.calls, w.costs, w.log, w.events = [], [], [], []
 
-    def urlopen(req, timeout=None):
+    def urlopen(_transfer, req, timeout=None):
         w.calls.append(req.full_url)
         if w.fail:
             raise w.fail
         return Resp(json.dumps(w.answer).encode())
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("aiaccounts._Transfer._open", urlopen)
     monkeypatch.setattr(server, "_cost_record", lambda provider, kind, **k: w.costs.append((provider, kind, k.get("usd"))))
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: w.log.append(a[4] if len(a) > 4 else k.get("status")))
     monkeypatch.setattr(server, "sse_broadcast", lambda kind, d=None: w.events.append((kind, dict(d or {}))))

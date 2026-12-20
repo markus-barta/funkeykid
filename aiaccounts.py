@@ -17,6 +17,7 @@ key registration, is outside scope except for the historical log migration.
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import logging
 import os
@@ -307,18 +308,55 @@ def classify_http_error(error):
     return ProviderError(error.code, kind)
 
 
+def _read_body(stream, limit):
+    """Bound both declared and streaming responses. A sized HTTPResponse.read
+    can return short data without raising IncompleteRead.
+    """
+    headers = getattr(stream, "headers", None)
+    length = headers.get("Content-Length") if headers is not None else None
+    if length is not None:
+        if not str(length).isascii() or not str(length).isdigit() or int(length) > limit:
+            raise ValueError
+        length = int(length)
+    data = bytearray()
+    try:
+        while chunk := stream.read(min(65536, limit + 1 - len(data))):
+            data.extend(chunk)
+            if len(data) > limit:
+                raise ValueError
+    except http.client.IncompleteRead:
+        raise ValueError from None
+    if length is not None and len(data) != length:
+        raise ValueError
+    return bytes(data)
+
+
+class _ProviderConnection(http.client.HTTPSConnection):
+    """One direct HTTPS exchange. No redirects, retries or implicit reconnect."""
+    auto_open = 0
+
+    def send(self, data):
+        # http.client sends headers and body separately. Check both writes.
+        self.before_send()
+        super().send(data)
+
+
 class _Transfer:
     """One absolute deadline for connection, headers, body and close.
 
-    urllib's timeout alone resets on each successful socket read. Use a
+    The socket timeout alone resets on each successful socket read. Use a
     bounded number of daemon workers so even a stuck resolver cannot hold
     an account reservation forever. Never wait for a worker on the web loop.
     """
-    def __init__(self, auth, request, timeout, limit):
+    def __init__(self, auth, request, timeout, limit, prerequisites):
         self.deadline = time.monotonic() + timeout
         self._headers = Future()
         self._body = Future()
         self._stream = None
+        self._connection = None
+        self._cancelled = threading.Event()
+        self._auth = auth
+        self._prerequisites = prerequisites
         if not _transfers.acquire(blocking=False):
             raise TimeoutError
         try:
@@ -331,7 +369,7 @@ class _Transfer:
 
     def _remaining(self):
         left = self.deadline - time.monotonic()
-        if left <= 0:
+        if self._cancelled.is_set() or left <= 0:
             raise TimeoutError
         return left
 
@@ -339,10 +377,11 @@ class _Transfer:
         try:
             return future.result(timeout=self._remaining())
         except TimeoutError:
+            self._cancelled.set()
             # Wake a real HTTPResponse blocked in read. A resolver or custom
             # transport without a socket still counts toward the worker cap.
             raw = getattr(getattr(self._stream, "fp", None), "raw", None)
-            sock = getattr(raw, "_sock", None)
+            sock = getattr(self._connection, "sock", None) or getattr(raw, "_sock", None)
             if sock is not None:
                 try:
                     sock.shutdown(socket.SHUT_RDWR)
@@ -350,10 +389,31 @@ class _Transfer:
                     pass
             raise
 
+    def _before_send(self):
+        self._remaining()
+        self._auth.store.check_dispatch(self._auth, self._prerequisites)
+        self._remaining()  # the account lock may itself have taken time
+
+    def _open(self, request, timeout):
+        if request.type != "https":
+            raise ValueError
+        conn = self._connection = _ProviderConnection(request.host, timeout=timeout)
+        conn.before_send = self._before_send
+        conn.connect()
+        self._before_send()
+        conn.request(request.get_method(), request.selector, request.data, dict(request.header_items()))
+        return conn.getresponse()
+
     def _run(self, auth, request, limit):
         try:
             try:
-                response = urllib.request.urlopen(request, timeout=self._remaining())
+                response = self._open(request, timeout=self._remaining())
+                status = getattr(response, "status", 200)
+                if status >= 400:
+                    raise urllib.error.HTTPError("", status, "", {}, response)
+                if status != 200:  # includes redirects, partial content and no content
+                    response.close()
+                    raise ValueError
             except urllib.error.HTTPError as error:
                 if error.code in (401, 402) and auth.test_sequence is None:
                     auth.state.denied(error.code)
@@ -366,16 +426,23 @@ class _Transfer:
                 # Signal billing as soon as the answer starts, even if the
                 # subsequent body read fails or exceeds the deadline.
                 self._headers.set_result(getattr(stream, "headers", None))
-                data = stream.read(limit + 1)
-                if len(data) > limit:
-                    raise ValueError
+                data = _read_body(stream, limit)
             self._body.set_result(data)
         except BaseException as exc:
             target = self._body if self._headers.done() else self._headers
+            # HTTP parser exceptions can carry an untrusted status line.
+            if isinstance(exc, http.client.HTTPException):
+                exc = ValueError()
+            elif isinstance(exc, OSError) and not isinstance(exc, TimeoutError):
+                exc = ConnectionError()
             target.set_exception(exc)
         finally:
             self._stream = None
-            _transfers.release()
+            try:
+                if self._connection:
+                    self._connection.close()
+            finally:
+                _transfers.release()
 
     def read(self):
         return self._wait(self._body)
@@ -394,12 +461,15 @@ class Auth:
     @contextmanager
     def open(self, request, timeout, *, prerequisites=None, limit=JSON_LIMIT):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
+        # Do not mutate the caller's request with transport-only credentials.
+        request = urllib.request.Request(request.full_url, data=request.data,
+                                         headers=dict(request.header_items()), method=request.get_method())
         for name, value in self.headers.items():
             request.add_unredirected_header(name, value)
         if request.data is not None:
             request.add_header("Content-Type", "application/json")
         with self.store.reserve(self, prerequisites):
-            transfer = _Transfer(self, request, timeout, limit)
+            transfer = _Transfer(self, request, timeout, limit, prerequisites)
             try:
                 yield transfer
             finally:
@@ -419,7 +489,7 @@ class Auth:
     def audio(self, response):
         # A JSON error returned with HTTP 200 must not become a playable file.
         data = response.read()
-        if data.lstrip().startswith((b"{", b"[")):
+        if len(data) < 1000 or data.lstrip().startswith((b"{", b"[")):
             raise ValueError
         return self.checked(data)
 
@@ -745,18 +815,21 @@ class Accounts:
             if bound["openrouter"] is not None:
                 self._resolve("openrouter", bound["openrouter"])
 
-    @contextmanager
-    def reserve(self, auth, prerequisites=None):
-        """Reservation starts dispatch. Deletion marks the account unavailable
-        immediately for new reservations. Already reserved calls may finish,
-        and purge waits for them. The settings lock never covers network I/O.
-        """
-        ident = auth.account_id
+    def check_dispatch(self, auth, prerequisites):
         with self._lock:
-            if self._resolve(auth.provider, ident) != auth.key:
+            if self._resolve(auth.provider, auth.account_id) != auth.key:
                 raise AccountUnavailable
             if prerequisites is not None:
                 self.preflight_sound(prerequisites)
+
+    @contextmanager
+    def reserve(self, auth, prerequisites=None):
+        """Deletion blocks new reservations and unsent writes. A response
+        already in flight may finish. Never hold the settings lock over I/O.
+        """
+        ident = auth.account_id
+        with self._lock:
+            self.check_dispatch(auth, prerequisites)
             self._inflight[ident] = self._inflight.get(ident, 0) + 1
         try:
             yield

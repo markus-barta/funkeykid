@@ -67,7 +67,7 @@ def test_status_fallback_only_for_404_and_state_is_ephemeral(accounts, monkeypat
     calls = []
     before = accounts.path.read_bytes()
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         headers = dict(req.header_items())
         if "elevenlabs" in req.full_url:
             assert headers["Xi-api-key"] == EL
@@ -78,7 +78,7 @@ def test_status_fallback_only_for_404_and_state_is_ephemeral(accounts, monkeypat
             raise rejected(code)
         return response({"data": {"label": MASK, "limit": 10, "limit_remaining": 3, "usage": 12}})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     result = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     assert calls == ["https://openrouter.ai/api/v1/key"] + (["https://openrouter.ai/api/v1/auth/key"] if code == 404 else [])
     assert "label" not in result["openrouter"]
@@ -95,12 +95,12 @@ def test_status_fallback_only_for_404_and_state_is_ephemeral(accounts, monkeypat
 def test_real_denial_follows_the_request_even_after_a_switch(accounts, monkeypatch, code):
     first = accounts.elevenlabs_auth()
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         assert req.get_header("Xi-api-key") == EL
         accounts.activate("env-elevenlabs")
         raise rejected(code)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     with pytest.raises(urllib.error.HTTPError):
         server._tts_bytes("Bär", {"voice_id": "v", "model": "m"})
     assert first.state.error_code == code and first.state.health == "error"
@@ -179,7 +179,7 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
               "host": ENV["ELEVENLABS_API_KEY"], **accounts._find(ident)}[echo]
     limits = []
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if req.full_url.endswith("/key"):
             return response({"data": {"label": MASK, "usage": 3}})
         if req.full_url.endswith("/subscription"):
@@ -200,7 +200,7 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
         return response({"usage": {"cost": 0.001, "label": MASK},
                          "choices": [{"message": {"content": content, "label": MASK}}]})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     outputs = []
 
     async def exercise():
@@ -251,7 +251,7 @@ def test_only_typed_voice_and_subscription_metadata_is_published(accounts, monke
     monkeypatch.setattr(server, "_voice_list_cache", {})
     nested = {"xi_api_key_preview": MASK, "key": EL}
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if req.full_url.endswith("/key"):
             return response({"data": {"label": MASK, "usage": 0, "usage_daily": nested, "limit_reset": EL}})
         if req.full_url.endswith("/subscription"):
@@ -259,7 +259,7 @@ def test_only_typed_voice_and_subscription_metadata_is_published(accounts, monke
         return response({"voices": [None, {"voice_id": nested}, {"voice_id": "v", "name": "Lea",
                          "labels": {"accent": nested}, "rate": True, "description": nested, "extra": EL}]})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     status = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     voices = json.loads(asyncio.run(server.api_voice_list(SimpleNamespace(query={}))).body)
     assert status["elevenlabs"]["tier"] == "unknown" and status["elevenlabs"]["characters_remaining"] == 7
@@ -366,11 +366,11 @@ def test_standalone_player_keeps_secrets_out_of_mqtt(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "evdev", SimpleNamespace())
     calls = []
 
-    def post(req, timeout):
+    def post(_transfer, req, timeout):
         calls.append(req)
         raise rejected(401)
 
-    monkeypatch.setattr(urllib.request, "urlopen", post)
+    monkeypatch.setattr("aiaccounts._Transfer._open", post)
     monkeypatch.setenv("ELEVENLABS_API_KEY", EL)
     player = runpy.run_path(str(Path(server.__file__).with_name("funkeykid.py")))
     logs = []
@@ -385,7 +385,7 @@ def test_slow_subscription_cannot_erase_newer_paid_denial(accounts, monkeypatch,
     import threading
     started, release = threading.Event(), threading.Event()
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if req.full_url.endswith("/subscription"):
             started.set()
             assert release.wait(5)
@@ -394,7 +394,7 @@ def test_slow_subscription_cannot_erase_newer_paid_denial(accounts, monkeypatch,
             return response({"data": {}})
         raise rejected(code)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     state = accounts.elevenlabs_auth().state
 
     async def run():
@@ -435,7 +435,7 @@ def test_account_change_while_translation_and_other_jobs_wait(accounts, delete, 
             assert release.wait(5)
         real_run(job_id, worker, *args)
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         data = json.loads(req.data)
         if data.get("max_tokens") == 200:
             assert req.get_header("Authorization") == "Bearer " + OR
@@ -448,7 +448,7 @@ def test_account_change_while_translation_and_other_jobs_wait(accounts, delete, 
             requests.append((data["text"], req.get_header("Xi-api-key")))
         raise rejected(402)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     monkeypatch.setattr(server, "_job_run", delayed)
 
     async def exercise():
@@ -489,7 +489,7 @@ def test_suggestion_rechecks_original_account_on_retry(accounts, tmp_path, monke
     setup_data(tmp_path, monkeypatch)
     sent = []
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         sent.append(req.get_header("Authorization"))
         if len(sent) == 1:
             if delete:
@@ -499,7 +499,7 @@ def test_suggestion_rechecks_original_account_on_retry(accounts, tmp_path, monke
         content = '{"word":"Apfel"}' if len(sent) == 1 else '{"word":"Affe"}'
         return response({"choices": [{"message": {"content": content}}]})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
 
     async def run():
         async with TestClient(TestServer(server.create_app())) as client:
@@ -518,11 +518,11 @@ def test_suggestion_rechecks_original_account_on_retry(accounts, tmp_path, monke
 def test_childrens_words_survive_suggestion_and_log_restart(accounts, tmp_path, monkeypatch, text):
     setup_data(tmp_path, monkeypatch)
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         content = json.dumps({"word": "Affe", "sound_description": text}) if json.loads(req.data)["max_tokens"] == 400 else text
         return response({"choices": [{"message": {"content": content}}]})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
 
     async def run():
         async with TestClient(TestServer(server.create_app())) as client:
@@ -541,7 +541,7 @@ def test_deleted_queued_voice_prevents_translation(accounts, tmp_path, monkeypat
     accounts.delete(bound["elevenlabs"])
     server.gen_jobs["queued"] = {"id": "queued"}
     monkeypatch.setattr(server, "_loop", None)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: pytest.fail("paid dispatch"))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda *a, **kw: pytest.fail("paid dispatch"))
     server._gen_sound_worker("queued", "Hund", "Bellen", 4, "hund.mp3", bound)
     assert "entfernt" in server.gen_jobs["queued"]["error"]
 
@@ -572,7 +572,7 @@ def test_voice_deletion_at_dispatch_boundary(accounts, monkeypatch, after_reserv
         return io.BytesIO(b"x" * 2000)
 
     monkeypatch.setattr(aiaccounts.Auth, "open", delayed)
-    monkeypatch.setattr(urllib.request, "urlopen", dispatch)
+    monkeypatch.setattr("aiaccounts._Transfer._open", dispatch)
     with ThreadPoolExecutor() as pool:
         future = pool.submit(server._tts_bytes, "Hund", {"voice_id": "v", "model": "m"}, bound=bound)
         try:
@@ -594,7 +594,7 @@ def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
     import threading
     started, release = threading.Event(), threading.Event()
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if req.full_url.endswith("/key"):
             return response({"data": {}})
         if req.full_url.endswith("/subscription"):
@@ -607,7 +607,7 @@ def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
             raise rejected(401)
         raise rejected(402)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
 
     async def run():
         async with TestClient(TestServer(server.create_app())) as client:
@@ -635,7 +635,7 @@ def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
 def test_response_in_flight_defers_purge_and_keeps_original_key(accounts, monkeypatch):
     auth = accounts.openrouter_auth()
     ident = auth.account_id
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(OR.encode()))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda *a, **kw: io.BytesIO(OR.encode()))
     with auth.open(urllib.request.Request("https://example.invalid", data=b"{}"), timeout=1) as stream:
         accounts.delete(ident)
         future = aiaccounts.time.time() + aiaccounts.RETENTION + 1
@@ -676,7 +676,7 @@ def test_status_publishes_new_selection_during_check(accounts, monkeypatch, dele
     started, release = threading.Event(), threading.Event()
     first = accounts.elevenlabs_auth()
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if req.full_url.endswith("/key"):
             return response({"data": {}})
         if req.get_header("Xi-api-key") != EL:
@@ -685,7 +685,7 @@ def test_status_publishes_new_selection_during_check(accounts, monkeypatch, dele
         assert release.wait(5)
         return response({"character_count": 10, "character_limit": 100000})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
 
     async def run():
         async with TestClient(TestServer(server.create_app())) as client:
@@ -717,7 +717,7 @@ def test_sound_rechecks_translator_at_both_boundaries(accounts, tmp_path, monkey
     elif when == "no-router":
         bound["openrouter"] = None
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if "openrouter" in req.full_url:
             calls.append("translate")
             accounts.delete(bound["openrouter"])
@@ -727,7 +727,7 @@ def test_sound_rechecks_translator_at_both_boundaries(accounts, tmp_path, monkey
 
     monkeypatch.setattr(server, "_loop", None)
     monkeypatch.setattr(server, "_store_generated_sound", lambda *a: False)
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     job = server.gen_jobs["j"] = {"id": "j"}
     server._gen_sound_worker("j", "Hund", "Bellen", 4, "hund.mp3", bound)
     if when == "no-router":
@@ -745,7 +745,7 @@ def test_voice_limit_cannot_publish_or_store_partial_key(accounts, tmp_path, mon
     before = Path(server.SETTINGS_PATH).read_bytes()
     text = "a" * (limit - len(secret) + 1) + secret
     row = {"voice_id": "voice1234", field: text}
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: response({"voices": [row]}))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda *a, **k: response({"voices": [row]}))
 
     async def run():
         async with TestClient(TestServer(server.create_app())) as client:
@@ -792,7 +792,7 @@ def test_new_secret_blocks_cached_routes_sse_and_history(accounts, tmp_path, mon
     secret = "1bcda876" * 4
     voice_calls = []
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if req.full_url.endswith("/key"):
             return response({"data": {"usage": 3}})
         if req.full_url.endswith("/subscription"):
@@ -801,7 +801,7 @@ def test_new_secret_blocks_cached_routes_sse_and_history(accounts, tmp_path, mon
         voice_calls.append(req.full_url)
         return response({"voices": [{"voice_id": "voice1234", "name": secret}]})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     outputs = []
 
     async def run():
@@ -852,7 +852,7 @@ def test_log_writer_rechecks_stale_queue_item(accounts, monkeypatch):
 def test_bad_generation_envelope_is_charged_once_and_never_retried(accounts, tmp_path, monkeypatch, data):
     setup_data(tmp_path, monkeypatch)
     calls, charges = [], []
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: calls.append(req) or
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout: calls.append(req) or
                         response({**data, "usage": {"cost": .012}}))
     monkeypatch.setattr(server, "_cost_record", lambda *a, **k: charges.append((a, k)))
 
@@ -875,7 +875,7 @@ def test_invalid_health_envelopes_cannot_revive_denied_accounts(accounts, monkey
     auths = (accounts.openrouter_auth(), accounts.elevenlabs_auth())
     for auth in auths:
         auth.state.denied(401)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout:
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout:
                         response(router if req.full_url.endswith("/key") else voice))
     result = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     assert all(v["status"] == "error" and "unlesbare" in v["error"] for v in result.values())
@@ -901,11 +901,11 @@ def test_error_body_is_read_and_closed_off_loop_during_reservation(accounts, tmp
                 events.append(("close", threading.get_ident() != loop_thread, bool(accounts._inflight)))
             super().close()
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         data = {"detail": {"status": "missing_permissions", "message": EL}}
         raise urllib.error.HTTPError("u", 401, OR, {}, ErrorStream(json.dumps(data).encode()))
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
 
     async def run():
         async with TestClient(TestServer(server.create_app())) as client:
@@ -938,14 +938,14 @@ def test_total_deadline_releases_reservation_even_for_stalled_transport(accounts
             super().close()
             closed.set()
 
-    def fake(req, timeout):
+    def fake(_transfer, req, timeout):
         if phase == "connect":
             stall()
         if phase == "error":
             raise urllib.error.HTTPError("u", 400, "", {}, Stream(b"{}"))
         return Stream(b"reply")
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     auth = accounts.elevenlabs_auth()
     start = time.monotonic()
     try:
@@ -967,7 +967,7 @@ def test_provider_read_limit_is_enforced_before_output(accounts, monkeypatch):
             return super().read(size)
 
     reply = TooLarge(b"a" * 10000)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: reply)
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda _transfer, req, timeout: reply)
     with pytest.raises(ValueError):
         with accounts.openrouter_auth().open(urllib.request.Request("https://example.invalid"), timeout=2, limit=100) as stream:
             stream.read()
@@ -1001,7 +1001,7 @@ def test_secret_learned_during_export_blocks_compressed_manifest(accounts, tmp_p
 
 def test_http_200_audio_error_is_never_saved(accounts, tmp_path, monkeypatch):
     setup_data(tmp_path, monkeypatch)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: response({"error": {"message": "x" * 2000}}))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda *a, **k: response({"error": {"message": "x" * 2000}}))
     with pytest.raises(ValueError) as failed:
         server._tts_bytes("Test", {"voice_id": "voice1234", "model": "m"})
     assert server._provider_error("elevenlabs", failed.value)[2] == server.Failure.INVALID_RESPONSE
@@ -1092,3 +1092,121 @@ def test_initial_sse_rechecked_after_prepare(accounts, monkeypatch):
             first = await asyncio.wait_for(stream.content.readuntil(b"\n\n"), 3)
             assert b"event: error" in first and secret.encode() not in first
     asyncio.run(run())
+
+
+class FakeSocket:
+    """Exercise http.client request framing and HTTPResponse with no network."""
+
+    def __init__(self, reply):
+        import threading
+        self.reply = io.BytesIO(reply)
+        self.sent = []
+        self.closed = threading.Event()
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def makefile(self, mode):
+        return self.reply
+
+    def close(self):
+        self.closed.set()
+
+
+def offline_connection(monkeypatch, response_bytes):
+    sockets = []
+
+    def connect(connection):
+        connection.sock = FakeSocket(response_bytes)
+        sockets.append(connection.sock)
+
+    monkeypatch.setattr(aiaccounts._ProviderConnection, "connect", connect)
+    return sockets
+
+
+@pytest.mark.parametrize("declared,delivered", [(8192, 2048), (0, 0), (999, 999), (2048, 2048)])
+def test_complete_audio_required_by_server_and_player(accounts, tmp_path, monkeypatch, declared, delivered):
+    import runpy
+    import sys
+    from types import SimpleNamespace
+    wire = f"HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\n\r\n".encode() + b"x" * delivered
+    sockets = offline_connection(monkeypatch, wire)
+    good = delivered == declared and delivered >= 1000
+    profile = {"voice_id": "voice1234", "model": "eleven_v4"}
+    if good:
+        assert len(server._tts_bytes("Test", profile)) == delivered
+    else:
+        with pytest.raises(ValueError) as failed:
+            server._tts_bytes("Test", profile)
+        assert server._provider_error("elevenlabs", failed.value)[2] == server.Failure.INVALID_RESPONSE
+    monkeypatch.setitem(sys.modules, "evdev", SimpleNamespace())
+    monkeypatch.setenv("ELEVENLABS_API_KEY", EL)
+    player = runpy.run_path(str(Path(server.__file__).with_name("funkeykid.py")))
+    speak = player["tts_speak"]
+    played = []
+    monkeypatch.setitem(speak.__globals__, "play_sound", played.append)
+    cache = tmp_path / "cache"
+    speak("Test", {"tts": {"cache_dir": str(cache)}})
+    assert bool(played) == (cache / "Test.mp3").exists() == good
+    assert len(sockets) == 2 and all(b"POST " in s.sent[0] for s in sockets)
+    if good:
+        speak("Test", {"tts": {"cache_dir": str(cache)}})
+        assert len(played) == 2 and len(sockets) == 2
+
+
+@pytest.mark.parametrize("redirect", [301, 302, 303, 307, 308])
+def test_redirect_is_invalid_and_never_followed(accounts, monkeypatch, redirect):
+    wire = (f"HTTP/1.1 {redirect} Redirect\r\nLocation: https://example.invalid/next\r\n"
+            "Content-Length: 8192\r\n\r\n").encode() + b"x" * 8192
+    sockets = offline_connection(monkeypatch, wire)
+    with pytest.raises(ValueError) as error:
+        with accounts.openrouter_auth().open(urllib.request.Request("https://example.invalid"), timeout=2, limit=100):
+            pytest.fail("redirect reached application")
+    assert server._provider_error("openrouter", error.value)[2] == server.Failure.INVALID_RESPONSE
+    assert len(sockets) == 1 and sockets[0].reply.closed
+
+
+@pytest.mark.parametrize("finish", ["timeout-then-delete", "delete", "timeout"])
+def test_slow_connect_cannot_send_after_timeout_or_deletion(accounts, monkeypatch, finish):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    started, release = threading.Event(), threading.Event()
+    sock = FakeSocket(b"")
+    auth = accounts.elevenlabs_auth()
+
+    def connect(connection):
+        started.set()
+        assert release.wait(5)
+        connection.sock = sock
+
+    monkeypatch.setattr(aiaccounts._ProviderConnection, "connect", connect)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(server._tts_bytes, "Hund", {"voice_id": "v", "model": "m"},
+                             timeout=3 if finish == "delete" else .25)
+        try:
+            assert started.wait(2)
+            if finish != "delete":
+                with pytest.raises(TimeoutError):
+                    future.result(2)
+                assert not accounts._inflight
+            if finish != "timeout":
+                accounts.delete(auth.account_id)
+        finally:
+            release.set()
+        if finish == "delete":
+            with pytest.raises(aiaccounts.AccountUnavailable):
+                future.result(2)
+        assert sock.closed.wait(2) and sock.sent == [] and not accounts._inflight
+
+
+@pytest.mark.parametrize("size", [65537, 65538])
+def test_chunked_response_obeys_limit(accounts, monkeypatch, size):
+    wire = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+            f"{size:x}\r\n".encode() + b"x" * size + b"\r\n0\r\n\r\n")
+    offline_connection(monkeypatch, wire)
+    with accounts.elevenlabs_auth().open(urllib.request.Request("https://example.invalid"), timeout=2, limit=65537) as body:
+        if size == 65537:
+            assert len(body.read()) == size
+        else:
+            with pytest.raises(ValueError):
+                body.read()

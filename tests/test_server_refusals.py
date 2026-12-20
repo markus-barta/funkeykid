@@ -207,7 +207,7 @@ def test_a_body_nobody_can_read_is_refused_in_german(st, monkeypatch, method, pa
     monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_CANARY-test-1234")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     paid = []
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: paid.append(a) or (_ for _ in ()).throw(OSError("lab")))
+    monkeypatch.setattr("aiaccounts._Transfer._open", lambda *a, **kw: paid.append(a) or (_ for _ in ()).throw(OSError("lab")))
     monkeypatch.setattr(server, "_job_start", lambda *a: paid.append(a))
     for part, value in PARTS.items():
         path = re.sub(r"\{%s(:[^}]*)?\}" % part, value, path)
@@ -414,7 +414,7 @@ def test_the_services_page_says_in_german_what_a_service_answered(monkeypatch, e
 
     def urlopen(*a, **kw):
         raise exc
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("aiaccounts._Transfer._open", urlopen)
     out = json.loads(asyncio.run(server.api_integrations_status(None)).body)
     assert out["elevenlabs"] == {"status": "error", "error": text.format("ElevenLabs")}
     assert out["openrouter"] == {"status": "error", "error": text.format("OpenRouter")}

@@ -6650,8 +6650,6 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
             audio_data = auth.audio(resp)
-        if len(audio_data) < 1000:
-            raise _Refused("Generierung fehlgeschlagen (zu klein)")
         normed = _store_generated_sound(audio_data, filename)      # FUNK-73: staged, published exclusively
         gen_jobs[job_id].update({"_done": True, "size": len(audio_data), "path": f"/sounds/{filename}",
                                  "normalized": normed, "finished": time.time()})
@@ -6841,8 +6839,6 @@ def _tts_bytes(text, profile, timeout=30, *, bound=None):
         est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)
         _cost_record("elevenlabs", "tts", chars=len(text), units=_el_units(resp, est))
         audio = auth.audio(resp)
-    if len(audio) < 1000:
-        raise _Refused("TTS-Ausgabe zu klein")
     return audio
 
 

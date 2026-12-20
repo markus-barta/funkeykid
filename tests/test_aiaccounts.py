@@ -76,7 +76,7 @@ def test_separate_fields_and_duplicate_detection(tmp_path):
     assert len(ai._decode(a["nonce"])) == 12 and a["nonce"] != a["mgmt_nonce"]
     assert ai._unseal(ai._derive(MASTER)[0], a, "mgmt_") == MGMT
     for secret in (*HOST.values(), SECRET, MGMT):
-        with pytest.raises(ValueError, match="duplicate"):
+        with pytest.raises(ValueError, match="bereits hinterlegt"):
             store.add("openrouter", "Test", secret)
     with pytest.raises(ValueError):
         store.add("elevenlabs", "Test", "other", MGMT)
@@ -214,7 +214,7 @@ def test_duplicate_comparisons_cover_all_credentials(tmp_path, monkeypatch):
     monkeypatch.setattr(ai.hmac, "compare_digest", lambda a, b: calls.append((len(a), len(b))) or compare(a, b))
     for value in (*HOST.values(), SECRET, MGMT):
         calls.clear()
-        with pytest.raises(ValueError, match="duplicate"):
+        with pytest.raises(ValueError, match="bereits hinterlegt"):
             store.add("openrouter", "Second", value, "extra")
         assert calls == [(32, 32)] * 9
 
@@ -248,7 +248,7 @@ def test_reverse_name_collision_and_backwards_clock(tmp_path, monkeypatch):
     future = "abc123ef" * 4
     ident = store.add("openrouter", "Router " + future, SECRET)
     before, rev = store.path.read_bytes(), store._doc["rev"]
-    for key in (future, "ElevenLabs", "a" * 32, "sk-or-v1-CANARY-wrong"):
+    for key in (future, "ElevenLabs", "a" * 32, "sk_" + "a" * 32, "sk-or-v1-CANARY-wrong"):
         with pytest.raises(ValueError, match="Schlüssel"):
             store.add("elevenlabs", "Voice", key)
         assert (store.path.read_bytes(), store._doc["rev"]) == (before, rev)
@@ -274,6 +274,8 @@ def test_output_checks_snapshot_all_secrets_without_decrypting(tmp_path, monkeyp
         for content in ("words " + value, b"\xff" + value.encode()):
             with pytest.raises(ValueError):
                 auth.checked(content)
+    with pytest.raises(ValueError):
+        auth.checked(b"\xff" + base64.b64decode(MASTER))
     store._env.pop("ELEVENLABS_API_KEY")
     with pytest.raises(ValueError):
         auth.checked(HOST["ELEVENLABS_API_KEY"])

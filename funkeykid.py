@@ -206,20 +206,23 @@ def tts_speak(text, config):
 
     voice_id = tts_config.get("voice_id", "21m00Tcm4TlvDq8ikWAM")  # default: Rachel
     try:
-        resp = requests.post(
-            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-            headers=auth.headers,
-            allow_redirects=False,
-            json={
-                "text": text,
-                "model_id": "eleven_multilingual_v2",
-                "voice_settings": {
-                    "stability": 0.75,
-                    "similarity_boost": 0.75
-                }
-            },
-            timeout=10
-        )
+        with host_accounts.reserve(auth):
+            resp = requests.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                headers=auth.headers,
+                allow_redirects=False,
+                json={
+                    "text": text,
+                    "model_id": "eleven_multilingual_v2",
+                    "voice_settings": {
+                        "stability": 0.75,
+                        "similarity_boost": 0.75
+                    }
+                },
+                timeout=10
+            )
+            if resp.status_code in (401, 402):
+                auth.state.denied(resp.status_code)
         if resp.status_code == 200:
             audio = auth.checked(resp.content)
             with open(cache_file, 'wb') as f:

@@ -82,8 +82,8 @@ def _check_key(provider, value):
     # Accept both opaque tokens and provider-prefixed keys. Reject pasted names,
     # previews, placeholders and credentials for the other provider.
     prefix = r"sk-or-v1-" if provider == "openrouter" else r"(?:sk_|xi-)"
-    if (not re.fullmatch(rf"(?:{prefix}[A-Za-z0-9_-]{{12,}}|[A-Za-z0-9]{{32,}})", value)
-            or len(set(value)) < 6):
+    match = re.fullmatch(rf"(?:{prefix}([A-Za-z0-9_-]{{12,}})|([A-Za-z0-9]{{32,}}))", value)
+    if not match or len(set(match[1] or match[2])) < 6:
         raise ValueError("Der Schlüssel hat kein gültiges Format für diesen Anbieter.")
 
 
@@ -210,19 +210,22 @@ class Auth:
     store: "Accounts" = field(repr=False)
     test_sequence: int | None = None
 
+    @contextmanager
     def open(self, request, timeout, *, needs_voice=None):
         """Keep credentials off redirects. Charge failures to the account that made the call."""
         for name, value in self.headers.items():
             request.add_unredirected_header(name, value)
         if request.data is not None:
             request.add_header("Content-Type", "application/json")
-        try:
-            with self.store.reserve(self, needs_voice):
-                return urllib.request.urlopen(request, timeout=timeout)
-        except urllib.error.HTTPError as error:
-            if error.code in (401, 402) and self.test_sequence is None:
-                self.state.denied(error.code)
-            raise
+        with self.store.reserve(self, needs_voice):
+            try:
+                response = urllib.request.urlopen(request, timeout=timeout)
+            except urllib.error.HTTPError as error:
+                if error.code in (401, 402) and self.test_sequence is None:
+                    self.state.denied(error.code)
+                raise
+            with response as stream:
+                yield stream
 
     def check_fields(self, values):
         """One snapshot covers every selected field, including the original request key."""
@@ -330,13 +333,22 @@ class Accounts:
         self._doc, self._decrypted, self._stored = doc, decrypted, stored
 
     def _credentials(self):
-        return [v for v in [*(self._env.get(var) for var, _ in HOST.values()),
-                            *self._decrypted.values()] if v]
+        values = [self._env.get(var) for var, _ in HOST.values()]
+        values.extend(self._decrypted.values())
+        return [v for v in values if v]
 
     def _host_secrets(self):
         master = self._env.get("FUNKEYKID_VAULT_KEY")
         values = [self._env.get(var) for var, _ in HOST.values()] + [master]
-        return tuple(v.encode() for v in values if v)
+        secrets = tuple(v.encode() for v in values if v)
+        if master:
+            try:
+                raw = _decode(master)
+            except ValueError:
+                return secrets
+            if len(raw) == 32:
+                return secrets + (raw,)
+        return secrets
 
     def _validate_document(self, doc, keys):
         # Decrypt once per revision. Check relationships in BOTH directions:
@@ -378,7 +390,7 @@ class Accounts:
             supplied = [key] if management_key is None else [key, management_key]
             if any(not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value)
                    for value in supplied):
-                raise ValueError
+                raise ValueError("Der Schlüssel hat kein gültiges Format.")
 
             def fingerprint(value):
                 return hmac.digest(self._keys[1], value.encode(), hashlib.sha256)
@@ -393,10 +405,9 @@ class Accounts:
                     duplicate |= hmac.compare_digest(wanted, other)
                 fingerprints.append(wanted)
             if duplicate:
-                raise ValueError("duplicate key")
+                raise ValueError("Dieser Schlüssel ist bereits hinterlegt.")
             for value in supplied:
                 _check_key(provider, value)
-            _validate_name(name, self.snapshot())
             account = dict(id=uuid.uuid4().hex, provider=provider, name=name, source="vault",
                            created_at=int(time.time()), deleted_at=None)
             account.update(_seal(self._keys[0], account, key))

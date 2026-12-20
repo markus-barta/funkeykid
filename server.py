@@ -7863,16 +7863,19 @@ async def api_integrations_status(request):
         auth = ai_accounts.openrouter_auth(test=True)
         if not auth:
             return None
+
+        def get_key(path):
+            with auth.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=8) as response:
+                return _openrouter_view(json.load(response)["data"])
+
         try:
             try:
-                response = auth.open(urllib.request.Request("https://openrouter.ai/api/v1/key"), timeout=8)
+                view = get_key("key")
             except urllib.error.HTTPError as error:
                 if error.code != 404:
                     raise
                 error.close()
-                response = auth.open(urllib.request.Request("https://openrouter.ai/api/v1/auth/key"), timeout=8)
-            with response:
-                view = _openrouter_view(json.load(response)["data"])
+                view = get_key("auth/key")
             auth.tested(view["status"], view["credits_remaining"], view=view)
         except Exception as e:
             message, code, _ = _provider_error("openrouter", e)

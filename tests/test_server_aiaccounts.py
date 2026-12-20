@@ -625,3 +625,20 @@ def test_slow_status_http_returns_current_view(accounts, monkeypatch, newer):
             else:
                 assert result["status"] == "error" and "characters_remaining" not in result
     asyncio.run(run())
+
+
+def test_response_in_flight_defers_purge_and_keeps_original_key(accounts, monkeypatch):
+    auth = accounts.openrouter_auth()
+    ident = auth.account_id
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(OR.encode()))
+    with auth.open(urllib.request.Request("https://example.invalid", data=b"{}"), timeout=1) as stream:
+        accounts.delete(ident)
+        future = aiaccounts.time.time() + aiaccounts.RETENTION + 1
+        monkeypatch.setattr(aiaccounts.time, "time", lambda: future)
+        accounts.purge()
+        assert OR.encode() in accounts.snapshot()
+        body = stream.read()
+    accounts.purge()
+    assert OR.encode() not in accounts.snapshot()
+    with pytest.raises(ValueError):
+        auth.checked(body)

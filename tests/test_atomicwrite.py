@@ -109,3 +109,21 @@ def test_a_directory_that_cannot_be_opened_is_reported(target, monkeypatch):
     with pytest.raises(OSError) as e:
         aw.replace(target, b"x")
     assert e.value.errno == errno.EMFILE
+
+
+def test_private_mode_applies_from_creation_even_over_a_public_file(target, monkeypatch):
+    original = os.open
+    created = []
+
+    def observe(path, flags, *args):
+        fd = original(path, flags, *args)
+        if flags & os.O_CREAT:
+            created.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return fd
+
+    monkeypatch.setattr(aw.os, "open", observe)
+    for in_place in (False, True):
+        os.chmod(target, 0o644)
+        aw.replace(target, b"private", in_place, mode=0o600)
+        assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
+    assert created[0] == 0o600

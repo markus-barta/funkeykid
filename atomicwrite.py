@@ -27,17 +27,22 @@ def tmp_prefix(path):
     return "." + os.path.basename(path) + "."
 
 
-def replace(path, payload, in_place=False):
-    """Write payload (bytes) to path. Returns (mode, OSError that forced in place or None)."""
+def replace(path, payload, in_place=False, *, mode=None):
+    """Write bytes and return (strategy, fallback error or None).
+    An explicit mode applies from creation and overrides inherited permissions.
+    """
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
     why = None
     if not in_place:
         tmp = os.path.join(folder, f"{tmp_prefix(path)}{uuid.uuid4().hex}{TMP_SUFFIX}")
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644 if mode is None else mode)
             with os.fdopen(fd, "wb") as f:
-                _match_owner(path, f.fileno())
+                if mode is None:
+                    _match_owner(path, f.fileno())
+                else:
+                    os.fchmod(f.fileno(), mode)
                 f.write(payload)
                 f.flush()
                 os.fsync(f.fileno())
@@ -50,7 +55,10 @@ def replace(path, payload, in_place=False):
         else:
             _fsync_dir(folder)
             return RENAME, None
-    with open(path, "wb") as f:
+    opener = None if mode is None else lambda name, flags: os.open(name, flags, mode)
+    with open(path, "wb", opener=opener) as f:
+        if mode is not None:
+            os.fchmod(f.fileno(), mode)
         f.write(payload)
         f.flush()
         os.fsync(f.fileno())

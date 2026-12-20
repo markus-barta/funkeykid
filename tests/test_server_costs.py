@@ -31,6 +31,7 @@ class Req:
 
 @pytest.fixture
 def ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "fake-elevenlabs")
     monkeypatch.setattr(server, "AI_COSTS_PATH", str(tmp_path / "ai-costs.json"))
     monkeypatch.setattr(server, "AI_LOG_PATH", str(tmp_path / "ai-log.jsonl"))
     monkeypatch.setattr(server, "_costs", {"days": {}, "since": None})

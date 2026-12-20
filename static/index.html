@@ -2531,9 +2531,6 @@
             </template>
             <template x-if="integrations.openrouter?.status === 'ok' || integrations.openrouter?.status === 'warning'">
               <div class="text-xs space-y-1.5">
-                <div class="flex justify-between" x-show="integrations.openrouter.label">
-                  <span>Key: <span class="font-semibold" x-text="integrations.openrouter.label"></span></span>
-                </div>
                 <!-- FUNK-90: the limit's period, its spend and what is left belong together; all-time spend apart -->
                 <template x-if="integrations.openrouter.credits_limit">
                   <div class="space-y-1.5">

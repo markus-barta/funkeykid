@@ -73,7 +73,7 @@ def test_separate_fields_and_duplicate_detection(tmp_path):
     a = read(store)["accounts"][-1]
     assert len(ai._decode(a["nonce"])) == 12 and a["nonce"] != a["mgmt_nonce"]
     assert ai._unseal(ai._derive(MASTER)[0], a, "mgmt_") == MGMT
-    for secret in (*HOST.values(), SECRET):
+    for secret in (*HOST.values(), SECRET, MGMT):
         with pytest.raises(ValueError, match="duplicate"):
             store.add("openrouter", "Test", secret)
     with pytest.raises(ValueError):

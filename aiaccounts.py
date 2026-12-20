@@ -5,7 +5,10 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
+import urllib.error
+import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -114,6 +117,36 @@ class Auth:
     headers: dict = field(repr=False)
     state: State = field(repr=False)
 
+    def open(self, request, timeout):
+        """Keep credentials off redirects. Charge failures to the account that made the call."""
+        for name, value in self.headers.items():
+            request.add_unredirected_header(name, value)
+        if request.data is not None:
+            request.add_header("Content-Type", "application/json")
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 402):
+                self.state.health = "error"
+                self.state.error_code = error.code
+            raise
+
+    def checked(self, content):
+        """Reject a credential echoed in a successful provider response before storing it."""
+        if isinstance(content, bytes):
+            if self.key.encode() in content:
+                raise ValueError
+        elif self.key in content or re.search(r"\b(?:sk-or-v1-|sk_)[\w-]{6,}", content):
+            raise ValueError
+        return content
+
+    def tested(self, health, balance=None, code=None):
+        self.state.last_test = int(time.time())
+        self.state.health = health
+        self.state.error_code = code
+        if health != "error":
+            self.state.balance = balance
+
 
 class Accounts:
     def __init__(self, data_dir, lock, environ=None):
@@ -204,18 +237,26 @@ class Accounts:
         with self._lock:
             if self.locked:
                 raise PermissionError
-            if (provider not in HOST or not name.strip() or not key.strip()
-                    or management_key is not None and (provider != "openrouter" or not management_key.strip())):
+            if (provider not in HOST or not isinstance(name, str) or not name.strip()
+                    or management_key is not None and provider != "openrouter"):
+                raise ValueError
+            supplied = [key] if management_key is None else [key, management_key]
+            if any(not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value) or value in name
+                   for value in supplied):
                 raise ValueError
 
             def fingerprint(value):
                 return hmac.digest(self._keys[1], value.encode(), hashlib.sha256)
 
             # Host keys can change. Compare live fingerprints without storing them.
-            wanted = fingerprint(key)
+            wanted = {fingerprint(value) for value in supplied}
+            if len(wanted) != len(supplied):
+                raise ValueError("duplicate key")
             for a in self._doc["accounts"]:
-                existing = self._key(a)
-                if existing and hmac.compare_digest(wanted, fingerprint(existing)):
+                existing = [self._key(a)]
+                if "mgmt_ciphertext" in a:
+                    existing.append(_unseal(self._keys[0], a, "mgmt_"))
+                if any(value and fingerprint(value) in wanted for value in existing):
                     raise ValueError("duplicate key")
             account = dict(id=uuid.uuid4().hex, provider=provider, name=name, source="vault",
                            created_at=int(time.time()), deleted_at=None)
@@ -241,10 +282,14 @@ class Accounts:
 
     def delete(self, ident):
         with self._lock:
-            if self.locked or self._find(ident)["source"] != "vault":
+            target = self._find(ident)
+            if self.locked or target["source"] != "vault":
                 raise PermissionError
             accounts = [dict(a, deleted_at=int(time.time())) if a["id"] == ident else a for a in self._doc["accounts"]]
-            active = {p: None if i == ident else i for p, i in self._doc["active"].items()}
+            active = dict(self._doc["active"])
+            provider = target["provider"]
+            if active[provider] == ident:
+                active[provider] = next((a["id"] for a in accounts if a["provider"] == provider and a["source"] == "env"), None)
             self._save(accounts, active, "delete", ident)
             self.states.pop(ident, None)
 

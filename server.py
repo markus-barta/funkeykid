@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+import aiaccounts
 import atomicwrite
 import keymap
 import profiles
@@ -906,6 +907,7 @@ def _settings_bytes():
 
 
 _settings_write_lock = threading.RLock()   # serialize + write as one step: the newest snapshot is written last
+ai_accounts = aiaccounts.Accounts(DATA_DIR, _settings_write_lock)
 _settings_write_mode = None     # atomicwrite.RENAME or IN_PLACE: found on the first save, logged once
 
 
@@ -1947,6 +1949,12 @@ def _progress_loop():
             _place_tick(state, time.monotonic())
         except Exception as e:
             print(f"[place] not saved: {e!r}", flush=True)
+        if time.monotonic() >= state.get("vault_check", 0):
+            state["vault_check"] = time.monotonic() + 3600
+            try:
+                ai_accounts.purge()
+            except OSError:
+                print("[vault] expired accounts could not be removed", flush=True)
         _sets_day_tick(state, time.strftime("%Y-%m-%d"), time.monotonic())
 
 
@@ -5974,38 +5982,17 @@ _PROVIDER_NAMES = {"elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
 
 
 def _provider_error(provider, exc):
-    """A failed AI call as (message for the parent, HTTP status or None, the provider's own words).
-
-    FUNK-72: the page showed "HTTP Error 402: Payment Required". The message says what
-    happened and what to do, in German; the provider's text stays for the log and the
-    details line. An error body is read at most 4 KiB and never echoed in full.
-    """
+    """Return a parent-facing message, status and safe detail. Providers can echo secrets
+    in the reason, body or exception. Retain only the signals needed by voice listing and fill."""
     import urllib.error
     name = _PROVIDER_NAMES.get(provider, provider)
     if isinstance(exc, urllib.error.HTTPError):
-        code, detail = exc.code, ""
+        code = exc.code
         try:
-            raw = exc.read(4096).decode("utf-8", "replace")
+            low = exc.read(4096).decode("utf-8", "replace").lower()
         except Exception:
-            raw = ""
-        try:
-            body = json.loads(raw) if raw else None
-        except ValueError:
-            body = None
-        if isinstance(body, dict):
-            d, err = body.get("detail"), body.get("error")
-            if isinstance(d, dict):
-                detail = str(d.get("message") or d.get("status") or "")
-            elif isinstance(d, str):
-                detail = d
-            elif isinstance(err, dict):
-                detail = str(err.get("message") or "")
-            elif isinstance(err, str):
-                detail = err
-        elif raw and not raw.lstrip().startswith("<"):
-            detail = raw
-        detail = " ".join(detail.split())[:300]
-        low = detail.lower()
+            low = ""
+        detail = "quota" if "quota" in low else "voices_read" if "voices_read" in low else ""
         if provider == "elevenlabs" and "quota" in low:
             msg = (f"Das {name}-Kontingent ist aufgebraucht. Unter KI & Dienste siehst du den Stand; "
                    "es füllt sich zum nächsten Abrechnungszeitraum wieder auf.")
@@ -6023,17 +6010,17 @@ def _provider_error(provider, exc):
         elif 500 <= code < 600:
             msg = f"{name} hat gerade ein Problem (Fehler {code}). Versuch es gleich nochmal."
         elif code in (400, 422):
-            msg = f"{name} hat die Anfrage abgelehnt" + (f": {detail}" if detail else ".")
+            msg = f"{name} hat die Anfrage abgelehnt."
         else:
             msg = f"{name} hat mit Fehler {code} geantwortet."
         return msg, code, detail
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
-        return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, str(exc)[:300]
+        return f"Keine Verbindung zu {name}. Ist das Internet erreichbar?", None, type(exc).__name__
     if isinstance(exc, _Refused):                   # our own checks: empty result, no image data
-        return f"{name}: {exc}", None, str(exc)[:300]
+        return f"{name}: {exc}", None, type(exc).__name__
     if isinstance(exc, ValueError):                 # not the JSON or the picture it should be
-        return f"{name} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal.", None, str(exc)[:300]
-    return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, str(exc)[:300]
+        return f"{name} hat eine unlesbare Antwort geschickt. Versuch es gleich nochmal.", None, type(exc).__name__
+    return f"{name}: unerwarteter Fehler ({type(exc).__name__}).", None, type(exc).__name__
 
 
 JOB_NOT_PREPARED = "Konnte nicht vorbereitet werden (Speicher voll oder keine Schreibrechte?). Versuch es gleich nochmal."
@@ -6052,7 +6039,7 @@ def _job_prep_failed(job_id, exc, action, model, prompt):
 
 
 def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
-    """Mark a generation job failed with the parent-facing reason, and log the provider's words.
+    """Mark a generation job failed with the parent-facing reason, and log the safe detail.
 
     FUNK-146: a job whose file is already made and stored (_done) keeps its result: what fails
     after that is only its own "ok" log line, and the file is paid and there."""
@@ -6064,7 +6051,7 @@ def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
     job.update({"status": "error", "error": msg, "error_code": code,
                 "error_detail": detail, "finished": time.time()})
     try:
-        _ai_log_entry(action, model, prompt, f"{code or ''} {detail or exc}".strip(), "error", cost_usd=cost_usd)
+        _ai_log_entry(action, model, prompt, f"{code or ''} {detail or msg}".strip(), "error", cost_usd=cost_usd)
     except Exception as e:
         _diag(f"[gen] {job_id}: failure not logged: {e!r}")
 
@@ -6328,8 +6315,8 @@ def _to_english_ex(text, what="sound"):
     key = (what, text.strip())
     if key in _en_cache:
         return _en_cache[key], None
-    api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    if not api_key:
+    auth = ai_accounts.openrouter_auth()
+    if not auth:
         return None, _Refused(_no_key("OpenRouter"))
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     kind = "a sound effect (for a sound-effect generator)" if what == "sound" else "a picture (for an image generator)"
@@ -6337,14 +6324,13 @@ def _to_english_ex(text, what="sound"):
               f"return it unchanged. Answer with the text only, no quotes, no explanation.\n\n{text.strip()}")
     try:
         payload = json.dumps({"model": TRANSLATE_MODEL, "messages": [{"role": "user", "content": prompt}],
-                              "temperature": 0.2}).encode()
-        req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=payload,
-                                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
+                              "temperature": 0.2, "max_tokens": 200}).encode()
+        req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=payload)
+        with auth.open(req, timeout=20) as resp:
             d = json.load(resp)
         cost = _or_cost(d)
         _cost_record("openrouter", "translate", usd=cost)          # FUNK-52: paid, whatever comes back
-        out = (d["choices"][0]["message"]["content"] or "").strip().strip('"').strip("„“").strip()
+        out = auth.checked(d["choices"][0]["message"]["content"] or "").strip().strip('"').strip("„“").strip()
     except Exception as e:
         _ai_log_entry("translate", TRANSLATE_MODEL, text, f"failed: {type(e).__name__}", "error", cost_usd=cost)
         return None, e
@@ -6362,7 +6348,7 @@ def _english_sfx_prompt(prompt):
     """(text to send, exception): English via _to_english_ex. Without an OpenRouter key the text goes as it
     is (nothing to translate with); with a key, a failed rewrite stops the job with OpenRouter's own reason
     (credit, key, connection) instead of paying for a prompt the sound model does not understand."""
-    if not os.environ.get("OPENROUTER_API_KEY"):
+    if not ai_accounts.openrouter_auth():
         return prompt, None
     return _to_english_ex(prompt, "sound")
 
@@ -6372,7 +6358,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename):
     import urllib.request, shutil
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
-    api_key = os.environ.get("ELEVENLABS_API_KEY", "")
+    auth = ai_accounts.elevenlabs_auth()
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
         sent, err = _english_sfx_prompt(prompt)         # FUNK-83: the sound model understands English
@@ -6384,14 +6370,16 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename):
         if sent != prompt:
             gen_jobs[job_id]["prompt_sent"] = sent
         prompt = sent
+        if not auth:
+            raise _Refused(_no_key("ElevenLabs"))
         _ai_log_entry("sound", "elevenlabs/sfx", prompt, None, "sending")
         payload = json.dumps({"text": prompt, "duration_seconds": duration, "prompt_influence": 0.6}).encode()
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
-            data=payload, headers={"xi-api-key": api_key, "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
+            data=payload)
+        with auth.open(req, timeout=30) as resp:
             # FUNK-52: charged once the answer starts; counted before the body, which may break off
             _cost_record("elevenlabs", "sfx", seconds=duration, units=_el_units(resp, None))
-            audio_data = resp.read()
+            audio_data = auth.checked(resp.read())
         if len(audio_data) < 1000:
             raise _Refused("Generierung fehlgeschlagen (zu klein)")
         normed = _store_generated_sound(audio_data, filename)      # FUNK-73: staged, published exclusively
@@ -6414,7 +6402,7 @@ async def api_generate_sound(request):
     filename = _claim_media_name(data.get("filename"), _slugify(word), "mp3", SOUND_DIRS)
     if not filename:
         return _bad_request("invalid filename")
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    if not ai_accounts.elevenlabs_auth():
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"snd_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
@@ -6429,7 +6417,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
     import urllib.request, base64, shutil
     gen_jobs[job_id]["status"] = "generating"
     sse_broadcast("gen_update", gen_jobs[job_id])
-    api_key = os.environ.get("OPENROUTER_API_KEY", "")
+    auth = ai_accounts.openrouter_auth()
     try:                                    # FUNK-146: before anything is sent: no call, no cost
         model = model or _ai_prompt("image_model", "google/gemini-3-pro-image-preview")
         os.makedirs(AI_IMAGES_ORIG_DIR, exist_ok=True)
@@ -6441,13 +6429,15 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
     _ai_log_entry("image", model, prompt, None, "sending")
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     try:
+        if not auth:
+            raise _Refused(_no_key("OpenRouter"))
         payload = json.dumps({
             "model": model,
             "messages": [{"role": "user", "content": f"Generate a 512x512 image: {prompt}"}],
         }).encode()
         req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions",
-            data=payload, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=90) as resp:
+            data=payload)
+        with auth.open(req, timeout=90) as resp:
             d = json.load(resp)
         cost = _or_cost(d)
         _cost_record("openrouter", "image", usd=cost)              # FUNK-52: paid even without a picture
@@ -6455,7 +6445,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None):
         if not images:
             raise _Refused("Keine Bilddaten erhalten")
         b64 = images[0]["image_url"]["url"].split(",", 1)[1]
-        img_data = base64.b64decode(b64)
+        img_data = auth.checked(base64.b64decode(b64))
         # FUNK-73: staged first, then published exclusively (never over a file, never through a link)
         orig = _staging(filename.rpartition(".")[2] or "png")
         small = _staging(filename.rpartition(".")[2] or "png")
@@ -6540,7 +6530,7 @@ async def api_generate_image(request):
         target = _job_target(data.get("target"), "IMG")
     except _TargetError as e:
         return web.json_response({"error": e.msg}, status=e.status)
-    if not os.environ.get("OPENROUTER_API_KEY"):
+    if not ai_accounts.openrouter_auth():
         return web.json_response({"error": _no_key("OpenRouter")}, status=500)
     job_id = f"img_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "image", "kind": "IMG", "word": word, "filename": filename,
@@ -6563,20 +6553,21 @@ def _tts_request(text, profile):
     return urllib.request.Request(
         f"https://api.elevenlabs.io/v1/text-to-speech/{profile['voice_id']}",
         data=json.dumps(body).encode(),
-        headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", ""),
-                 "Content-Type": "application/json", "Accept": "audio/mpeg"},
+        headers={"Accept": "audio/mpeg"},
     )
 
 
 def _tts_bytes(text, profile, timeout=30):
     """MP3 bytes for text in the profile's voice (blocking)."""
-    import urllib.request
-    with urllib.request.urlopen(_tts_request(text, profile), timeout=timeout) as resp:
+    auth = ai_accounts.elevenlabs_auth()
+    if not auth:
+        raise _Refused(_no_key("ElevenLabs"))
+    with auth.open(_tts_request(text, profile), timeout=timeout) as resp:
         # FUNK-52: billed by characters once the answer starts (counted before the body, which may break off);
         # ElevenLabs' own figure if it sends one, else Flash models at half price (documented)
         est = len(text) * (0.5 if "flash" in str(profile.get("model", "")) else 1.0)
         _cost_record("elevenlabs", "tts", chars=len(text), units=_el_units(resp, est))
-        audio = resp.read()
+        audio = auth.checked(resp.read())
     if len(audio) < 1000:
         raise _Refused("TTS-Ausgabe zu klein")
     return audio
@@ -6657,7 +6648,7 @@ async def api_generate_tts(request):
     if not filename:
         return _bad_request("invalid filename")
     word = data.get("word", text)
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    if not ai_accounts.elevenlabs_auth():
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     job_id = f"tts_{uuid.uuid4().hex[:8]}"
     _register_job({"id": job_id, "type": "sound", "word": word, "filename": filename, "status": "queued", "started": time.time()})
@@ -6719,7 +6710,7 @@ async def api_generate_track(request):
         return _bad_request("invalid filename")
 
     if meta["generator"] == "sfx":
-        if not os.environ.get("ELEVENLABS_API_KEY"):
+        if not ai_accounts.elevenlabs_auth():
             return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
         prompt = want
         duration = data.get("duration", 4)
@@ -6733,7 +6724,7 @@ async def api_generate_track(request):
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     if meta["generator"] == "tts":
-        if not os.environ.get("ELEVENLABS_API_KEY"):
+        if not ai_accounts.elevenlabs_auth():
             return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
         # For TTS the `prompt` IS the text to speak. If caller didn't pass one,
         # fall back to the word (works for DE; EN callers should send an English word).
@@ -6761,7 +6752,7 @@ async def api_generate_track(request):
 # ── Voices per language: list, picker, test (FUNK-85) ───────────────────────
 VOICE_TEST_TEXT = {"de": "Bär. Eis. Ball. Bagger.", "en": "Bear. Ice. Ball. Digger.", "fr": "Ours. Glace. Balle. Pelleteuse."}
 VOICE_LIST_TTL = 600
-_voice_list_cache = {}                  # query → (time, payload)
+_voice_list_cache = {}                  # account and query → (time, payload)
 _voice_test_inflight = {}               # cache file name → the running generation, shared (one paid call)
 
 
@@ -6834,11 +6825,10 @@ async def api_patch_voice_language(request):
     return web.json_response(_voice_language_view())
 
 
-def _eleven_get(path, timeout=20):
+def _eleven_get(path, auth, timeout=20):
     import urllib.request
-    req = urllib.request.Request("https://api.elevenlabs.io" + path,
-                                 headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    req = urllib.request.Request("https://api.elevenlabs.io" + path)
+    with auth.open(req, timeout=timeout) as resp:
         return json.load(resp)
 
 
@@ -6860,7 +6850,8 @@ async def api_voice_list(request):
     q = request.query
     source = q.get("source", "library")
     lang = (q.get("lang") or "de").lower()[:3]
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    auth = ai_accounts.elevenlabs_auth()
+    if not auth:
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     if source == "mine":
         path = "/v1/voices"
@@ -6873,11 +6864,13 @@ async def api_voice_list(request):
             params["search"] = q["search"][:60]
         import urllib.parse
         path = "/v1/shared-voices?" + urllib.parse.urlencode(params)
-    hit = _voice_list_cache.get(path)
+    cache_key = (auth.account_id, path)
+    hit = _voice_list_cache.get(cache_key)
     if hit and time.time() - hit[0] < VOICE_LIST_TTL:
         return web.json_response(hit[1])
     try:
-        d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path)
+        d = await asyncio.get_running_loop().run_in_executor(None, _eleven_get, path, auth)
+        auth.checked(json.dumps(d, ensure_ascii=False))
     except Exception as e:
         msg, code, detail = _provider_error("elevenlabs", e)
         if code in (401, 403) and "voices_read" in (detail or ""):
@@ -6887,7 +6880,7 @@ async def api_voice_list(request):
     if source == "mine":            # own voices first; premade ones are mostly American/British English
         rows.sort(key=lambda r: (r["category"] == "premade", r["name"]))
     payload = {"voices": rows, "source": source, "lang": lang}
-    _voice_list_cache[path] = (time.time(), payload)
+    _voice_list_cache[cache_key] = (time.time(), payload)
     return web.json_response(payload)
 
 
@@ -6921,7 +6914,7 @@ async def api_voice_test(request):
     used = {"voice_id": profile["voice_id"], "model": profile["model"], "lang": lang}   # what was spoken (FUNK-87)
     if _safe_file(_voice_test_dir(), name):
         return web.json_response({"ok": True, "url": url, "text": text, "cached": True, **used})
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    if not ai_accounts.elevenlabs_auth():
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     task = _voice_test_inflight.get(name)
     shared = task is not None
@@ -6948,7 +6941,7 @@ async def _voice_test_make(name, text, profile, lang):
         atomicwrite.replace(os.path.join(_voice_test_dir(), name), audio)
     except Exception as e:
         msg, code, detail = _provider_error("elevenlabs", e)
-        _ai_log_entry("tts-test", label, text, f"{code or ''} {detail or e}".strip(), "error")
+        _ai_log_entry("tts-test", label, text, f"{code or ''} {detail or msg}".strip(), "error")
         return msg, code
     _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text))
     return None
@@ -7418,7 +7411,7 @@ async def api_fill_start(request):
     if fill_run is not None and fill_run["status"] == "running":
         return web.json_response({"error": "Es werden schon Stimmen erzeugt.", "run": _fill_public(fill_run),
                                   "seq": _fill_seq}, status=409)
-    if not os.environ.get("ELEVENLABS_API_KEY"):
+    if not ai_accounts.elevenlabs_auth():
         return web.json_response({"error": _no_key("ElevenLabs")}, status=500)
     profile = _profile_for_kind(kind)
     items = _fill_items(set_id, kind, mode, profile)
@@ -7520,8 +7513,8 @@ async def api_suggest_word(request):
     blacklist = _blacklist_words(letter)
     all_excluded = sorted(set(list(used_words) + blacklist))
 
-    api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    if not api_key:
+    auth = ai_accounts.openrouter_auth()
+    if not auth:
         return web.json_response({"error": _no_key("OpenRouter")}, status=500)
 
     excluded_str = ", ".join(all_excluded) if all_excluded else "keine"
@@ -7593,27 +7586,30 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                     {"role": "system", "content": system_msg},
                     {"role": "user", "content": user_msg + ("\n\n" + "\n".join(corrections) if corrections else "")},
                 ],
+                "max_tokens": 400,
                 "temperature": 1.0 + attempt * 0.1,  # increase randomness on retry
             }).encode()
             req = urllib.request.Request(
                 "https://openrouter.ai/api/v1/chat/completions",
                 data=payload,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             )
             def ask(req=req):                                      # off the event loop: everything else goes on (FUNK-130)
-                with urllib.request.urlopen(req, timeout=15) as resp:
+                with auth.open(req, timeout=15) as resp:
                     return json.load(resp)
             d = await asyncio.get_running_loop().run_in_executor(None, ask)
             cost = _or_cost(d)
             _cost_record("openrouter", "suggest", usd=cost)        # FUNK-52: every attempt is paid
 
-            content = d["choices"][0]["message"]["content"]
+            content = auth.checked(d["choices"][0]["message"]["content"])
             json_match = re.search(r'\{[^}]+\}', content)
             if not json_match:
                 _ai_log_entry("suggest", model, user_msg, content[:200], "parse_error", cost_usd=cost)
                 continue
 
             suggestion = json.loads(json_match.group())
+            suggestion = {k: suggestion[k] for k in ("word", "word_en", "sound_description", "image_description")
+                          if isinstance(suggestion.get(k), str)}
+            auth.checked(json.dumps(suggestion, ensure_ascii=False))
             suggested_word = _suggested_word(suggestion.get("word", ""))      # FUNK-84: NFC, no article
             suggestion["word"] = suggested_word
 
@@ -7641,7 +7637,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
 
         except Exception as e:
             msg, code, detail = _provider_error("openrouter", e)
-            _ai_log_entry("suggest", model, user_msg, f"{code or ''} {detail or e}".strip(), "error", cost_usd=cost)
+            _ai_log_entry("suggest", model, user_msg, f"{code or ''} {detail or msg}".strip(), "error", cost_usd=cost)
             return web.json_response({"error": msg, "error_code": code, "error_detail": detail}, status=502)
 
     # All 3 attempts returned excluded words or words for another letter: say so instead of showing one
@@ -7657,45 +7653,54 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
 
 async def api_integrations_status(request):
     """Check health and credits for all AI integrations."""
-    import urllib.request
+    import urllib.error, urllib.request
     loop = asyncio.get_event_loop()
 
     def _check_elevenlabs():
-        api_key = os.environ.get("ELEVENLABS_API_KEY", "")
-        if not api_key:
+        auth = ai_accounts.elevenlabs_auth()
+        if not auth:
             return {"status": "not_configured", "error": _no_key("ElevenLabs")}
         try:
-            req = urllib.request.Request("https://api.elevenlabs.io/v1/user/subscription",
-                headers={"xi-api-key": api_key})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                d = json.load(resp)
+            d = _eleven_get("/v1/user/subscription", auth, timeout=8)
+            tier = auth.checked(str(d.get("tier", "unknown")))
             used = d.get("character_count", 0)
             limit = d.get("character_limit", 0)
             remaining = limit - used
             status = "warning" if (limit > 0 and remaining / limit < 0.05) else "ok"
+            auth.tested(status, remaining)
             return {
                 "status": status,
-                "tier": d.get("tier", "unknown"),
+                "tier": tier,
                 "characters_used": used,
                 "characters_limit": limit,
                 "characters_remaining": remaining,
-                "next_reset": d.get("next_character_count_reset_unix"),
+                "next_reset": _num(d.get("next_character_count_reset_unix")),
             }
         except Exception as e:
-            return {"status": "error", "error": _provider_error("elevenlabs", e)[0]}
+            message, code, _ = _provider_error("elevenlabs", e)
+            auth.tested("error", code=code)
+            return {"status": "error", "error": message}
 
     def _check_openrouter():
-        api_key = os.environ.get("OPENROUTER_API_KEY", "")
-        if not api_key:
+        auth = ai_accounts.openrouter_auth()
+        if not auth:
             return {"status": "not_configured", "error": _no_key("OpenRouter")}
         try:
-            req = urllib.request.Request("https://openrouter.ai/api/v1/auth/key",
-                headers={"Authorization": f"Bearer {api_key}"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                d = json.load(resp)
-            return _openrouter_view(d.get("data", {}))
+            try:
+                response = auth.open(urllib.request.Request("https://openrouter.ai/api/v1/key"), timeout=8)
+            except urllib.error.HTTPError as error:
+                if error.code != 404:
+                    raise
+                error.close()
+                response = auth.open(urllib.request.Request("https://openrouter.ai/api/v1/auth/key"), timeout=8)
+            with response:
+                view = _openrouter_view(json.load(response)["data"])
+            auth.tested(view["status"], view["credits_remaining"])
+            return view
         except Exception as e:
-            return {"status": "error", "error": _provider_error("openrouter", e)[0]}
+            message, code, _ = _provider_error("openrouter", e)
+            auth.tested("error", code=code)
+            return {"status": "error", "error": message}
 
     el, orr = await asyncio.gather(
         loop.run_in_executor(None, _check_elevenlabs),
@@ -7718,7 +7723,7 @@ def _openrouter_view(data):
     usage, limit, remaining = _num(data.get("usage")) or 0.0, _num(data.get("limit")), _num(data.get("limit_remaining"))
     reset = data.get("limit_reset") if data.get("limit_reset") in ("daily", "weekly", "monthly") else None
     r4 = lambda v: round(v, 4) if v is not None else None
-    view = {"status": "ok", "label": str(data.get("label") or ""), "credits_total": r4(usage),
+    view = {"status": "ok", "credits_total": r4(usage),
             "today": r4(_num(data.get("usage_daily"))), "week": r4(_num(data.get("usage_weekly"))),
             "month": r4(_num(data.get("usage_monthly"))), "limit_reset": reset,
             "credits_limit": None, "credits_remaining": None, "credits_used": r4(usage)}
@@ -8520,6 +8525,7 @@ def main():
     atexit.register(_ai_log_flush, 2.0)      # normal exits; docker stop (SIGTERM) is handled in start_app
     atomicwrite.purge_temp_files(PLACE_PATH)
 
+    ai_accounts.load()
     settings = load_settings()
     settings.setdefault("keyboard_seen", {})  # FUNK-123: the key exists from now on (only replaced, never added)
     threading.Thread(target=set_backups.names, daemon=True, name="set-states").start()   # FUNK-114: read once, off the event loop

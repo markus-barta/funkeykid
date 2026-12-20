@@ -64,6 +64,7 @@ def test_a_rewrite_that_fails_for_credit_says_so(monkeypatch, tmp_path):
 
 
 def sound_worker(monkeypatch, tmp_path):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "fake-elevenlabs")
     import urllib.request
     monkeypatch.setattr(server, "gen_jobs", {"j1": {"id": "j1", "status": "queued"}})
     monkeypatch.setattr(server, "_loop", None)

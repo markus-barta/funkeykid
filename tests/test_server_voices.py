@@ -105,7 +105,7 @@ def test_a_settings_put_cannot_overwrite_the_voice_copies(env, monkeypatch):
 def test_the_picker_lists_library_voices_and_caches_them(env, monkeypatch):
     calls = []
 
-    def fake(path, timeout=20):
+    def fake(path, auth, timeout=20):
         calls.append(path)
         return {"voices": [{"voice_id": LEA, "name": "Lea - Young female", "accent": "standard", "locale": "de-DE", "language": "de",
                             "gender": "female", "age": "young", "preview_url": "https://x/p.mp3", "rate": 1.0, "category": "professional",
@@ -121,7 +121,7 @@ def test_the_picker_lists_library_voices_and_caches_them(env, monkeypatch):
 def test_a_key_without_voices_read_says_so(env, monkeypatch):
     import urllib.error
 
-    def denied(path, timeout=20):
+    def denied(path, auth, timeout=20):
         raise urllib.error.HTTPError("u", 401, "x", {}, io.BytesIO(
             b'{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."}}'))
     monkeypatch.setattr(server, "_eleven_get", denied)

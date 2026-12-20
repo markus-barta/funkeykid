@@ -297,7 +297,7 @@ Since ß is spelled `ss` in slugs, "Busse" and "Buße" share one. So a generatio
 
 ```
 POST https://api.elevenlabs.io/v1/sound-generation
-Header: xi-api-key: $ELEVENLABS_API_KEY
+Header: xi-api-key: <active ElevenLabs key>
 Body: {"text": "prompt", "duration_seconds": 3-6, "prompt_influence": 0.6}
 Response: Binary MP3 audio (application/octet-stream)
 ```
@@ -333,7 +333,7 @@ Files generated for letter entries from the editor: `{letter}_{word}_{fx|de|en}.
 
 ```
 POST https://openrouter.ai/api/v1/chat/completions
-Header: Authorization: Bearer $OPENROUTER_API_KEY
+Header: Authorization: Bearer <active OpenRouter key>
 Body: {
   "model": "google/gemini-3-pro-image-preview",      (default; overridable through `settings.ai_prompts.image_model`, which the page has no field for)
   "messages": [{"role": "user", "content": "Generate a 512x512 image: ..."}]
@@ -670,7 +670,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 
 ### KI & Dienste: spending by period and a log that survives restarts (FUNK-90)
 
-- **OpenRouter** (`_openrouter_view`, from `GET /api/v1/auth/key`):
+- **OpenRouter** (`_openrouter_view`, from `GET /api/v1/key`, falling back to `GET /api/v1/auth/key` on 404):
   - `usage` is the key's **all-time** spend. A key `limit` applies per `limit_reset` period (daily / weekly / monthly in UTC, the week Monday–Sunday) or for ever (`null`), and `limit_remaining` belongs to that period.
   - The card therefore shows what is used against the limit as `limit - limit_remaining`, which is OpenRouter's own count and includes BYOK spend when `include_byok_in_limit` is set. Without `limit_remaining` it uses `usage_<period>` (all-time `usage` for a lifetime limit), plus `byok_usage_<period>` when BYOK counts. Today / week / month / all-time spend are on one line.
   - Before this, it showed "$622.96 verwendet von $100.00".

@@ -188,7 +188,7 @@ def ask(method, path, **kw):
     return asyncio.run(go())
 
 
-PARTS = {"set_id": "s", "letter": "B", "entry_id": "ballid01", "digit": "3", "image": "b_ball.png", "key_id": "CUT", "state_id": "1",
+PARTS = {"account_id": "env-openrouter", "set_id": "s", "letter": "B", "entry_id": "ballid01", "digit": "3", "image": "b_ball.png", "key_id": "CUT", "state_id": "1",
          "profile_id": "custom-x", "slot": "k1", "job_id": "nope", "code": "de", "index": "0", "version": "x"}
 # no body is read (or none is needed), and they would start something here
 NOT_ASKED = {"/api/sounds/normalize-all", "/api/quiz/start", "/api/reconnect"}

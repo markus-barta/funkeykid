@@ -18,6 +18,7 @@ import server
 BASE = "/api/ai-accounts"
 OR = "sk-or-v1-CANARY-account-135"
 MGMT = "sk-or-v1-CANARY-mgmt-987"
+REPLACEMENT = "sk-or-v1-CANARY-proposed-456"
 EL = "sk_CANARY-eleven-5678"
 MASTER = base64.b64encode(bytes(range(32))).decode()
 HOST = {"OPENROUTER_API_KEY": "sk-or-v1-CANARY-host-567",
@@ -46,7 +47,7 @@ class Provider:
         if self.pause and self.pause[0] == action:
             self.pause[1].set()
             assert self.pause[2].wait(5)
-        code = self.errors.get(action)
+        code = self.errors.get((action, req.get_header("Authorization")), self.errors.get(action))
         if code == "offline":
             raise ConnectionError(OR)
         if code:
@@ -100,7 +101,7 @@ async def routes(origin=None):
 
 
 def assert_clean(text):
-    for value in (OR, MGMT, EL, MASK, MASTER, "CANARY-private-id", *HOST.values(), "ciphertext", "nonce", "fingerprint",
+    for value in (OR, MGMT, REPLACEMENT, EL, MASK, MASTER, "CANARY-private-id", *HOST.values(), "ciphertext", "nonce", "fingerprint",
                   "xi_api_key_preview", '"key":', '"mgmt_key":'):
         assert value not in text
 
@@ -1130,7 +1131,12 @@ def observe_join(monkeypatch, ident, count=2):
 
 
 @pytest.mark.parametrize("legacy_first", [False, True])
-def test_refresh_tabs_and_legacy_share_one_openrouter_measurement(lab, monkeypatch, legacy_first):
+def test_refresh_tabs_and_legacy_share_one_openrouter_measurement(lab, monkeypatch, tmp_path, legacy_first):
+    # The unrelated subscription must not advance rev between either tab's GET and POST.
+    store = aiaccounts.Accounts(tmp_path / "router-only", server._settings_write_lock,
+                                {"OPENROUTER_API_KEY": HOST["OPENROUTER_API_KEY"], "FUNKEYKID_VAULT_KEY": MASTER})
+    store.load()
+    monkeypatch.setattr(server, "ai_accounts", store)
     ident = "env-openrouter"
     reached, joins = observe_join(monkeypatch, ident, 3)
     clock = [int(time.time())]
@@ -1140,17 +1146,19 @@ def test_refresh_tabs_and_legacy_share_one_openrouter_measurement(lab, monkeypat
         async with routes() as send:
             lab.pause = ("credits", threading.Event(), threading.Event())
             path = "/" + ident + "/refresh"
-            first = asyncio.create_task(server.api_integrations_status(None) if legacy_first else send(path, page="a"*12))
-            assert await asyncio.to_thread(lab.pause[1].wait, 3)
-            lab.limit["limit_remaining"] = .01
-            second = asyncio.create_task(send(path, page="a"*12) if legacy_first else server.api_integrations_status(None))
-            third = asyncio.create_task(send(path, page="b"*12))
-            assert await asyncio.to_thread(reached.wait, 3)
-            assert joins[0] is joins[1] is joins[2]
-            assert [c[0] for c in lab.calls if c[0] != "subscription"] == ["key", "credits"]
-            clock[0] += 5
-            lab.pause[2].set()
-            await asyncio.gather(first, second, third)
+            async with asyncio.TaskGroup() as group:
+                try:
+                    group.create_task(server.api_integrations_status(None) if legacy_first else send(path, page="a"*12))
+                    assert await asyncio.to_thread(lab.pause[1].wait, 3)
+                    lab.limit["limit_remaining"] = .01
+                    group.create_task(send(path, page="a"*12) if legacy_first else server.api_integrations_status(None))
+                    group.create_task(send(path, page="b"*12))
+                    assert await asyncio.to_thread(reached.wait, 3)
+                    assert joins[0] is joins[1] is joins[2]
+                    assert [c[0] for c in lab.calls] == ["key", "credits"]
+                    clock[0] += 5
+                finally:
+                    lab.pause[2].set()
             a = account(await send(method="GET"))
             assert a["limit"]["remaining"] == a["spendable_usd"] == 3
             assert not a["check_error"] and a["attempted_at"] == a["measured_at"] == clock[0]
@@ -1192,26 +1200,41 @@ def test_activation_joins_refresh_and_uses_its_committed_revision(lab, monkeypat
 
 
 @pytest.mark.parametrize("phase", ["key", "credits", "keys"])
-def test_management_attachment_joins_free_check_and_proves_membership(lab, monkeypatch, phase):
+@pytest.mark.parametrize("denied", [False, True])
+def test_management_attachment_joins_free_check_and_proves_membership(lab, monkeypatch, phase, denied):
     async def run():
         async with routes() as send:
-            ident = (await send(data=add(), status=201))["created"]
+            ident = (await send(data=add(mgmt_key=MGMT), status=201))["created"]
             path = "/" + ident
-            server.ai_accounts.states[ident].refreshed -= 15
+            store = server.ai_accounts
+            store.states[ident].refreshed -= 15
             reached, joins = observe_join(monkeypatch, ident)
+            proposed = "Bearer " + REPLACEMENT
+            if denied:
+                lab.errors["credits", proposed] = 403
             lab.calls.clear()
             lab.pause = (phase, threading.Event(), threading.Event())
-            def attach():
-                return send(path + "/key", dict(op="attach", mgmt_key=MGMT), "PUT")
-            first = asyncio.create_task(attach() if phase == "keys" else send(path + "/refresh"))
-            assert await asyncio.to_thread(lab.pause[1].wait, 3)
-            second = asyncio.create_task(send(path + "/refresh") if phase == "keys" else attach())
-            assert await asyncio.to_thread(reached.wait, 3)
-            lab.pause[2].set()
-            await asyncio.gather(first, second)
+
+            async def attach():
+                result = await send(path + "/key", dict(op="attach", mgmt_key=REPLACEMENT),
+                                    "PUT", 422 if denied else 200)
+                if denied:
+                    assert result["error_code"] == "management"
+
+            async with asyncio.TaskGroup() as group:
+                try:
+                    group.create_task(attach() if phase == "keys" else send(path + "/refresh"))
+                    assert await asyncio.to_thread(lab.pause[1].wait, 3)
+                    group.create_task(send(path + "/refresh") if phase == "keys" else attach())
+                    assert await asyncio.to_thread(reached.wait, 3)
+                finally:
+                    lab.pause[2].set()
             assert joins[0] is joins[1]
-            assert sorted(c[0] for c in lab.calls) == ["credits", "key", "keys"]
-            assert account(await send(method="GET"))["identity"]["management_key"]
+            for endpoint in ("keys", "credits"):
+                assert any(action == endpoint and h["Authorization"] == proposed for action, h, _ in lab.calls)
+            assert store.contains_secret(MGMT) is denied
+            assert store.contains_secret(REPLACEMENT) is not denied
+            assert account(await send(method="GET"))["balance"]["usd"] == 12.6
     asyncio.run(run())
 
 
@@ -1421,4 +1444,100 @@ def test_management_confirmation_is_bound_to_own_measurement(lab):
             again = await send(path, key, "PUT", 409)
             confirmed = await send(path, dict(key, rev=again["confirm_rev"], accept_unready=True), "PUT")
             assert account(confirmed)["identity"]["management_key"]
+    asyncio.run(run())
+
+
+CREDIT_FAILURES = [(False, 401, "invalid_api_key"), (True, 401, "invalid_api_key"),
+                   (False, 403, "missing_permissions"), (False, "offline", None)]
+
+
+@pytest.mark.parametrize("managed,code,status", CREDIT_FAILURES)
+def test_credit_failure_role_controls_readiness_and_paid_dispatch(lab, managed, code, status):
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(mgmt_key=MGMT) if managed else add(), status=201)
+            path = "/" + saved["created"]
+            lab.errors["credits"] = code
+            lab.status["credits"] = status
+            lab.calls.clear()
+            invalid = not managed and code == 401
+            result = await send(path + "/test", dict(op="check"))
+            assert [step["state"] for step in result["steps"]] == (
+                ["ok", "fail", "skip"] if invalid else ["ok", "warn", "ok"])
+            assert ("completions" in [c[0] for c in lab.calls]) is not invalid
+            a = account(result["snapshot"])
+            assert a["invalid"] is invalid
+            assert a["ready"]["image"]["ok"] is (False if invalid else None)
+            if invalid:
+                assert result["steps"][1]["failure"] == "key_invalid"
+                assert (await send(path + "/activate", status=409))["error_code"] == "needs_confirm"
+            else:
+                assert a["balance"]["role"] == ("management" if managed else "inference")
+                assert a["balance"]["failure"] == {401:"key_invalid",403:"permission","offline":"network"}[code]
+    asyncio.run(run())
+
+
+def test_credits_revocation_rejects_candidate_and_cannot_clear_paid_denial(lab):
+    async def run():
+        async with routes() as send:
+            lab.errors["completions"] = 401
+            assert server._to_english_ex("Widerruf vor der Guthabenprüfung")[1]
+            lab.errors["credits"] = 401
+            lab.status["credits"] = "invalid_api_key"
+            result = await send("/env-openrouter/refresh")
+            assert account(result)["invalid"] and result["ready"]["image"]["ok"] is False
+            before = server.ai_accounts.path.read_bytes()
+            assert (await send(data=add(), status=422))["error_code"] == "key_rejected"
+            assert before == server.ai_accounts.path.read_bytes()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("managed,code,status", CREDIT_FAILURES)
+@pytest.mark.parametrize("paid_invalid", [False, True])
+def test_newer_paid_evidence_during_credits_wins(lab, monkeypatch, managed, code, status, paid_invalid):
+    monkeypatch.setattr(server, "_en_cache", {})
+
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(mgmt_key=MGMT) if managed else add(), status=201)
+            ident = saved["created"]
+            await send("/" + ident + "/activate")
+            server.ai_accounts.states[ident].refreshed -= 15
+            lab.errors["credits"] = code
+            lab.status["credits"] = status
+            lab.pause = ("credits", threading.Event(), threading.Event())
+            async with asyncio.TaskGroup() as group:
+                refresh = group.create_task(send("/" + ident + "/refresh"))
+                try:
+                    assert await asyncio.to_thread(lab.pause[1].wait, 3)
+                    if paid_invalid:
+                        lab.errors["completions"] = 401
+                    assert bool(server._to_english_ex("Neuere Auskunft beim Guthabenabruf")[1]) is paid_invalid
+                finally:
+                    lab.pause[2].set()
+            a = account(refresh.result())
+            assert a["invalid"] is paid_invalid
+            assert a["ready"]["image"]["ok"] is (False if paid_invalid else None)
+    asyncio.run(run())
+
+
+def test_paid_joiner_receives_current_credits_phase_before_dispatch(lab, monkeypatch):
+    reached, _ = observe_join(monkeypatch, "env-openrouter")
+    lab.pause = ("credits", threading.Event(), threading.Event())
+
+    async def run():
+        async with routes() as send:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(send("/env-openrouter/refresh"))
+                try:
+                    assert await asyncio.to_thread(lab.pause[1].wait, 3)
+                    group.create_task(send("/env-openrouter/test", dict(op="joined", progress_id="a"*20)))
+                    assert await asyncio.to_thread(reached.wait, 3)
+                    with server.ai_accounts.transaction():
+                        events = [d for e, d in lab.events if e == "ai_test_step"]
+                        assert [d["step"] for d in events] == ["check", "credits"]
+                finally:
+                    lab.pause[2].set()
+            assert [d["step"] for e,d in lab.events if e == "ai_test_step" and d["progress_id"] == "a"*20] == [
+                "check", "credits", "chat"]
     asyncio.run(run())

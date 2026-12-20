@@ -321,3 +321,81 @@ def test_management_confirmation_only_uses_own_measurement(component, concurrent
     assert.equal(asks,%d);
     assert.equal(sends,%d);
     ''' % ((3,0,1) if concurrent else (2,1,2)))
+
+
+@pytest.mark.parametrize("conflict", ["stale", "superseded", "repeated"])
+def test_free_refresh_reconciles_then_finishes_other_accounts(component, conflict):
+    component("""
+    const conflict='%s', posts=[], reads=[];
+    let rev=2;
+    function projection() {
+      const current=snapshot(rev);
+      current.providers={openrouter:{active:'R',accounts:[{id:'R',available:true,generation:1}]},...current.providers};
+      current.providers.elevenlabs.accounts[0].available=true;
+      return current;
+    }
+    vm._call=async(url,options)=>{
+      if (!options.method) {
+        reads.push(rev);
+        return {ok:true,d:projection()};
+      }
+      assert.equal(options.method,'POST');
+      assert.equal(options.json.rev,rev);
+      assert.ok(url.endsWith('/refresh'));
+      const id=url.split('/').at(-2);
+      posts.push(id);
+      rev++;
+      if (id==='R' && (posts.length===1 || conflict==='repeated')) {
+        if (conflict==='superseded') {
+          const old=projection();
+          vm.accNewest=++rev;
+          return {ok:true,d:old};
+        }
+        return {ok:false,status:409,d:{error_code:'stale'}};
+      }
+      return {ok:true,d:projection()};
+    };
+    assert.equal(await vm.loadAccounts(true),conflict!=='repeated');
+    assert.deepEqual(posts,conflict==='superseded'?['R','A']:conflict==='stale'?['R','A','R']:['R','A','R','R']);
+    assert.ok(reads.length>=2);
+    assert.equal(vm.acc.rev,rev);
+    assert.equal(vm.accBusy,'');
+    """ % conflict)
+
+
+def test_local_sidebar_switch_reloads_whole_word_estimate(component):
+    component("""
+    vm.tab='ailog';
+    vm.activeSetId='s';
+    vm.acc.reach={bundle:{voices:1}};
+    vm._getSettings=async()=>({active_set:'dual'});
+    vm._getJson=async url=>url==='/api/sets'?{s:{},dual:{}}:url==='/api/sets/dual'?{track_order:[]}: [];
+    vm._setInstall=vm._mediaInstall=vm.loadQuiz=vm.loadKeymap=vm.loadOutdated=vm.statesFresh=vm.showToast=()=>{};
+    global.fetch=async url=>{
+      assert.equal(url,'/api/sets/dual/activate');
+      return {ok:true,json:async()=>({ok:true})};
+    };
+    const calls=[];
+    vm._call=async(url,opts)=>{
+      calls.push([url,opts.method]);
+      return {ok:true,d:{...snapshot(2),reach:{bundle:{voices:2}}}};
+    };
+    await vm.activateSet('dual');
+    await vm.accQ;
+    assert.equal(vm.activeSetId,'dual');
+    assert.equal(vm.acc.reach.bundle.voices,2);
+    assert.deepEqual(calls,[['/api/ai-accounts',undefined]]);
+    """)
+
+
+def test_measured_prices_are_positive_and_list_fallback_explains_zero_average(component):
+    component("""
+    const price=(kind,unit,sample=3,basis='ledger')=>vm.accBasis({kind,unit,sample,basis},true);
+    assert.ok(price('suggest',.000023).includes('0,000023\u00a0USD'));
+    assert.ok(price('sfx',.03).includes('0,03\u00a0Credits'));
+    assert.ok(price('translate',1e-18).includes('1E-18'));
+    assert.ok(price('image',.134,2,'list').includes('2 von 3 Messungen'));
+    const zero=price('image',.134,4,'list');
+    assert.ok(zero.includes('Listenpreis, geschätzt') && zero.includes('Durchschnitt aus 4 Messungen'));
+    assert.ok(!zero.includes('von 3'));
+    """)

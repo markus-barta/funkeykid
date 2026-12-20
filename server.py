@@ -5690,6 +5690,10 @@ def _ai_log_clean(e, secrets=None):
         usd, chars = _cost_num(e.get("cost_usd")), _cost_num(e.get("chars"))
         if usd is not None:
             out["cost_usd"] = round(float(usd), 6)
+        ident = e.get("account_id")
+        if (isinstance(ident, str) and re.fullmatch(r"env-(?:openrouter|elevenlabs)|[0-9a-f]{32}", ident)
+                and not secrets.contains(ident)):
+            out["account_id"] = ident
         if out["action"] == "test" and _cost_num(e.get("test_credits")) is not None:
             out.update(test_credits=e["test_credits"], estimated=e.get("estimated") is True)
         if chars is not None:
@@ -6217,12 +6221,13 @@ async def api_put_ai_costs_config(request):
     return web.json_response(_costs_summary(), headers={"Cache-Control": "no-store"})
 
 
-def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None, error_kind=None, test_cost=None):
+def _ai_log_entry(action, model, prompt_sent, response_text, status="ok", cost_usd=None, chars=None, error_kind=None, test_cost=None, account_id=None):
     """Log an AI request/response for the KI & Dienste page (kept across restarts, FUNK-90).
     Never raises and never touches the disk here: workers call it before their own error handling."""
     try:
         raw = {"timestamp": time.time(), "action": action, "model": model, "prompt": prompt_sent,
                "response": response_text or "", "status": status, "error_kind": error_kind, "cost_usd": cost_usd, "chars": chars}
+        raw["account_id"] = account_id
         if test_cost and test_cost["unit"] == "Credits":
             raw.update(test_credits=test_cost["amount"], estimated=test_cost["basis"] == "estimate")
         with _settings_write_lock:
@@ -6313,7 +6318,7 @@ def _job_prep_failed(job_id, exc, action, model, prompt):
         _diag(f"[gen] {job_id}: not logged: {e!r}")
 
 
-def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
+def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None, account_id=None):
     """Report a local message and record only the classification in the log.
 
     FUNK-146: a job whose file is already made and stored (_done) keeps its result: what fails
@@ -6326,7 +6331,7 @@ def _job_failed(job_id, provider, exc, action, model, prompt, cost_usd=None):
     job.update({"status": "error", "error": msg, "error_code": code,
                 "error_detail": msg, "error_kind": kind, "finished": time.time()})
     try:
-        _ai_log_entry(action, model, prompt, msg, "error", error_kind=kind, cost_usd=cost_usd)
+        _ai_log_entry(action, model, prompt, msg, "error", error_kind=kind, cost_usd=cost_usd, account_id=account_id)
     except Exception as e:
         _diag(f"[gen] {job_id}: failure not logged: {e!r}")
 
@@ -6592,6 +6597,7 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
     cached = _en_cache.get(key)
     if cached is not None and not ai_accounts.contains_secret(cached):
         return cached, None
+    bound = bound or ai_accounts.bind()
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     kind = "a sound effect (for a sound-effect generator)" if what == "sound" else "a picture (for an image generator)"
     prompt = (f"Rewrite this description of {kind} as short, concrete English. If it is already English, "
@@ -6611,7 +6617,7 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
         out = auth.checked(content).strip().strip('"').strip("„“").strip()
     except Exception as e:
         msg, _, failure = _provider_error("openrouter", e)
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure)
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, msg, "error", cost_usd=cost, error_kind=failure, account_id=bound["openrouter"])
         return None, e
     if not out or len(out) > 400:
         return None, _Refused("keine brauchbare Übersetzung erhalten")
@@ -6623,7 +6629,7 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
     except aiaccounts.ProtectedData as error:
         return None, error
     if out != text.strip():
-        _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok", cost_usd=cost)
+        _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok", cost_usd=cost, account_id=bound["openrouter"])
     return out, None
 
 
@@ -6647,7 +6653,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
         ai_accounts.preflight_sound(bound)
         sent, err = _english_sfx_prompt(prompt, bound)         # FUNK-83: the sound model understands English
         if err is not None:                             # the rewrite failed: nothing is paid for, the reason shows
-            _job_failed(job_id, "openrouter", err, "translate", TRANSLATE_MODEL, prompt)
+            _job_failed(job_id, "openrouter", err, "translate", TRANSLATE_MODEL, prompt, account_id=bound["openrouter"])
             gen_jobs[job_id]["error"] = "Übersetzung ins Englische: " + gen_jobs[job_id]["error"]
             _job_finished(job_id)
             return
@@ -6655,7 +6661,7 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
             with ai_accounts.provider_commit(sent):
                 gen_jobs[job_id]["prompt_sent"] = sent
         prompt = sent
-        _ai_log_entry("sound", "elevenlabs/sfx", prompt, None, "sending")
+        _ai_log_entry("sound", "elevenlabs/sfx", prompt, None, "sending", account_id=bound["elevenlabs"])
         payload = json.dumps({"text": prompt, "duration_seconds": duration, "prompt_influence": 0.6}).encode()
         req = urllib.request.Request("https://api.elevenlabs.io/v1/sound-generation",
             data=payload)
@@ -6671,9 +6677,9 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
                                  "normalized": normed, "finished": time.time()})
         _ai_log_entry("sound", "elevenlabs/sfx", prompt,
                       f"OK: {len(audio_data)} bytes → {filename}" + (" (normalized)" if normed else ""),
-                      "ok")
+                      "ok", account_id=bound["elevenlabs"])
     except Exception as e:
-        _job_failed(job_id, "elevenlabs", e, "sound", "elevenlabs/sfx", prompt)
+        _job_failed(job_id, "elevenlabs", e, "sound", "elevenlabs/sfx", prompt, account_id=bound["elevenlabs"])
     _job_finished(job_id)
 
 
@@ -6713,7 +6719,7 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
         _job_prep_failed(job_id, e, "image", model or "openrouter/image", prompt)
         _job_finished(job_id)
         return
-    _ai_log_entry("image", model, prompt, None, "sending")
+    _ai_log_entry("image", model, prompt, None, "sending", account_id=bound["openrouter"])
     cost = None                                                    # FUNK-52: known once OpenRouter answered
     try:
         payload = json.dumps({
@@ -6757,9 +6763,9 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
             _remove_quiet(small)
         gen_jobs[job_id].update({"_done": True, "size": len(img_data), "path": f"/images/{filename}",
                                  "finished": time.time()})
-        _ai_log_entry("image", model, prompt, f"OK: {len(img_data)}b → {filename}", "ok", cost_usd=cost)
+        _ai_log_entry("image", model, prompt, f"OK: {len(img_data)}b → {filename}", "ok", cost_usd=cost, account_id=bound["openrouter"])
     except Exception as e:
-        _job_failed(job_id, "openrouter", e, "image", model, prompt, cost_usd=cost)
+        _job_failed(job_id, "openrouter", e, "image", model, prompt, cost_usd=cost, account_id=bound["openrouter"])
     _job_finished(job_id)
 
 
@@ -6902,9 +6908,10 @@ def _gen_tts_worker(job_id, text, voice, filename, bound=None):
                                                             voice_name=KNOWN_VOICE_NAMES.get(voice, ""))
     label = f"elevenlabs/tts/{profile['model']}/{profile.get('lang', '')}/{profile.get('voice_name') or profile['voice_id']}"
     gen_jobs[job_id]["status"] = "generating"
+    bound = bound or ai_accounts.bind()
     gen_jobs[job_id]["voice"] = {k: profile.get(k) for k in ("voice_id", "voice_name", "model", "lang")}
     sse_broadcast("gen_update", gen_jobs[job_id])
-    _ai_log_entry("tts", label, text, None, "sending")
+    _ai_log_entry("tts", label, text, None, "sending", account_id=bound["elevenlabs"])
     try:
         os.makedirs(AI_SOUNDS_DIR, exist_ok=True)      # inside: a failure ends the job (FUNK-75)
         audio_data = _tts_bytes(text, profile, bound=bound)
@@ -6914,9 +6921,9 @@ def _gen_tts_worker(job_id, text, voice, filename, bound=None):
                                  "normalized": normed, "finished": time.time()})
         _ai_log_entry("tts", label, text,
                       f"OK: {len(audio_data)}b → {filename}" + (" (normalized)" if normed else ""),
-                      "ok", chars=len(text))
+                      "ok", chars=len(text), account_id=bound["elevenlabs"])
     except Exception as e:
-        _job_failed(job_id, "elevenlabs", e, "tts", label, text)
+        _job_failed(job_id, "elevenlabs", e, "tts", label, text, account_id=bound["elevenlabs"])
     _job_finished(job_id)
 
 
@@ -7261,16 +7268,16 @@ async def _voice_test_make(name, text, profile, lang, bound):
     if _safe_file(_voice_test_dir(), name):
         return None
     label = f"elevenlabs/tts/{profile['model']}/{lang}/{profile.get('voice_name') or profile['voice_id']}"
-    _ai_log_entry("tts-test", label, text, None, "sending")
+    _ai_log_entry("tts-test", label, text, None, "sending", account_id=bound["elevenlabs"])
     try:
         audio = await asyncio.get_running_loop().run_in_executor(None, functools.partial(_tts_bytes, text, profile, bound=bound))
         os.makedirs(_voice_test_dir(), exist_ok=True)
         await asyncio.to_thread(ai_accounts.save_provider_file, os.path.join(_voice_test_dir(), name), audio)
     except Exception as e:
         msg, code, kind = _provider_error("elevenlabs", e)
-        _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind)
+        _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind, account_id=bound["elevenlabs"])
         return msg, code
-    _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text))
+    _ai_log_entry("tts-test", label, text, f"OK: {len(audio)}b", "ok", chars=len(text), account_id=bound["elevenlabs"])
     return None
 
 
@@ -7897,7 +7904,7 @@ STRENG VERBOTEN sind diese Wörter — du darfst sie NIEMALS vorschlagen:
 
 Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen."""
 
-    _ai_log_entry("suggest", model, f"SYSTEM: {system_msg[:200]}...\nUSER: {user_msg}", None, "sending")
+    _ai_log_entry("suggest", model, f"SYSTEM: {system_msg[:200]}...\nUSER: {user_msg}", None, "sending", account_id=bound["openrouter"])
 
     # Auto-retry up to 3 times if the model returns an excluded word or one for another letter;
     # each retry tells the model what was wrong (FUNK-84)
@@ -7931,7 +7938,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             if content is None:
                 raise ValueError
             if "{" not in content:
-                _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost)
+                _ai_log_entry("suggest", model, user_msg, None, "parse_error", cost_usd=cost, account_id=bound["openrouter"])
                 continue
 
             suggestion, _ = json.JSONDecoder().raw_decode(content, content.index("{"))
@@ -7942,18 +7949,18 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
             auth.check_fields(suggestion.values())
 
             if suggested_word.lower() in excluded_norm:     # FUNK-84: stored words compared the same way
-                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost)
+                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word}", "rejected", cost_usd=cost, account_id=bound["openrouter"])
                 corrections.append(f"NICHT „{suggested_word}“: das ist verboten. Schlage ein anderes Wort vor.")
                 continue  # auto-retry
             if not _fits_letter(suggested_word, letter):
                 wrong_letter += 1
-                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word} (Buchstabe {letter})", "rejected", cost_usd=cost)
+                _ai_log_entry("suggest", model, user_msg, f"REJECTED #{attempt+1}: {suggested_word} (Buchstabe {letter})", "rejected", cost_usd=cost, account_id=bound["openrouter"])
                 first = (suggested_word.strip()[:1] or "?").upper()
                 corrections.append(f"NICHT „{suggested_word}“: es enthält kein ß." if letter == "ß" else
                                    f"NICHT „{suggested_word}“: es beginnt mit {first}, nicht mit {letter}.")
                 continue  # auto-retry
 
-            _ai_log_entry("suggest", model, user_msg, f"OK: {suggested_word} (attempt {attempt+1})", "ok", cost_usd=cost)
+            _ai_log_entry("suggest", model, user_msg, f"OK: {suggested_word} (attempt {attempt+1})", "ok", cost_usd=cost, account_id=bound["openrouter"])
             # FUNK-83: both descriptions as short English (unchanged if they already are); kept if that fails
             loop = asyncio.get_running_loop()
             for field, what in (("sound_description", "sound"), ("image_description", "picture")):
@@ -7967,11 +7974,11 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
 
         except Exception as e:
             msg, code, kind = _provider_error("openrouter", e)
-            _ai_log_entry("suggest", model, user_msg, msg, "error", error_kind=kind, cost_usd=cost)
+            _ai_log_entry("suggest", model, user_msg, msg, "error", error_kind=kind, cost_usd=cost, account_id=bound["openrouter"])
             return web.json_response({"error": msg, "error_code": code, "error_detail": msg, "error_kind": kind}, status=502)
 
     # All 3 attempts returned excluded words or words for another letter: say so instead of showing one
-    _ai_log_entry("suggest", model, user_msg, None, "error")
+    _ai_log_entry("suggest", model, user_msg, None, "error", account_id=bound["openrouter"])
     if wrong_letter:
         return web.json_response({
             "error": f"Die KI fand nach 3 Versuchen kein passendes Wort mit {letter}. Nochmal versuchen oder selbst eintippen.",
@@ -7993,7 +8000,7 @@ def _account_snapshot():
             items = aireach.unit_costs(_costs["days"].values(), history, flash)
         # Keep the pre-projection costs separate from reach fields.
         signature = (voices, tuple((v["unit"], v["sample"], v["basis"]) for v in items.values()))
-        if getattr(ai_accounts, "reach_signature", signature) != signature:
+        if ai_accounts.reach_signature is not None and ai_accounts.reach_signature != signature:
             ai_accounts.changed()
         ai_accounts.reach_signature = signature
         return aireach.snapshot(ai_accounts, items, voices)
@@ -8009,7 +8016,7 @@ def _or_metadata(auth, path):
 def _subscription(auth):
     data = _eleven_get("/v1/user/subscription", auth, timeout=8)
     used, limit = data.get("character_count"), data.get("character_limit")
-    if type(used) is not int or type(limit) is not int or not 0 <= min(used, limit) <= max(used, limit) < 10**15:
+    if not all(type(v) is int and 0 <= v < 10**15 for v in (used, limit)):
         raise ValueError
     reset = data.get("next_character_count_reset_unix")
     tier = data.get("tier")
@@ -8023,7 +8030,7 @@ def _subscription(auth):
 def _free_check(auth, management, steps, details):
     if auth.provider == "elevenlabs":
         details.update(_subscription(auth))
-        steps.append(dict(label="Tarif und Kontingent", state="ok"))
+        steps.append(dict(label="Tarif und Kontingent", state="ok", free=True))
         return
     try:
         key = _or_metadata(auth, "key")
@@ -8034,22 +8041,24 @@ def _free_check(auth, management, steps, details):
     view = _openrouter_view(key)
     if key.get("is_management_key") is True:
         raise aiaccounts.AccountRefusal(422, "key_rejected", "Bitte verwende hier einen API-Schlüssel für Anfragen.")
-    if not any(k in key for k in ("limit", "limit_remaining", "usage", "usage_daily", "is_free_tier")):
+    if not any(k in key for k in ("limit", "limit_remaining", "usage", "usage_daily")):
         raise ValueError
     budget = key.get("effective_budget")
     remaining = _cost_num(budget.get("remaining_usd")) if isinstance(budget, dict) else None
+    if isinstance(budget, dict) and budget.get("remaining_usd") is not None and remaining is None:
+        raise ValueError
     kind = "org" if key.get("organization_id") else "personal" if "organization_id" in key else None
     details.update(identity=dict(kind=kind), limit=dict(state=view["limit_state"], usd=key.get("limit"),
                    remaining=0 if key.get("limit") == 0 else key.get("limit_remaining"),
                    reset=view["limit_reset"], budget=remaining))
-    steps.append(dict(label="API-Schlüssel", state="ok"))
+    steps.append(dict(label="API-Schlüssel", state="ok", free=True))
     try:
         data = _or_metadata(management or auth, "credits")
     except aiaccounts.ProviderError as exc:
         if exc.code != 403 or management:
             raise
         details["balance"] = dict(state="unknown", usd=None)
-        steps.append(dict(label="Guthaben unbekannt", state="warn",
+        steps.append(dict(label="Guthaben unbekannt", state="warn", free=True,
                           note="Für dieses Konto braucht OpenRouter einen Verwaltungsschlüssel."))
         return
     _validate_openrouter_accounting(data)
@@ -8057,7 +8066,7 @@ def _free_check(auth, management, steps, details):
     if purchased is None or used is None:
         raise ValueError
     details["balance"] = dict(state="ok", usd=max(0, round(purchased - used, 10)), purchased=purchased, used=used)
-    steps.append(dict(label="Kontoguthaben", state="ok"))
+    steps.append(dict(label="Kontoguthaben", state="ok", free=True))
 
 
 def _mini_call(auth, kind, profile, step):
@@ -8090,7 +8099,7 @@ def _paid_check(auth, details, steps):
     calls = [("chat", "Kurze Textantwort")] if router else [("tts", "Deutsche Stimme · Hallo."), ("sfx", "Geräusch · 0,5 s")]
     charges = []
     for kind, label in calls:
-        step = dict(label=label, state="ok")
+        step = dict(kind=kind, label=label, state="ok")
         steps.append(step)
         try:
             _mini_call(auth, kind, profile, step)
@@ -8098,14 +8107,16 @@ def _paid_check(auth, details, steps):
             message, code, failure = _provider_error(auth.provider, exc)
             step.update(state="fail", note=message, failure=failure)
             if not router and code in (402, 403) and failure != Failure.QUOTA:
-                details.update(failed=kind, reason=message)
+                details.setdefault("failures", {})[kind] = message
             else:
                 details.update(error=message, code=code)
             if failure == Failure.QUOTA:
                 details["denied"] = 402
         if "amount" in step:
             charges.append(step)
-        if step["state"] == "fail":
+        # A plan can exclude the German voice but still allow sound effects.
+        # A bad key, outage, deletion or exhausted quota stops both.
+        if step["state"] == "fail" and kind not in details.get("failures", {}):
             break
     amount = sum(s["amount"] or 0 for s in charges)
     basis = "provider"
@@ -8124,10 +8135,25 @@ def _paid_check(auth, details, steps):
                 details.update(after)
             else:
                 basis = "estimate"
-                estimates = (3 if "flash" in profile["model"] else 6, 10)
-                amount += sum(estimates[i] for i, s in enumerate(charges) if s["amount"] is None)
-    if not charges and steps[-1].get("failure") in (Failure.NETWORK, Failure.INVALID_RESPONSE):
+                estimates = {"tts": 3 if "flash" in profile["model"] else 6, "sfx": 10}
+                amount += sum(estimates[s["kind"]] for s in charges if s["amount"] is None)
+    if "amount" not in steps[-1] and steps[-1].get("failure") in (Failure.NETWORK, Failure.INVALID_RESPONSE):
         amount, basis = None, "unknown"
+    # The free counters precede these charges. In particular a tiny text
+    # payment can take the balance below the minimum for a picture.
+    if basis == "provider" and amount:
+        if router:
+            balance, limit = details["balance"], details["limit"]
+            if balance.get("usd") is not None:
+                balance["used"] += amount
+                balance["usd"] = max(0, balance["usd"] - amount)
+            for field in ("remaining", "budget"):
+                if limit.get(field) is not None:
+                    limit[field] = max(0, limit[field] - amount)
+        else:
+            quota = details["quota"]
+            quota["used"] += amount
+            quota["remaining"] = max(0, quota["remaining"] - amount)
     return dict(amount=amount, unit="USD" if router else "Credits", basis=basis)
 
 
@@ -8142,19 +8168,29 @@ def _check_account(ident, paid, rev):
         _free_check(auth, management, steps, details)
     except Exception as exc:
         message, code, failure = _provider_error(auth.provider, exc)
+        if isinstance(exc, aiaccounts.AccountRefusal):
+            message, code, failure = exc.args[0], 401, Failure.KEY_INVALID
         details.update(error=message, code=code)
         steps.append(dict(label="Kontoguthaben" if steps else "Konto prüfen", state="fail", note=message, failure=failure))
     if paid:
         cost = (dict(amount=0, unit="USD" if auth.provider == "openrouter" else "Credits", basis="provider")
                 if "error" in details else _paid_check(auth, details, steps))
-        ok = steps[-1]["state"] != "fail"
+        failure = next((s["failure"] for s in steps if s["state"] == "fail"), None)
+        ok = failure is None
         result = dict(ok=ok, steps=steps, cost=cost, at=int(time.time()))
         _ai_log_entry("test", _PROVIDER_NAMES[auth.provider], "Kontotest", "Test abgeschlossen.",
                       "ok" if ok else "error", cost_usd=cost["amount"] if cost["unit"] == "USD" else None,
-                      error_kind=steps[-1].get("failure"), test_cost=cost)
+                      error_kind=failure, test_cost=cost, account_id=ident)
     details["at"] = int(time.time())
     with ai_accounts.transaction():
-        ai_accounts.finish_check(auth, details, result)
+        try:
+            ai_accounts.finish_check(auth, details, result)
+        except aiaccounts.AccountUnavailable:
+            if paid:
+                # The receipt must still consume the operation ID, even when
+                # deletion or rotation prevents publishing it on the card.
+                return {"gone": True}
+            raise
     return result
 
 
@@ -8232,6 +8268,8 @@ async def api_accounts(request, action):
                             ops.pop(op, None)
                     task.add_done_callback(settled)
                 extra = await asyncio.shield(ops[op][1])
+                if extra.get("gone"):
+                    raise aiaccounts.AccountUnavailable
             else:
                 extra = await asyncio.to_thread(_change_account, action, ident, body)
         snapshot = await asyncio.to_thread(_account_snapshot)
@@ -8245,7 +8283,7 @@ async def api_accounts(request, action):
         status, payload = 409, dict(error="Dieses Konto ist nicht mehr verfügbar.", error_code="account_gone")
     except PermissionError:
         status, payload = 503, dict(error="Der Tresor ist gesperrt. Bitte prüfe die Einrichtung am Host.", error_code="locked")
-    except (ValueError, TypeError, RecursionError):
+    except (ValueError, TypeError, RecursionError, LookupError):
         status, payload = 422, dict(error="Bitte prüfe den Kontonamen und das Format des Schlüssels.", error_code="invalid")
     except OSError:
         status, payload = 500, dict(error="Der Tresor konnte nicht sicher gespeichert werden. Bitte lade die Konten neu.")

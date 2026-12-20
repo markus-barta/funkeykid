@@ -615,9 +615,11 @@
     .ui-costs-n { margin-left: 2px; font-size: 11.5px; color: var(--ui-tx3); }      /* after a real space: read as "$0.0003 1×" */
     @media (max-width: 560px) {               /* FUNK-97: the three periods fit a phone without sideways scrolling */
       .ui-costs-t { min-width: 0; font-size: 12.5px; table-layout:fixed; overflow-wrap:anywhere; }
-      .ui-costs-t th:first-child { width:32%; }
+      .ui-costs-t th:first-child { width:34%; }
+      .ui-costs-t thead th { font-size:11.5px; }
+      .ui-costs-t tr.sub th { padding-left:4px; }
       .ui-costs-t th, .ui-costs-t td { padding: 6px 4px; }
-      .ui-costs-t tr.sub th { padding-left: 10px; }
+      .ui-costs-t td { font-size:12px; }
       .ui-costs-n { display: block; margin-left: 0; }
     }
     .ui-costs-cov { display: block; font-size: 11px; font-weight: 500; text-transform: none; color: var(--ui-tx2); }
@@ -961,7 +963,7 @@
     .ui-acc-alert { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; margin-bottom: 16px; background: var(--ui-err-soft); border: 1px solid rgba(255,97,112,.32); }
     .ui-acc-alert > span > svg.ui-i { color: var(--ui-err); width: 22px; height: 22px; margin-top: 1px; }
     .ui-acc-alert b.t { display: block; font-size: 15.5px; color: #ffc2c8; font-weight: 750; letter-spacing: -.005em; }
-    .ui-acc-alert p { margin: 3px 0 0; font-size: 13.5px; color: var(--ui-tx2); line-height: 1.5; max-width: 76ch; }
+    .ui-acc-alert p { margin: 3px 0 0; font-size: 13.5px; color: var(--ui-tx2); line-height: 1.5; max-width: 86ch; }
     .ui-acc-alert .acts { display: flex; gap: 8px 10px; flex-wrap: wrap; margin-top: 11px; align-items: center; }
     .ui-acc-alert.warn { background: rgba(245,185,65,.07); border-color: rgba(245,185,65,.3); }
     .ui-acc-alert.warn > span > svg.ui-i { color: var(--ui-warn); } .ui-acc-alert.warn b.t { color: #f3d79b; }
@@ -1075,10 +1077,10 @@
     .ui-acc-row .x { margin-left: -6px; }
     .ui-acc-row .x svg.ui-i { transition: transform .18s var(--ui-ease); width: 15px; height: 15px; }
     .ui-acc-row.open .x svg.ui-i { transform: rotate(90deg); }
-    .ui-acc-row .m { flex: 1; min-width: 0; }
-    .ui-acc-row .m b { display: block; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
-    .ui-acc-row .m span { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ui-tx2); margin-top: 2px; flex-wrap: wrap; }
-    .ui-acc-row .m .ui-dot { width: 7px; height: 7px; box-shadow: none; }
+    .ui-acc-row .h > .m { flex: 1; min-width: 0; }
+    .ui-acc-row .h > .m b { display: block; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+    .ui-acc-row .h > .m span { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ui-tx2); margin-top: 2px; flex-wrap: wrap; }
+    .ui-acc-row .h > .m .ui-dot { width: 7px; height: 7px; box-shadow: none; }
     .ui-acc-row .acts { display: flex; align-items: center; gap: 4px; flex: none; position: relative; }
     .ui-acc-row .b { padding: 2px 0 16px 30px; display: flex; flex-direction: column; gap: 14px; animation: ui-dlg-in .18s var(--ui-ease); }
     .ui-acc-add { width: 100%; margin-top: 10px; height: 42px; border-radius: 12px; border: 1.5px dashed var(--ui-pri-line); background: var(--ui-pri-soft); color: #d4ceff; font-weight: 650; font-size: 13.5px;
@@ -1164,7 +1166,7 @@
       .ui-acc-gate .ui-acc-bar { grid-column: 1 / -1; grid-row: 2; }
       .ui-acc-gate .s { grid-column: 1 / -1; }
       .ui-acc-row .h { flex-wrap: wrap; }
-      .ui-acc-row .m { flex-basis: calc(100% - 40px); }
+      .ui-acc-row .h > .m { flex-basis: calc(100% - 40px); }
       .ui-acc-row .acts { margin-left: 30px; flex: 1; }
       .ui-acc-row .acts .ui-btn { flex: 1; height: 40px; }
       .ui-acc-row .b { padding-left: 0; }
@@ -1173,6 +1175,7 @@
       .ui-acc-reach { padding: 16px; }
       .ui-acc-reach .big { font-size: 46px; }
       .ui-acc-import { grid-template-columns: minmax(0, 1fr); }
+      .ui-acc-import .ui-inp { font-size:13px; padding-inline:9px; }
       .ui-acc-audit li { grid-template-columns: minmax(0, 1fr); }
       .ui-acc-alert { padding: 12px; gap: 10px; }
       .ui-acc-alert .acts .ui-btn { min-height: 40px; }
@@ -1181,6 +1184,12 @@
     .ui-accounts, .ui-acc-scrim, .ui-acc-edgate { overflow-wrap:anywhere; }
     .ui-acc-tags { display:flex; align-items:center; gap:8px; flex:1; }
     .ui-acc-row { margin: 0 18px; }
+    .ui-acc-row .h > .m > span > span { flex:1; margin:0; }
+    .ui-acc-row .acts { flex-wrap:nowrap; }
+    .ui-acc-alert > div { min-width:0; }
+    .ui-acc-row .ui-acc-does .r { max-width:45%; }
+    .ui-acc-does .r b { white-space:normal; }
+    .ui-acc-row .ui-acc-does .r b { font-size:18px; }
     .ui-acc-row .ui-acc-idl { margin-top:0; }
     .ui-acc-body { display:contents; }
     .ui-acc-nrow .acts { position:relative; }
@@ -2821,10 +2830,10 @@
                               <ol class="ui-acc-steps"><template x-for="step in a.test.steps" :key="step.label"><li :class="step.state">
                                 <span class="st" x-html="ui.ic[step.state==='ok'?'check':step.state==='warn'?'alert':'x']"></span>
                                 <span><span x-text="step.label"></span><small :class="{e:step.state==='fail'}" x-text="step.note"></small></span>
-                                <span class="c" x-text="step.amount==null?'':p==='openrouter'?costUsd(step.amount):accNum(step.amount)+' Credits'"></span>
+                                <span class="c" x-text="step.free?'gratis':step.amount==null?'':p==='openrouter'?costUsd(step.amount):accNum(step.amount)+' Credits'"></span>
                               </li></template></ol>
-                              <div class="ui-acc-sum" :class="!a.test.ok?'fail':a.upper?'part':''">
-                                <span x-html="ui.ic[a.test.ok?'check':'alert']"></span><span><b x-text="(a.test.ok?'Test bestanden':'Test fehlgeschlagen')+' · '+accCost(a.test.cost)"></b>
+                              <div class="ui-acc-sum" :class="!a.test.ok?'fail':a.upper || a.ready.image?.ok===false?'part':''">
+                                <span x-html="ui.ic[a.test.ok?'check':'alert']"></span><span><b x-text="accResult(a)+' · '+accCost(a.test.cost)"></b>
                                   <small x-text="accTime(a.test.at)"></small></span>
                               </div>
                             </div></template>
@@ -2942,6 +2951,7 @@
                         x-text="aiStatusLabel(log.status)" :title="log.status"></span>
                   <span class="font-semibold" x-text="aiActionLabel(log.action)" :title="log.action"></span>
                   <span class="ui-ailog-model" x-text="log.model"></span>
+                  <span class="ui-ailog-model" x-show="log.account_id" x-text="accLogName(log.account_id)"></span>
                   <span class="ui-badge" x-show="log.test_credits!=null || log.cost_usd != null || log.chars" x-text="log.test_credits!=null ? (log.estimated?'≈ ':'')+accNum(log.test_credits)+' Credits' : log.cost_usd != null ? costUsd(log.cost_usd) : log.chars ? log.chars + ' Zeichen' : ''"></span>
                   <span class="ml-auto ui-ailog-time" x-text="aiLogTime(log.timestamp)" :title="new Date(log.timestamp * 1000).toLocaleString('de-AT')"></span>
                 </div>
@@ -3241,16 +3251,8 @@
                               </div>
                             </div>
                           </template>
-                          <div class="ui-picacts" x-show="edSlot(e, 'IMG').state !== 'cand'">
-                            <button type="button" class="ui-btn sm ui-btn-soft" @click="edGen(e, 'IMG')" :disabled="edSlot(e, 'IMG').state === 'run' || !e.word.trim()">
-                              <span x-html="ui.ic.sparkle"></span><span x-text="e.image ? 'Neues Bild' : 'Bild malen'"></span></button>
-                            <button type="button" class="ui-btn sm ui-btn-line" @click="libOpen(e, 'IMG')"><span x-html="ui.ic.folder"></span>Bibliothek</button>
-                            <label class="ui-ibtn line" title="Bild hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
-                              <input type="file" class="ui-sr" accept=".png,.jpg,.jpeg,.gif" @change="edUpload($event, e, 'IMG')" aria-label="Bild hochladen"></label>
-                            <button type="button" class="ui-ibtn line" x-show="e.image" @click="edUnset(e, 'IMG')" title="Bild von diesem Wort lösen" aria-label="Bild entfernen"><span x-html="ui.ic.x"></span></button>
-                          </div>
                           <template x-if="acc && acc.ready.image.ok===false">
-                            <div class="ui-errbox ui-acc-edgate" role="alert">
+                            <div class="ui-errbox ui-acc-edgate" role="alert" id="acc-image-gate">
                               <span x-html="ui.ic.alert"></span><div><b>Malen geht gerade nicht</b>
                                 <p x-text="(accActive('openrouter')?'Aktives Konto „'+accActive('openrouter').name+'“ · ':'')+acc.ready.image.text"></p>
                                 <div class="acts">
@@ -3262,6 +3264,15 @@
                               </div>
                             </div>
                           </template>
+                          <div class="ui-picacts" x-show="edSlot(e, 'IMG').state !== 'cand'">
+                            <button type="button" class="ui-btn sm ui-btn-soft" @click="edGen(e, 'IMG')" :aria-describedby="acc?.ready.image.ok===false?'acc-image-gate':null"
+                                    :disabled="acc?.ready.image.ok===false || edSlot(e, 'IMG').state === 'run' || !e.word.trim()">
+                              <span x-html="ui.ic.sparkle"></span><span x-text="e.image ? 'Neues Bild' : 'Bild malen'"></span></button>
+                            <button type="button" class="ui-btn sm ui-btn-line" @click="libOpen(e, 'IMG')"><span x-html="ui.ic.folder"></span>Bibliothek</button>
+                            <label class="ui-ibtn line" title="Bild hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
+                              <input type="file" class="ui-sr" accept=".png,.jpg,.jpeg,.gif" @change="edUpload($event, e, 'IMG')" aria-label="Bild hochladen"></label>
+                            <button type="button" class="ui-ibtn line" x-show="e.image" @click="edUnset(e, 'IMG')" title="Bild von diesem Wort lösen" aria-label="Bild entfernen"><span x-html="ui.ic.x"></span></button>
+                          </div>
                           <template x-if="acc && acc.ready.image.ok!==false">
                             <p class="ui-acc-ednote" :class="{warn:acc.ready.image.few}"><span x-html="ui.ic.info"></span>
                               <span x-text="acc.ready.image.ok ? accBasis(acc.reach.items[0],false)+' · reicht für etwa '+accNum(acc.ready.image.reach)+' Bilder.' : acc.ready.image.text"></span></p>
@@ -3402,7 +3413,7 @@
                                   <div class="ui-empty-slot">
                                     <span x-html="kindIcon(k)"></span>
                                     <span style="flex:1;min-width:140px" x-text="k === 'FX' ? 'Noch kein Geräusch.' : k === 'DE' ? 'Noch keine Stimme: dein Kind hört nur das Geräusch.' : 'Noch keine englische Stimme.'"></span>
-                                    <button type="button" class="ui-btn xs ui-btn-pri" @click="edGen(e, k)" :disabled="!e.word.trim()"><span x-html="ui.ic.sparkle"></span>Erzeugen</button>
+                                    <button type="button" class="ui-btn xs ui-btn-pri" @click="edGen(e, k)" :disabled="!e.word.trim() || acc?.ready[k==='FX'?'sfx':'tts'].ok===false"><span x-html="ui.ic.sparkle"></span>Erzeugen</button>
                                     <button type="button" class="ui-btn xs ui-btn-ghost" @click="libOpen(e, k)">Bibliothek</button>
                                     <label class="ui-ibtn sm" title="Eigene Aufnahme hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
                                       <input type="file" class="ui-sr" :accept="soundAccept" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
@@ -3455,7 +3466,7 @@
 
                                 <div class="ui-slot-acts" x-show="e.tracks[k].file && !['run', 'cand'].includes(edSlot(e, k).state)">
                                   <span class="ui-fname" x-text="e.tracks[k].file"></span><span class="ui-sp"></span>
-                                  <button type="button" class="ui-btn xs ui-btn-soft" @click="edGen(e, k)" :disabled="!e.word.trim()"><span x-html="ui.ic.sparkle"></span>Neu erzeugen</button>
+                                  <button type="button" class="ui-btn xs ui-btn-soft" @click="edGen(e, k)" :disabled="!e.word.trim() || acc?.ready[k==='FX'?'sfx':'tts'].ok===false"><span x-html="ui.ic.sparkle"></span>Neu erzeugen</button>
                                   <button type="button" class="ui-btn xs ui-btn-ghost" @click="libOpen(e, k)"><span x-html="ui.ic.folder"></span>Bibliothek</button>
                                   <label class="ui-ibtn sm" title="Datei hochladen" style="cursor:pointer"><span x-html="ui.ic.upload"></span>
                                     <input type="file" class="ui-sr" :accept="soundAccept" @change="edUpload($event, e, k)" :aria-label="kindName(k) + ' hochladen'"></label>
@@ -3948,6 +3959,10 @@ function funkeykid() {
       const g = this.acc.providers[p];
       return g.accounts.map(a=>({...a,active:a.id===g.active})).sort((a,b)=>b.active-a.active);
     },
+    accLogName(id) {
+      if (!id || !this.acc) return '';
+      return [...this.accAll(), ...this.acc.trash].find(a=>a.id===id)?.name || 'Entferntes Konto';
+    },
     accActive(p) { return this.acc?.providers[p]?.accounts.find(a=>a.id===this.acc.providers[p].active); },
     accAlerts() { return Object.keys(this.accProviders).map(p=>this.accActive(p)).filter(a=>a?.health.tone==='err'); },
     accBest(p) {
@@ -3963,7 +3978,7 @@ function funkeykid() {
     accCount(n,upper) {
       if (n==null) return '–';
       const factor = n<100?1:n<1000?10:n<10000?100:1000;
-      return (upper && n?'≤ ':factor>1?'≈ ':'')+this.accNum(Math.floor(n/factor)*factor);
+      return upper && n ? '≤ '+this.accNum(n) : (factor>1?'≈ ':'')+this.accNum(Math.floor(n/factor)*factor);
     },
     accTime(ts) { return new Date(ts*1000).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); },
     accStand(a) {
@@ -3982,8 +3997,10 @@ function funkeykid() {
         this.accNum(a.quota.remaining)+' Credits frei · '+this.accIdentity(a);
     },
     accExplanation(a) {
+      if (!a.available) return '';
       if (a.provider==='elevenlabs') return a.quota.limit==null?'': 'von '+this.accNum(a.quota.limit)+' Credits im Abrechnungsmonat.'+
         (a.quota.resets_at?' Am '+new Date(a.quota.resets_at*1000).toLocaleDateString('de-AT',{day:'numeric',month:'long'})+' füllt sich das Kontingent wieder auf.':'');
+      if (a.spendable_usd==null) return '';
       if (a.upper) return 'Der genaue Betrag lässt sich erst ermitteln, wenn Guthaben und Limit bekannt sind.';
       if (a.limit.budget!=null) return 'Auch das Budget zählt. Davon sind noch '+this.costUsd(a.limit.budget)+' frei.';
       return a.limit.state==='unlimited'?'Dieser Schlüssel hat kein eigenes Limit. Es zählt das Kontoguthaben.':'Es zählt der kleinere Wert aus Kontoguthaben und übrigem Schlüssel-Limit.';
@@ -4019,6 +4036,14 @@ function funkeykid() {
       const a=this.accActive(b.limiting), name=this.accProviders[b.limiting].name;
       return a?name+' begrenzt die Reichweite · „'+a.name+'“':'Es fehlt ein aktives Konto bei '+name+'.';
     },
+    accResult(a) {
+      if (!a.test.ok) {
+        if (a.test.steps.some(s=>s.kind && s.state==='ok')) return 'Test teilweise bestanden';
+        return 'Test fehlgeschlagen';
+      }
+      if (a.ready.image && !a.ready.image.ok) return 'Text funktioniert · Bilder '+(a.upper?'ungeklärt':'gesperrt');
+      return 'Test bestanden';
+    },
     accCost(c) {
       if (c.amount==null) return 'Kosten unbekannt';
       return (c.unit==='USD'?this.costUsd(c.amount):this.accNum(c.amount)+' Credits')+({counter:' laut Zähler',estimate:' (geschätzt)'}[c.basis]||'');
@@ -4026,7 +4051,7 @@ function funkeykid() {
     accRefresh(a) { return this.accWrite('/'+a.id+'/refresh'); },
     accTest(a) {
       if (this.accBusy) return;
-      if (a.test && Date.now()/1000-a.test.at<10) {
+      if (a.test && Math.abs(Date.now()/1000-a.test.at)<10) {
         this.showToast('Bitte warte zehn Sekunden bis zum nächsten Test.');
         return;
       }

@@ -103,6 +103,8 @@ def account(row, units, voices):
             unit = units[kind]
             n = _images(balance, cap, unit) if kind == "image" else _count(spend, unit)
             problem = issue
+            if problem and problem[0] == "no_balance":
+                problem = ("no_balance", "Das Guthaben ist leer." + (" Bilder brauchen mindestens 1 USD." if kind == "image" else ""))
             if not problem and kind == "image" and balance is not None and balance < IMAGE_MIN:
                 problem = ("minimum", "Für Bilder verlangt OpenRouter mindestens 1 USD Kontoguthaben.")
             if not problem and n == 0:
@@ -117,8 +119,8 @@ def account(row, units, voices):
         for kind in ACTIONS["elevenlabs"]:
             n = _count(left, units[kind])
             problem = issue
-            if not problem and data.get("failed") == kind:
-                problem = ("permission", data["reason"])
+            if not problem and kind in data.get("failures", {}):
+                problem = ("permission", data["failures"][kind])
             if not problem and n == 0:
                 problem = ("empty", "Dafür reichen die übrigen Credits voraussichtlich nicht.")
             ready[kind] = _action(n, problem, unknown, 20)
@@ -126,7 +128,7 @@ def account(row, units, voices):
         low = left is not None and left < a["quota"]["limit"] * .05
     blocked = next((x for x in ready.values() if x["ok"] is False), None)
     if blocked:
-        state, text, tone = blocked["why"], blocked["text"], "err"
+        state, text, tone = blocked["why"], issue[1] if issue else blocked["text"], "err"
         if router or not ready["sfx"]["ok"] or voices:
             words = 0
     elif unknown:

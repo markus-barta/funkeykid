@@ -579,6 +579,7 @@ class Accounts:
         self._snapshot_inputs = None
         self.on_secrets_changed = None
         self.on_change = None
+        self.reach_signature = None
         # Public revisions include volatile health and survive a normal restart
         # without writing balances or test results to the vault.
         self.rev = time.time_ns() // 1000
@@ -1082,7 +1083,7 @@ class Accounts:
                 updated.pop("mgmt_nonce", None)
             accounts = [updated if a is target else a for a in self._doc["accounts"]]
             self._save(accounts, self._doc["active"], "replace", ident)
-        self.states[ident] = State(details=details)
+        self.states[ident] = State(details=details, refreshed=time.monotonic())
         return ident
 
     def begin_check(self, ident, paid):
@@ -1113,6 +1114,10 @@ class Accounts:
         if self.states.get(auth.account_id) is not state:
             raise AccountUnavailable
         if auth.test_sequence == state.sequence:
+            # Subscription reads cannot prove that the configured voice
+            # or sound endpoint has become available since a paid refusal.
+            if not result and state.details.get("failures") and "quota" in details:
+                details["failures"] = state.details["failures"]
             state.details = details
             if result:
                 state.test = result

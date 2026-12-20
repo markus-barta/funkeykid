@@ -244,6 +244,9 @@ def test_deleted_during_test_stops_before_sound(lab):
             await send(path, method="DELETE")
             lab.pause[2].set()
             assert (await task)["error_code"] == "account_gone"
+            await send(path + "/restore")
+            await send(path + "/test", {"op": "audio"}, status=409)
+            assert [c[0] for c in lab.calls].count("tts") == 1
     asyncio.run(run())
     assert "sound-generation" not in [c[0] for c in lab.calls]
 
@@ -264,3 +267,58 @@ def test_ledger_sample_and_word_limit(lab, balance, images):
             assert snap["reach"]["items"][0]["sample"] == 21
             assert snap["reach"]["bundle"]["n"] == min(images, 2)
     asyncio.run(run())
+
+
+def test_voice_plan_denial_still_checks_sound_and_charges_only_sound(lab):
+    lab.errors["tts"] = 402
+    async def run():
+        async with routes() as send:
+            result = await send("/env-elevenlabs/test", {"op": "partial"})
+            assert not result["ok"] and result["cost"]["amount"] == 7
+            a = account(result["snapshot"], "elevenlabs")
+            assert a["ready"]["tts"]["ok"] is False and a["ready"]["sfx"]["ok"] is True
+            assert a["quota"]["remaining"] == 983
+            assert server.ai_log[-1]["account_id"] == a["id"]
+    asyncio.run(run())
+
+
+def test_paid_cost_can_cross_picture_threshold(lab):
+    lab.balance = 1
+    async def run():
+        async with routes() as send:
+            result = await send("/env-openrouter/test", {"op": "last"})
+            assert result["ok"]
+            snap = result["snapshot"]
+            assert snap["ready"]["image"]["ok"] is False and snap["ready"]["suggest"]["ok"] is True
+            assert snap["reach"]["items"][0]["basis"] == "list"
+            assert snap["reach"]["items"][0]["sample"] == 0
+            assert server.ai_log[-1]["account_id"] == "env-openrouter"
+    asyncio.run(run())
+
+
+def test_slow_save_cannot_win_over_two_switches(lab):
+    async def run():
+        async with routes() as send:
+            snap = await send(data=add(), status=201)
+            lab.pause = ("credits", threading.Event(), threading.Event())
+            slow = asyncio.create_task(send(data=add(name="Andere", key=OR+"extra", op="slow", rev=snap["rev"]), status=409))
+            assert await asyncio.to_thread(lab.pause[1].wait, 3)
+            await send("/" + snap["created"] + "/activate")
+            final = await send("/env-openrouter/activate")
+            lab.pause[2].set()
+            assert (await slow)["error_code"] == "stale"
+            assert (await send(method="GET"))["rev"] == final["rev"]
+            assert len(final["providers"]["openrouter"]["accounts"]) == 2
+            assert len(final["audit"]) == 2
+    asyncio.run(run())
+
+
+def test_legacy_log_fallback_and_set_voice_count(lab):
+    server.ai_log.append(dict(action="image", cost_usd=.23))
+    server.settings.update(active_set="s", sets={"s": {"track_order": [
+        {"kind": "DE", "enabled": True}, {"kind": "EN", "enabled": True}]}})
+    snap = server._account_snapshot()
+    item = snap["reach"]["items"][0]
+    assert (item["basis"], item["unit"], item["sample"]) == ("log", .23, 1)
+    assert snap["reach"]["bundle"]["voices"] == 2
+    assert snap["reach"]["bundle"]["credits"] == 72

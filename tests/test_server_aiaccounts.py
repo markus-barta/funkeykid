@@ -1,0 +1,205 @@
+"""FUNK-152. Exercise the real HTTP and SSE boundaries with fake providers only."""
+import asyncio
+import base64
+import io
+import json
+from pathlib import Path
+import re
+import urllib.error
+import urllib.request
+import weakref
+import zipfile
+
+from aiohttp.test_utils import TestClient, TestServer
+import pytest
+
+import aiaccounts
+import server
+
+MASTER = base64.b64encode(b"v" * 32).decode()
+MASK = "sk-or-v1-MASKED...abcd"
+OR = "sk-or-v1-CANARY-private"
+EL = "sk_CANARY-private"
+ENV = {"FUNKEYKID_VAULT_KEY": MASTER, "OPENROUTER_API_KEY": OR + "-host", "ELEVENLABS_API_KEY": EL + "-host"}
+
+
+def test_only_aiaccounts_handles_credentials_in_the_server_image():
+    root = Path(server.__file__).parent
+    modules = [name for line in (root / "Dockerfile").read_text().splitlines() if line.startswith("COPY ")
+               for name in line.split() if name.endswith(".py")]
+    assert {"aiaccounts.py", "server.py"} <= set(modules)
+    for name in set(modules) - {"aiaccounts.py"}:
+        assert not re.search(r"OPENROUTER_API_KEY|ELEVENLABS_API_KEY|FUNKEYKID_VAULT_KEY|xi-api-key|Authorization|Bearer ",
+                             (root / name).read_text(), re.I), name
+    assert "integrations.openrouter.label" not in (root / "static/index.html").read_text()
+
+
+@pytest.fixture
+def accounts(tmp_path, monkeypatch):
+    store = aiaccounts.Accounts(tmp_path, server._settings_write_lock, ENV)
+    store.load()
+    store.activate(store.add("openrouter", "Router", OR, "sk-or-v1-CANARY-management"))
+    store.activate(store.add("elevenlabs", "Voice", EL))
+    monkeypatch.setattr(server, "ai_accounts", store)
+    return store
+
+
+def response(payload):
+    return io.BytesIO(json.dumps(payload).encode())
+
+
+def rejected(code):
+    return urllib.error.HTTPError("https://example.invalid", code, OR, {},
+                                  response({"error": {"message": f"{EL} {MASK} {OR}"}}))
+
+
+@pytest.mark.parametrize("code", [200, 404, 401, 402, 500])
+def test_status_fallback_only_for_404_and_state_is_ephemeral(accounts, monkeypatch, code):
+    calls = []
+    before = accounts.path.read_bytes()
+
+    def fake(req, timeout):
+        headers = dict(req.header_items())
+        if "elevenlabs" in req.full_url:
+            assert headers["Xi-api-key"] == EL
+            return response({"character_count": 4, "character_limit": 50})
+        calls.append(req.full_url)
+        assert headers["Authorization"] == "Bearer " + OR
+        if code != 200 and len(calls) == 1:
+            raise rejected(code)
+        return response({"data": {"label": MASK, "limit": 10, "limit_remaining": 3, "usage": 12}})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    result = json.loads(asyncio.run(server.api_integrations_status(None)).body)
+    assert calls == ["https://openrouter.ai/api/v1/key"] + (["https://openrouter.ai/api/v1/auth/key"] if code == 404 else [])
+    assert "label" not in result["openrouter"]
+    state = accounts.openrouter_auth().state
+    assert state.last_test and accounts.elevenlabs_auth().state.balance == 46
+    if code in (200, 404):
+        assert state.health == "ok" and result["openrouter"]["credits_remaining"] == state.balance == 3
+    else:
+        assert state.health == "error" and state.error_code == code
+    assert accounts.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("code", [401, 402])
+def test_real_denial_follows_the_request_even_after_a_switch(accounts, monkeypatch, code):
+    first = accounts.elevenlabs_auth()
+
+    def fake(req, timeout):
+        assert req.get_header("Xi-api-key") == EL
+        accounts.activate("env-elevenlabs")
+        raise rejected(code)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    with pytest.raises(urllib.error.HTTPError):
+        server._tts_bytes("Bär", {"voice_id": "v", "model": "m"})
+    assert first.state.error_code == code and first.state.health == "error"
+    assert accounts.elevenlabs_auth().state.health == "unknown"
+
+
+def setup_data(folder, monkeypatch):
+    for sub in ("sounds", "images", "archive/images", "ai-generated/images-original", "ai-generated/voice-tests"):
+        (folder / sub).mkdir(parents=True)
+    for name, sub in {"DATA_DIR": ".", "SETTINGS_PATH": "settings.json", "SOUNDS_DIR": "sounds",
+                      "IMAGES_DIR": "images", "AI_DIR": "ai-generated", "AI_SOUNDS_DIR": "ai-generated/sounds",
+                      "AI_IMAGES_ORIG_DIR": "ai-generated/images-original"}.items():
+        monkeypatch.setattr(server, name, str(folder / sub))
+    for name, value in {"ai_log": [], "gen_jobs": {}, "_en_cache": {}, "_voice_list_cache": {}, "keyboard": None,
+                        "display": None, "_voice_meta_cache": None, "sse_clients": weakref.WeakSet()}.items():
+        monkeypatch.setattr(server, name, value)
+    for file in ("sounds/a.mp3", "images/a.png", "archive/images/a.png", "ai-generated/images-original/a.png",
+                 "ai-generated/voice-tests/test.mp3"):
+        (folder / file).write_bytes(b"fixture")
+    settings = {"active_set": "s", "sets": {"s": {"name": "Test", "letters": {"A": {"entries": [
+        {"word": "Apfel", "tracks": {}, "enabled": True, "id": "test0001", "image": "a.png"}]}}, "numbers": {}}}}
+    monkeypatch.setattr(server, "settings", settings)
+    server._ensure_voice_languages()
+    server.save_settings()
+    assert server._keep_sets("start")
+
+
+async def all_gets(client, app):
+    parts = dict(set_id="s", letter="A", digit="1", profile_id="acme-bk03", name="de", version=server.VERSION,
+                 filename="a.png", kind="images", size=160, path="images-original/a.png")
+    for route in app.router.routes():
+        if route.method != "GET":
+            continue
+        path = route.resource.canonical.format(**parts)
+        if path == "/api/events":     # read separately through the final event
+            continue
+        if path.startswith("/static"):
+            path = "/static/index.html"
+        elif path.startswith("/sounds/"):
+            path = "/sounds/a.mp3"
+        elif path.startswith("/api/voices/test-audio/"):
+            path = "/api/voices/test-audio/test.mp3"
+        async with client.get(path) as result:
+            body = await result.read()
+            assert result.status == 200, (path, result.status)
+            yield str(result.headers).encode() + body
+            if result.content_type == "application/zip":
+                with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                    for member in archive.namelist():
+                        yield member.encode() + archive.read(member)
+
+
+@pytest.mark.parametrize("host", [False, True])
+def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts, host, tmp_path, monkeypatch, capsys, caplog):
+    setup_data(tmp_path, monkeypatch)
+    if host:
+        for provider in aiaccounts.HOST:
+            accounts.activate("env-" + provider)
+    limits = []
+
+    def fake(req, timeout):
+        if req.full_url.endswith("/key"):
+            return response({"data": {"label": MASK, "usage": 3}})
+        if req.full_url.endswith("/subscription"):
+            return response({"character_count": 5, "character_limit": 50})
+        if "voices?" in req.full_url:
+            return response({"voices": []})
+        if "text-to-speech" in req.full_url:
+            raise rejected(401)
+        limit = json.loads(req.data)["max_tokens"]
+        limits.append(limit)
+        if len(limits) == 3:
+            raise rejected(402)
+        content = '{"word":"Affe"}' if limit == 400 else "barking"
+        return response({"usage": {"cost": 0.001}, "choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    outputs = []
+
+    async def exercise():
+        app = server.create_app()
+        monkeypatch.setattr(server, "_loop", asyncio.get_running_loop())
+        async with TestClient(TestServer(app)) as client, client.get("/api/events") as stream:
+            assert server._to_english("bellen") == "barking"
+            for status in (200, 502):
+                result = await client.post("/api/suggest-word", json={"letter": "A"})
+                outputs.append(await result.read())
+                assert result.status == status
+            server.gen_jobs["j"] = {"id": "j", "status": "queued"}
+            server._gen_tts_worker("j", "Apfel", "voice", "a.mp3")
+            assert server.gen_jobs["j"]["error_code"] == 401
+            outputs.extend([data async for data in all_gets(client, app)])
+            server.sse_broadcast("finished", {})
+            stream_data = await asyncio.wait_for(stream.content.readuntil(b"event: finished\n"), 5)
+            assert all(name in stream_data for name in (b"ai_log", b"ai_costs", b"gen_update"))
+            outputs.append(stream_data)
+
+    asyncio.run(exercise())
+    assert limits == [200, 400, 400]
+    server._ai_log_flush(5)
+    files = [Path(server.AI_LOG_PATH), Path(server.AI_COSTS_PATH), Path(server.SETTINGS_PATH)]
+    backups = list(Path(server.set_backups.folder).glob("*.json"))
+    assert backups
+    outputs.extend(path.read_bytes() for path in files + backups)
+    outputs.extend([s.encode() for s in (*capsys.readouterr(), caplog.text)])
+    private = accounts.path.read_bytes()
+    assert b"CANARY" not in private and MASTER.encode() not in private
+    forbidden = [b"CANARY", MASK.encode(), MASTER.encode()]
+    for row in json.loads(private)["accounts"]:
+        forbidden.extend(v.encode() for k, v in row.items() if k.endswith(("ciphertext", "nonce", "fingerprint")))
+    assert all(secret not in data for data in outputs for secret in forbidden)

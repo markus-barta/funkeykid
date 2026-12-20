@@ -211,8 +211,7 @@ def tts_speak(text, config):
         )
         with auth.open(req, timeout=10, limit=aiaccounts.AUDIO_LIMIT) as resp:
             audio = auth.audio(resp)
-        with open(cache_file, 'wb') as f:
-            f.write(audio)
+        host_accounts.save_provider_file(cache_file, audio)
         play_sound(cache_file)
         mqtt_log(f"TTS cached: {text}")
     except aiaccounts.ProviderError as error:

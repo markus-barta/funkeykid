@@ -595,6 +595,24 @@ class Accounts:
     def check_output(self, *parts):
         self.snapshot().check(*parts)
 
+    @contextmanager
+    def provider_commit(self, *parts):
+        """Check immutable output off-lock. Account changes and the final
+        commit are ordered by the same lock. Never do network I/O here.
+        """
+        while True:
+            checked = self.snapshot()
+            checked.check(*parts)
+            with self._lock:
+                if checked.version != self.snapshot().version:
+                    continue
+                yield
+                return
+
+    def save_provider_file(self, path, payload):
+        with self.provider_commit(payload):
+            atomicwrite.replace(path, payload, require_atomic=True)
+
     def contains_secret(self, text):
         return self.snapshot().contains(text)
 

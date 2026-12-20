@@ -2505,9 +2505,8 @@ async def api_sse(request):
     sse_clients.add(q)
 
     try:
-        await resp.write(initial)
+        payload = initial  # prepare() may have yielded across a credential change
         while True:
-            payload = (await q.get()).encode()
             try:
                 ai_accounts.check_output(payload)
             except aiaccounts.ProtectedData:
@@ -2515,6 +2514,7 @@ async def api_sse(request):
                 error = json.dumps({"status": 500, "error": _PROTECTED})
                 payload = f"event: error\ndata: {error}\n\n".encode()
             await resp.write(payload)
+            payload = (await q.get()).encode()
     except (asyncio.CancelledError, ConnectionResetError):
         pass
     finally:
@@ -4551,12 +4551,14 @@ def _store_generated_sound(audio_data, filename):
             f.write(audio_data)
         src, normed = _normalize_staged(raw)
         os.makedirs(SOUNDS_DIR, exist_ok=True)
-        _publish_exact(src, os.path.join(SOUNDS_DIR, filename))
-        try:
-            os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
-            _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, filename))
-        except OSError:
-            pass
+        parts = (audio_data, Path(src).read_bytes()) if normed else (audio_data,)
+        with ai_accounts.provider_commit(*parts):
+            _publish_exact(src, os.path.join(SOUNDS_DIR, filename))
+            try:
+                os.makedirs(AI_SOUNDS_DIR, exist_ok=True)
+                _publish_exact(raw, os.path.join(AI_SOUNDS_DIR, filename))
+            except OSError:
+                pass
         return normed
     finally:
         _remove_quiet(raw)
@@ -5335,15 +5337,26 @@ def _safe_file(folder, name):
     return path
 
 
+def _safe_media(folder, name, kind):
+    """Only direct library files of the requested kind, including after resolution."""
+    if not isinstance(name, str) or os.path.basename(name) != name or "\\" in name:
+        return None
+    extensions = tuple("." + ext for ext in UPLOAD_EXTS[kind])
+    path = _safe_file(folder, name)
+    if (path and name.lower().endswith(extensions) and path.lower().endswith(extensions)
+            and os.path.dirname(path) == os.path.realpath(folder)):
+        return path
+
+
 async def serve_sound(request):
-    path = _safe_file(SOUNDS_DIR, request.match_info["filename"])
+    path = _safe_media(SOUNDS_DIR, request.match_info["filename"], "sound")
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path)
 
 
 async def serve_image(request):
-    path = _safe_file(IMAGES_DIR, request.match_info["filename"])
+    path = _safe_media(IMAGES_DIR, request.match_info["filename"], "image")
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path)
@@ -5389,7 +5402,7 @@ async def serve_thumb(request):
     name = request.match_info["filename"]
     if size not in THUMB_SIZES or not isinstance(name, str) or not _MEDIA_NAME.fullmatch(name) or name.startswith("."):
         return web.Response(status=404)
-    orig, lib = _safe_file(AI_IMAGES_ORIG_DIR, name), _safe_file(IMAGES_DIR, name)   # FUNK-73 containment
+    orig, lib = _safe_media(AI_IMAGES_ORIG_DIR, name, "image"), _safe_media(IMAGES_DIR, name, "image")   # FUNK-73 containment
     if orig and lib and os.path.getmtime(lib) - os.path.getmtime(orig) > 60:
         orig = None                             # the library picture was replaced later (a set import): it wins
     if orig:
@@ -5407,7 +5420,10 @@ async def serve_thumb(request):
     except Exception as e:                       # not a picture PIL reads: the file itself, as it is
         print(f"[thumbs] {name}: {e}", flush=True)
         return web.FileResponse(src)
-    resp = web.FileResponse(dst)
+    safe = _safe_media(os.path.dirname(dst), os.path.basename(dst), "image")
+    if not safe:
+        return web.Response(status=404)
+    resp = web.FileResponse(safe)
     resp.headers["Cache-Control"] = "no-cache"   # revalidated each time (304 if unchanged): a replaced picture shows at once
     return resp
 
@@ -6583,9 +6599,13 @@ def _to_english_ex(text, what="sound", bound=None, *, needs_voice=False):
         return None, e
     if not out or len(out) > 400:
         return None, _Refused("keine brauchbare Übersetzung erhalten")
-    if len(_en_cache) >= _EN_CACHE_KEEP:
-        _en_cache.pop(next(iter(_en_cache)))
-    _en_cache[key] = out
+    try:
+        with ai_accounts.provider_commit(out):
+            if len(_en_cache) >= _EN_CACHE_KEEP:
+                _en_cache.pop(next(iter(_en_cache)))
+            _en_cache[key] = out
+    except aiaccounts.ProtectedData as error:
+        return None, error
     if out != text.strip():
         _ai_log_entry("translate", TRANSLATE_MODEL, text, out, "ok", cost_usd=cost)
     return out, None
@@ -6616,7 +6636,8 @@ def _gen_sound_worker(job_id, word, prompt, duration, filename, bound=None):
             _job_finished(job_id)
             return
         if sent != prompt:
-            gen_jobs[job_id]["prompt_sent"] = sent
+            with ai_accounts.provider_commit(sent):
+                gen_jobs[job_id]["prompt_sent"] = sent
         prompt = sent
         _ai_log_entry("sound", "elevenlabs/sfx", prompt, None, "sending")
         payload = json.dumps({"text": prompt, "duration_seconds": duration, "prompt_influence": 0.6}).encode()
@@ -6711,12 +6732,13 @@ def _gen_image_worker(job_id, word, prompt, filename, model=None, bound=None):
                 with open(small, "wb") as f:
                     f.write(img_data)
             os.makedirs(IMAGES_DIR, exist_ok=True)
-            _publish_exact(small, os.path.join(IMAGES_DIR, filename))
-            for src, dst in ((orig, AI_IMAGES_ORIG_DIR), (small, AI_IMAGES_RESIZED_DIR)):
-                try:
-                    _publish_exact(src, os.path.join(dst, filename))
-                except OSError:
-                    pass
+            with ai_accounts.provider_commit(img_data, Path(small).read_bytes()):
+                _publish_exact(small, os.path.join(IMAGES_DIR, filename))
+                for src, dst in ((orig, AI_IMAGES_ORIG_DIR), (small, AI_IMAGES_RESIZED_DIR)):
+                    try:
+                        _publish_exact(src, os.path.join(dst, filename))
+                    except OSError:
+                        pass
         finally:
             _remove_quiet(orig)
             _remove_quiet(small)
@@ -6853,7 +6875,7 @@ def _voice_meta_record(filename, profile):
                           "model": profile["model"], "lang": profile.get("lang", ""), "at": int(time.time())}
         try:
             os.makedirs(AI_DIR, exist_ok=True)
-            atomicwrite.replace(_voice_meta_path(), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
+            ai_accounts.save_provider_file(_voice_meta_path(), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
         except Exception as e:
             print(f"[voices] record for {filename} not saved: {e}", flush=True)
             return
@@ -7161,7 +7183,8 @@ async def api_voice_list(request):
         rows.sort(key=lambda r: (r["category"] == "premade", r["name"]))
     payload = {"voices": rows, "source": source, "lang": lang}
     response = _voice_response(payload, auth)
-    _voice_list_cache[cache_key] = (time.time(), payload)
+    with ai_accounts.provider_commit(*(v for row in rows for v in row.values() if isinstance(v, str))):
+        _voice_list_cache[cache_key] = (time.time(), payload)
     return response
 
 
@@ -7220,7 +7243,7 @@ async def _voice_test_make(name, text, profile, lang, bound):
     try:
         audio = await asyncio.get_running_loop().run_in_executor(None, functools.partial(_tts_bytes, text, profile, bound=bound))
         os.makedirs(_voice_test_dir(), exist_ok=True)
-        atomicwrite.replace(os.path.join(_voice_test_dir(), name), audio)
+        await asyncio.to_thread(ai_accounts.save_provider_file, os.path.join(_voice_test_dir(), name), audio)
     except Exception as e:
         msg, code, kind = _provider_error("elevenlabs", e)
         _ai_log_entry("tts-test", label, text, msg, "error", error_kind=kind)
@@ -7230,7 +7253,7 @@ async def _voice_test_make(name, text, profile, lang, bound):
 
 
 async def api_voice_test_audio(request):
-    path = _safe_file(_voice_test_dir(), request.match_info["name"])
+    path = _safe_media(_voice_test_dir(), request.match_info["name"], "sound")
     if not path:
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
@@ -7917,7 +7940,8 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                     if en:
                         suggestion[field] = en
             auth.check_fields(suggestion.values())  # account set may change during translation
-            return web.json_response(suggestion)
+            with ai_accounts.provider_commit(*suggestion.values()):
+                return web.json_response(suggestion)
 
         except Exception as e:
             msg, code, kind = _provider_error("openrouter", e)
@@ -8557,20 +8581,24 @@ async def api_list_archive(request):
 async def serve_archive_file(request):
     """An archived file, to hear or see it before it is brought back (FUNK-134); nothing outside the archive."""
     kind = request.match_info["kind"]
-    path = _safe_file(_archive_dir(kind[:-1]), request.match_info["filename"]) if kind in ("sounds", "images") else None
+    path = _safe_media(_archive_dir(kind[:-1]), request.match_info["filename"], kind[:-1]) if kind in ("sounds", "images") else None
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path, headers={"Cache-Control": "no-cache"})      # the name may be another file's tomorrow
 
 
 async def serve_ai_file(request):
-    """Serve a file from the ai-generated folder, and nothing outside it.
-
-    FUNK-73: aiohttp decodes %2f after routing, so /ai/..%2f..%2fetc reached any file the
-    process can read (/proc/self/environ holds the API keys). The resolved path must stay
-    inside the folder.
-    """
-    path = _safe_file(AI_DIR, request.match_info["path"])
+    """Only public media below ai-generated. Metadata goes through its API."""
+    relative = request.match_info["path"]
+    folder, _, name = relative.rpartition("/")
+    allowed = {"sounds": "sound", "voice-tests": "sound", "images-original": "image",
+               "images-resized": "image", **{f"thumbs/{size}": "image" for size in THUMB_SIZES}}
+    if folder not in allowed:
+        return web.Response(status=404)
+    root = os.path.join(AI_DIR, folder)
+    if os.path.realpath(root) != os.path.join(os.path.realpath(AI_DIR), folder):
+        return web.Response(status=404)
+    path = _safe_media(root, name, allowed[folder])
     if not path:
         return web.Response(status=404)
     return web.FileResponse(path)

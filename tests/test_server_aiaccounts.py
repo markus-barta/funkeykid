@@ -1028,3 +1028,67 @@ def test_version_response_does_not_wait_for_settings_io(accounts):
                 release.set()
                 thread.join()
     asyncio.run(run())
+
+
+def test_voice_metadata_checked_before_replacement(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    meta = Path(server._voice_meta_path())
+    profile = {"model": "m", "voice_id": "voice1234"}
+    server._voice_meta_record("one.mp3", profile)
+    before = meta.read_bytes()
+    server._voice_meta_record("two.mp3", dict(profile, voice_id=EL))
+    assert meta.read_bytes() == before and "two.mp3" not in server._voice_meta()
+
+
+def test_voice_test_rechecks_output_after_worker_returns(accounts, tmp_path, monkeypatch):
+    setup_data(tmp_path, monkeypatch)
+    secret = "43defbac" * 4
+    audio = b"a" * 2000 + secret.encode()
+
+    def make(*a, **k):
+        accounts.check_output(audio)
+        accounts.add("elevenlabs", "Other", secret)
+        return audio
+
+    monkeypatch.setattr(server, "_tts_bytes", make)
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            response = await client.post("/api/voices/test", json={"lang": "de"})
+            assert response.status >= 500 and secret not in await response.text()
+    asyncio.run(run())
+    assert [p.name for p in Path(server._voice_test_dir()).iterdir()] == ["test.mp3"]
+
+
+def test_changed_snapshot_between_check_and_commit(accounts, tmp_path, monkeypatch):
+    secret = "43defbac" * 4
+    path = tmp_path / "voice.mp3"
+    path.write_bytes(b"old")
+    check = aiaccounts.SecretSnapshot.check
+
+    def add_after_check(snapshot, *parts):
+        check(snapshot, *parts)
+        accounts.add("elevenlabs", "Other", secret)
+
+    monkeypatch.setattr(aiaccounts.SecretSnapshot, "check", add_after_check)
+    with pytest.raises(aiaccounts.ProtectedData):
+        accounts.save_provider_file(path, b"x" * 2000 + secret.encode())
+    assert path.read_bytes() == b"old"
+
+
+def test_initial_sse_rechecked_after_prepare(accounts, monkeypatch):
+    secret = "43defbac" * 4
+    monkeypatch.setattr(server, "_keyboard_status", lambda: {"device_name": secret})
+    prepare = server.web.StreamResponse.prepare
+
+    async def register_during_prepare(stream, request):
+        result = await prepare(stream, request)
+        if stream.content_type == "text/event-stream" and not accounts.contains_secret(secret):
+            accounts.add("elevenlabs", "Other", secret)
+        return result
+
+    monkeypatch.setattr(server.web.StreamResponse, "prepare", register_during_prepare)
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client, client.get("/api/events") as stream:
+            first = await asyncio.wait_for(stream.content.readuntil(b"\n\n"), 3)
+            assert b"event: error" in first and secret.encode() not in first
+    asyncio.run(run())

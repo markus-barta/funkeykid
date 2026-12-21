@@ -202,7 +202,7 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
         if len(limits) == 4:
             raise rejected(402)
         content = "barking"
-        if limit == 400:
+        if limit == 1000:
             content = json.dumps({"word": "Affe", "sound_description": "Rufen", "label": MASK, "extra": {"secret": EL}})
         elif len(limits) == 3:
             content = "echo " + canary
@@ -238,7 +238,7 @@ def test_no_credentials_in_http_stream_logs_settings_backups_or_export(accounts,
             outputs.append(stream_data)
 
     asyncio.run(exercise())
-    assert limits == [200, 400, 200, 400]
+    assert limits == [200, 1000, 200, 1000]
     server._ai_log_flush(5)
     files = [Path(server.AI_LOG_PATH), Path(server.AI_COSTS_PATH), Path(server.SETTINGS_PATH)]
     backups = list(Path(server.set_backups.folder).glob("*.json"))

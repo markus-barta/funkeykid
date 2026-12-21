@@ -939,6 +939,23 @@ def _authority(value, scheme):
     return host, port
 
 
+def _allowed_host(request):
+    """A rebinding request can have a matching Origin. Check Host without DNS."""
+    try:
+        value, = request.headers.getall("Host", [])
+        host, _ = _authority(value, request.scheme)
+    except ValueError:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        names = {"localhost", "hsb1", "hsb1.lan"}
+        names.update(name.strip().lower().removesuffix(".")
+                     for name in os.environ.get("FUNKEYKID_ALLOWED_HOSTS", "").split(","))
+        return host.removesuffix(".") in names
+
+
 def _same_origin(request):
     """DEPLOY.md specifies direct HTTP on 8081. Trust the connection scheme only,
     never forwarded headers. Absolute request targets must agree with the Host header."""
@@ -968,7 +985,11 @@ def _same_origin(request):
 @web.middleware
 async def _check_writes(request, handler):
     """Check browser writes before any handler or side effect. Scripts may omit both headers."""
-    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+    unsafe = request.method not in ("GET", "HEAD", "OPTIONS")
+    sensitive = request.path in ("/api/status", "/api/integrations/status", "/api/ai-accounts") or request.path.startswith("/api/ai-accounts/")
+    if (unsafe or sensitive) and not _allowed_host(request):
+        return web.json_response({"error": "Dieser Hostname ist nicht erlaubt."}, status=403)
+    if unsafe:
         if not _same_origin(request):
             return web.json_response({"error": "Anfragen von anderen Seiten sind nicht erlaubt."}, status=403)
         if request.can_read_body:
@@ -8012,7 +8033,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                     {"role": "system", "content": system_msg},
                     {"role": "user", "content": user_msg + ("\n\n" + "\n".join(corrections) if corrections else "")},
                 ],
-                "max_tokens": 400,
+                "max_tokens": 1000,
                 "temperature": 1.0 + attempt * 0.1,  # increase randomness on retry
             }).encode()
             req = urllib.request.Request(
@@ -8119,41 +8140,24 @@ def _subscription(auth):
     used, limit = data.get("character_count"), data.get("character_limit")
     if not all(type(v) is int and 0 <= v < 10**15 for v in (used, limit)):
         raise ValueError
+    extension = data.get("max_credit_limit_extension")
+    overage = extension == "unlimited" or (type(extension) is int and extension > 0 and used < limit + extension)
     reset = data.get("next_character_count_reset_unix")
     tier = data.get("tier")
     # Only public plan names, never account identifiers or key previews.
     tiers = ("free", "starter", "creator", "pro", "scale", "business", "enterprise", "growing_business")
     return dict(identity=dict(tier=tier if tier in tiers else None),
-                quota=dict(used=used, limit=limit, remaining=max(0, limit - used),
+                quota=dict(used=used, limit=limit, remaining=max(0, limit - used), overage=overage,
                            resets_at=reset if type(reset) is int and 0 < reset < 10**11 else None))
 
 
 def _management_matches(management, key):
-    """Match only inside this check. Never copy list rows into state or errors."""
-    import urllib.request
-    fields = [k for k in ("hash", "id") if isinstance(key.get(k), str) and key[k].strip()]
-    if not fields:
+    """Keep both private identities local. Personal keys have no shared owner ID."""
+    org = key.get("organization_id")
+    if not isinstance(org, str) or not org.strip():
         return False
-    offset = 0
-    for _ in range(10):
-        path = "keys" + (f"?offset={offset}" if offset else "")
-        with management.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=5) as response:
-            rows = _provider_object(json.load(response)).get("data")
-        if not isinstance(rows, list):
-            return False
-        for row in rows:
-            if not isinstance(row, dict) or row.get("disabled"):
-                continue
-            if any(key.get(k) and row.get(k) and row[k] != key[k]
-                   for k in ("creator_user_id", "organization_id", "workspace_id")):
-                continue
-            shared = [k for k in fields if k in row]
-            if shared and all(key[k] == row[k] for k in shared):
-                return True
-        if not rows or len(rows) < 100:
-            return False
-        offset += len(rows)
-    return False
+    other = _or_metadata(management, "key")
+    return other.get("is_management_key") is True and other.get("organization_id") == org
 
 
 def _free_check(auth, management, steps, details, *, check=None):
@@ -8226,8 +8230,17 @@ def _balance(auth, management, key):
             purchased, used = data.get("total_credits"), data.get("total_usage")
             if purchased is None or used is None:
                 raise ValueError
-            return dict(state="ok", usd=max(0, float(Decimal(str(purchased)) - Decimal(str(used)))),
-                        purchased=purchased, used=used)
+            grants = Decimal(0)
+            if "grant_credits" in data or "grant_usage" in data:
+                if "grant_credits" not in data or "grant_usage" not in data:
+                    raise ValueError
+                # Unverified on a real account: whether total_usage includes grant_usage
+                # and which restrictions apply to grants.
+                grants = Decimal(str(data["grant_credits"])) - Decimal(str(data["grant_usage"]))
+            balance = float(Decimal(str(purchased)) - Decimal(str(used)) + grants)
+            if not math.isfinite(balance):
+                raise ValueError
+            return dict(state="ok", usd=max(0, balance), purchased=purchased, used=used, grants=float(grants))
     except Exception as exc:
         _, code, failure = _provider_error(auth.provider, exc)
         if code in (401, 403):
@@ -8395,7 +8408,7 @@ def _shared_check(auth, check, owner):
 
 
 def _check_account(ident, paid, rev, *, activating=None, generation=None, force=False, progress_id=None):
-    with ai_accounts.transaction(rev):
+    with ai_accounts.transaction(rev, document=not paid and activating is None):
         if generation is not None:
             current = ai_accounts.states.get(ident)
             if not current or current.generation != generation or not current.stale:
@@ -8443,25 +8456,24 @@ def _check_account(ident, paid, rev, *, activating=None, generation=None, force=
 
 
 def _save_checked_account(ident, body):
-    with ai_accounts.transaction(body.get("rev"), write=True):
-        rev = ai_accounts.rev
+    with ai_accounts.edit_transaction(ident, body):
+        rev = ai_accounts.doc_rev  # purge() may have removed expired trash
         auth, management = ai_accounts.candidate(ident, body)
         if ident and "mgmt_key" in body and body["mgmt_key"] is None:
             ai_accounts.save_candidate(ident, body, None)
             return _account_snapshot()
         joined = ai_accounts.begin_check(ident, False, force=True, proposal=management) if ident and management else None
     if joined:
-        before, after, details, _ = _shared_check(*joined)
+        _, _, details, _ = _shared_check(*joined)
         check = joined[1]
         if "error" in details:
             rejected = details.get("code") in (400, 401, 403, 422)
             raise aiaccounts.AccountRefusal(422 if rejected else 502, "key_rejected" if rejected else "provider",
                                             "Guthaben unbekannt. " + details["error"])
-        if check.proposal is not management or rev != before:
+        if check.proposal is not management:
             raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
         if check.rejection:
             raise aiaccounts.AccountRefusal(422, "management", check.rejection)
-        rev = after
     else:
         # New API credentials have no installed account to join yet.
         details = {}
@@ -8477,13 +8489,12 @@ def _save_checked_account(ident, body):
                 raise aiaccounts.AccountRefusal(422, "key_rejected", message) from None
             raise aiaccounts.AccountRefusal(502, "provider", message) from None
         details["at"] = int(time.time())
-    if (details.get("quota", {}).get("remaining") == 0 or details.get("balance", {}).get("usd") == 0
+    if (aireach.quota_exhausted(details.get("quota", {})) or details.get("balance", {}).get("usd") == 0
             or details.get("limit", {}).get("remaining") == 0 or details.get("limit", {}).get("budget") == 0):
         if body.get("accept_unready") is not True:
             raise aiaccounts.AccountRefusal(409, "needs_confirm",
-                                            "Der Schlüssel stimmt, aber das Konto kann gerade nichts bezahlen.",
-                                            confirm_rev=rev if joined else None)
-    with ai_accounts.transaction(rev, write=True):
+                                            "Der Schlüssel stimmt, aber das Konto kann gerade nichts bezahlen.")
+    with ai_accounts.edit_transaction(ident, dict(body, rev=rev)):
         saved = ai_accounts.save_candidate(ident, body, details)
         return dict(_account_snapshot(), created=saved) if not ident else _account_snapshot()
 
@@ -8518,10 +8529,11 @@ def _change_account(action, ident, body):
             progress_id = uuid.uuid4().hex[:20]
         return _check_account(ident, action == "test", body["rev"],
                               progress_id=progress_id if action == "test" else None)
-    with ai_accounts.transaction(body["rev"], write=True):
-        if action != "activate":
+    if action != "activate":
+        with ai_accounts.edit_transaction(ident, body):
             ai_accounts.edit(action, ident, body)
             return _account_snapshot()
+    with ai_accounts.transaction(body["rev"], write=True):
         activated = _activate_checked(ident, body, require_fresh=True)
         if activated is not None:
             return activated
@@ -8639,8 +8651,6 @@ async def api_accounts(request, action):
             status = 201 if action == "add" else 200
     except aiaccounts.AccountRefusal as exc:
         status, payload = exc.status, dict(error=exc.args[0], error_code=exc.code)
-        if exc.confirm_rev is not None:
-            payload["confirm_rev"] = exc.confirm_rev
     except _BadRequest:
         status, payload = 400, dict(error=_BAD_REQUEST)
     except (aiaccounts.AccountUnavailable, KeyError):
@@ -8717,7 +8727,7 @@ def _validate_openrouter_accounting(data):
         raise ValueError
     for field in ("usage", "usage_daily", "usage_weekly", "usage_monthly",
                   "byok_usage", "byok_usage_daily", "byok_usage_weekly", "byok_usage_monthly",
-                  "total_credits", "total_usage"):
+                  "total_credits", "total_usage", "grant_credits", "grant_usage"):
         if field in data and _cost_num(data[field]) is None:
             raise ValueError
     for field in ("limit", "limit_remaining"):

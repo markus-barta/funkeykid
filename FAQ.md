@@ -133,6 +133,7 @@ pixdcon's `loadPixooImage()` caches images per process (`lib/pixoo-image.js`), a
 ---
 
 ## Deployment
+**403 “Dieser Hostname ist nicht erlaubt.”** Set `FUNKEYKID_ALLOWED_HOSTS=kids.lan,playroom.lan` in the funkeykid service environment using your trusted hostnames, separated by commas without ports, then recreate the container.
 
 ### Changes not taking effect after push
 

@@ -84,6 +84,10 @@ def error_text(kind, action, host=False):
     return "Der Anbieter konnte die Anfrage nicht ausführen."
 
 
+def quota_exhausted(quota):
+    return quota.get("remaining") == 0 and not quota.get("overage")
+
+
 def account(row, units):
     a = dict(row)
     data = a.pop("details")
@@ -127,7 +131,9 @@ def account(row, units):
     else:
         left = a["quota"].get("remaining")
         upper = left is None
-        if not issue and not stale and left == 0:
+        if left == 0 and a["quota"].get("overage"):
+            unknown = unknown or "Das Monatskontingent ist verbraucht. Weitere Anfragen können zusätzlich kosten."
+        if not issue and not stale and quota_exhausted(a["quota"]):
             issue = ("empty", "Das Kontingent bei ElevenLabs ist aufgebraucht.")
         words = _count(left, units["word_credits"])
 
@@ -172,7 +178,7 @@ def snapshot(store, items, voices):
     for row in store.rows():
         p = row["provider"]
         if row["expires"]:
-            trash.append({k: row[k] for k in ("id", "name", "provider", "expires")})
+            trash.append({k: row[k] for k in ("id", "name", "provider", "expires", "generation")})
             continue
         a = account(row, units)
         providers[p]["accounts"].append(a)
@@ -190,7 +196,7 @@ def snapshot(store, items, voices):
                   limiting=next((p for p, count in counts.items() if count == n), None) if n is not None else None)
     for item in items.values():
         item["unit"] = float(item["unit"])
-    return dict(rev=store.rev, boot_id=store.boot_id, vault=dict(state="locked" if store.locked else "ok", can_store=not store.locked),
+    return dict(rev=store.rev, doc_rev=store.doc_rev, boot_id=store.boot_id, vault=dict(state="locked" if store.locked else "ok", can_store=not store.locked),
                 import_pending=any(a["pending"] for group in providers.values() for a in group["accounts"]),
                 providers=providers, ready=ready, reach=dict(items=list(items.values()), bundle=bundle),
                 audit=store.switches(), trash=trash)

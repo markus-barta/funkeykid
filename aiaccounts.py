@@ -604,10 +604,9 @@ class DuplicateKey(ValueError):
 
 
 class AccountRefusal(Exception):
-    def __init__(self, status, code, message, *, confirm_rev=None):
+    def __init__(self, status, code, message):
         super().__init__(message)
         self.status, self.code = status, code
-        self.confirm_rev = confirm_rev
 
 
 class Accounts:
@@ -676,15 +675,33 @@ class Accounts:
                 self.on_paid(auth.account_id, state.generation)
             self.changed()
 
+    @property
+    def doc_rev(self):
+        return self._doc["rev"]
+
     @contextmanager
-    def transaction(self, rev=None, *, write=False, snapshot=False):
+    def transaction(self, rev=None, *, write=False, snapshot=False, document=False):
         with self._lock:
             if write and self.locked:
                 raise PermissionError
-            if rev is not None and (type(rev) is not int or rev != self.rev):
+            expected = self.doc_rev if document else self.rev
+            if rev is not None and (type(rev) is not int or rev != expected):
                 raise AccountRefusal(409, "stale", "Die Konten haben sich geändert. Bitte prüfe den neuen Stand.")
             if write or snapshot:
                 self.purge()
+            yield
+
+    @contextmanager
+    def edit_transaction(self, ident, body):
+        # A measurement changes the public revision, never the vault document.
+        with self.transaction(body["rev"], write=True, document=True):
+            if body.get("boot_id") != self.boot_id:
+                raise AccountRefusal(409, "boot", "Der Server wurde neu gestartet. Bitte prüfe den Stand.")
+            if ident:
+                state = self.states.get(ident)
+                generation = body.get("generation")
+                if not state or type(generation) is not int or generation != state.generation:
+                    raise AccountRefusal(409, "stale", "Dieses Konto hat sich geändert. Bitte prüfe den neuen Stand.")
             yield
 
     @property

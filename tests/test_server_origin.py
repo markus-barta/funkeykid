@@ -37,7 +37,35 @@ def test_browser_and_script_writes(monkeypatch, tmp_path):
     asyncio.run(run())
 
 
+def test_host_allowlist_precedes_origin_and_protects_account_reads(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(server, "stop_all_sounds", lambda: stopped.append(True))
+    monkeypatch.delenv("FUNKEYKID_ALLOWED_HOSTS", raising=False)
+
+    async def run():
+        async with TestClient(TestServer(server.create_app())) as client:
+            def headers(host):
+                return {"Host": host, "Origin": "http://" + host}
+
+            for host in ("rebind.invalid", "hsb1.lan.evil", "x.localhost", "box.lan"):
+                for method in ("POST", "PATCH", "PUT", "DELETE"):
+                    denied = await client.request(method, "/api/stop", headers=headers(host))
+                    assert denied.status == 403 and "Hostname" in (await denied.json())["error"]
+                for path in ("/api/ai-accounts", "/api/ai-accounts/x/receipts/y", "/api/status", "/api/integrations/status"):
+                    assert (await client.get(path, headers=headers(host))).status == 403
+            assert not stopped
+            for host in ("192.168.1.101:8081", "[::1]", "localhost:8081", "HSB1.LAN:8081", "hsb1"):
+                assert (await client.post("/api/stop", headers=headers(host))).status == 200
+                assert (await client.get("/api/ai-accounts", headers=headers(host))).status == 200
+            monkeypatch.setenv("FUNKEYKID_ALLOWED_HOSTS", "another.lan, Box.LAN ")
+            for host in ("another.lan", "box.lan:8081", "localhost"):
+                assert (await client.post("/api/stop", headers=headers(host))).status == 200
+            assert (await client.post("/api/stop", headers=headers("x.box.lan"))).status == 403
+    asyncio.run(run())
+
+
 def test_write_authority_over_http_including_absolute_form(monkeypatch):
+    monkeypatch.setenv("FUNKEYKID_ALLOWED_HOSTS", "box.lan,other")
     monkeypatch.setattr(server, "stop_all_sounds", lambda: None)
 
     async def run():

@@ -33,14 +33,15 @@ class Req:
         return self._body
 
 
-def suggest(monkeypatch, letter, answers):
-    monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {}})
+def suggest(monkeypatch, letter, answers, model=""):
+    monkeypatch.setattr(server, "settings", {"sets": {}, "ai_prompts": {"suggest_model": model}})
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-CANARY-test-1234")
     monkeypatch.setattr(server, "_ai_log_entry", lambda *a, **k: None)
     monkeypatch.setattr(server, "_to_english", lambda t, w="sound", bound=None: t)
     asked, queue = [], list(answers)
 
     def fake(_transfer, req, timeout=None):
+        assert 0 < timeout <= 15
         asked.append(json.loads(req.data))
         word = queue.pop(0)
         return Resp(json.dumps({"choices": [{"message": {"content": json.dumps(
@@ -48,6 +49,19 @@ def suggest(monkeypatch, letter, answers):
     monkeypatch.setattr("aiaccounts._Transfer._open", fake)
     d = json.loads(asyncio.run(server.api_suggest_word(Req({"letter": letter}))).body)
     return d, asked
+
+
+@pytest.mark.parametrize("model", [
+    "openai/gpt-4.1-mini", "openai/gpt-5-nano", "anthropic/claude-sonnet-4-6",
+    "google/gemini-3-pro-image-preview", "nvidia/nemotron-3-nano-30b-a3b:free",
+])
+def test_suggestion_token_budget_on_every_attempt(monkeypatch, model):
+    result, asked = suggest(monkeypatch, "A", ["Ball", "Apfel"], model)
+    assert result["word"] == "Apfel" and len(asked) == 2
+    for payload in asked:
+        assert payload["model"] == model
+        assert payload["max_tokens"] == 1000
+        assert "reasoning" not in payload
 
 
 def test_an_umlaut_letter_retries_a_plain_vowel_word_with_a_correction(monkeypatch):

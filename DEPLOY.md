@@ -58,6 +58,7 @@ This is a summary of the `funkeykid` service in `hosts/hsb1/docker/compose-spec.
 | image | `ghcr.io/markus-barta/funkeykid:latest` |
 | network / restart | `network_mode: host`, `restart: unless-stopped`, `privileged: true` (for `/dev/input`) |
 | environment | `TZ=Europe/Vienna`, `XDG_RUNTIME_DIR=/run/user/1001`, `PULSE_SERVER=unix:/run/user/1001/pulse/native`, `DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket`; plus `FUNKEYKID_KEYBOARD=<keyboardName>` from the configuration.nix overlay |
+| `FUNKEYKID_ALLOWED_HOSTS` (optional) | Comma-separated additional hostnames without ports for writes and account and status reads. IP literals, `localhost`, `hsb1.lan` and `hsb1` are always allowed. |
 | env_file (agenix) | `/run/agenix/hsb1-smarthome-env` (MQTT credentials), `/run/agenix/hsb1-funkeykid-api-env` (`ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`, optional `FUNKEYKID_VAULT_KEY` per OPS-1123) |
 | volumes | `~/docker/mounts/funkeykid` → `/data`, one directory mount since FUNK-67 / OPS-701 (2026-11-26). Because settings.json is no longer a mount point of its own, it is written atomically (temp file + rename), and `archive/` persists; `/dev/input`; `/run/user/1001` (the whole runtime dir; see FAQ "No sound after reboot"); `/run/dbus`; plus the system CA bundle over certifi (OPS-430) |
 | labels | `com.centurylinklabs.watchtower.*`, leftovers only: watchtower is retired (OPS-125) |

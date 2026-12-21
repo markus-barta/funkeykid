@@ -2822,7 +2822,7 @@
                           <button @click="accRefresh(a)" :disabled="!a.available || !!accBusy"><span x-html="ui.ic.retry"></span>Stand neu abrufen</button>
                           <template x-if="a.source==='vault'"><div>
                             <button @click="accForm(p,a)" :disabled="!acc.vault.can_store || !!accBusy"><span x-html="ui.ic.key"></span>Schlüssel ersetzen</button>
-                            <button x-show="p==='openrouter'" @click="accForm(p,a,true)" :disabled="!acc.vault.can_store || !!accBusy"><span x-html="ui.ic.shield"></span>Verwaltungsschlüssel</button>
+                            <button x-show="accCanManage(a)" @click="accForm(p,a,true)" :disabled="!acc.vault.can_store || !!accBusy"><span x-html="ui.ic.shield"></span>Verwaltungsschlüssel</button>
                           </div></template>
                           <hr><button class="danger" @click="accDelete(a)" :disabled="!a.removable || !acc.vault.can_store || !!accBusy"><span x-html="ui.ic.trash"></span><span>Löschen
                             <small x-show="!a.removable" x-text="a.source==='env'?'Kommt vom Host':'Erst ein anderes Konto aktivieren'"></small></span></button>
@@ -2912,7 +2912,7 @@
           <section class="ui-card ui-scard ui-acc-audit" x-show="acc.trash.length">
             <h2><span x-html="ui.ic.trash"></span>Papierkorb</h2>
             <ol><template x-for="a in acc.trash" :key="a.id"><li><time x-text="'Bis '+accTime(a.expires)"></time>
-              <span><b x-text="a.name"></b> · <button class="ui-link" :disabled="!acc.vault.can_store || !!accBusy" @click="accWrite('/'+a.id+'/restore')">Wiederherstellen</button></span>
+              <span><b x-text="a.name"></b> · <button class="ui-link" :disabled="!acc.vault.can_store || !!accBusy" @click="accWrite('/'+a.id+'/restore',{generation:a.generation})">Wiederherstellen</button></span>
             </li></template></ol>
           </section>
           <div class="ui-acc-sec"><h2>Kosten und Aufträge</h2></div>
@@ -3583,13 +3583,13 @@
             <p x-text="accText(accSheet.saved.health.text)"></p>
             <p x-text="accActive(accSheet.p)?.id===accSheet.saved.id?'Dieses Konto ist aktiv.':''"></p>
             <p x-text="Object.entries(accSheet.saved.ready).map(([k,d])=>accCount(d.reach,d.upper,d.stale)+' '+accUnit(k,d.reach)).join(' · ')"></p>
-            <button type="button" class="ui-link" x-show="accSheet.p==='openrouter' && !accSheet.management && !accSheet.saved.identity.management_key" @click="accForm(accSheet.p,accSheet.saved,true)">Verwaltungsschlüssel hinzufügen</button>
+            <button type="button" class="ui-link" x-show="!accSheet.management && accCanManage(accSheet.saved)" @click="accForm(accSheet.p,accSheet.saved,true)">Verwaltungsschlüssel hinzufügen</button>
           </div></template>
         </div>
         <div class="ui-sheet-f">
           <button type="button" class="ui-btn sm ui-btn-ghost" :disabled="accSheet.busy" @click="accClose()" x-text="accSheet.saved?'Fertig':'Abbrechen'"></button>
           <button class="ui-btn sm ui-btn-pri" type="submit" :disabled="accSheet.busy" x-show="!accSheet.saved && !(accSheet.busy && accSheet.removing)" x-text="accSheet.busy?'Wird geprüft …':'Prüfen und speichern'"></button>
-          <button class="ui-btn sm ui-btn-pri" type="button" x-show="accSheet.saved && !accSheet.id && accActive(accSheet.p)?.id!==accSheet.saved.id" @click="const s=accSheet;accClose();accSwitch(s.saved,s.rev)">
+          <button class="ui-btn sm ui-btn-pri" type="button" x-show="accSheet.saved && !accSheet.id && accActive(accSheet.p)?.id!==accSheet.saved.id" @click="const s=accSheet;accClose();accSwitch(accAll().find(a=>a.id===s.saved.id))">
             <span x-html="ui.ic.swap"></span>Jetzt aktiv schalten</button>
         </div>
       </form>
@@ -4061,7 +4061,7 @@ function funkeykid() {
             for (const id of batch) {
               const a=pending().find(row=>key(row)===id);
               if (!a) continue;
-              const check=await this.accRequest('/'+a.id+'/refresh',{method:'POST',json:{rev:this.acc.rev}});
+              const check=await this.accRequest('/'+a.id+'/refresh',{method:'POST',json:{rev:this.acc.doc_rev}});
               if (check.ok) done.add(id);
               if (check.superseded || check.status===409) {
                 if (!await read()) return false;
@@ -4075,11 +4075,12 @@ function funkeykid() {
         } finally { if (refresh) this.accBusy=''; }
       });
     },
-    async accWrite(path, body={}, method='POST', quiet=false, rev=this.acc.rev, op=this._newId()+this._newId()) {
+    async accWrite(path, body={}, method='POST', quiet=false, rev=this.acc.doc_rev, op=this._newId()+this._newId()) {
+      const boot_id=this.acc.boot_id;
       const r = await this.accQueue(async () => {
         this.accBusy = path.slice(1) || 'add';
         try {
-          const response = await this.accRequest(path, {method,json:{...body,op,rev}});
+          const response = await this.accRequest(path, {method,json:{boot_id,...body,op,rev}});
           if (!response.ok && (!response.answered || response.status>=409)) await this.accRequest();
           return response;
         } finally { this.accBusy=''; }
@@ -4207,7 +4208,8 @@ function funkeykid() {
       const b=a.balance,l=a.limit,scale=Math.max(10,b.usd||0,l.usd||0), known=!a.upper && l.remaining!=null && b.usd!=null;
       return [
         {title:'Kontoguthaben',width:width(b.usd,scale),tone:b.usd===0?'empty':b.usd!=null && b.usd<1?'warn':'',counts:known && b.usd===a.spendable_usd,
-          value:b.usd==null?'unbekannt':this.costUsd(b.usd),unit:'',note:b.usd==null?b.warning||'': 'aufgeladen '+this.costUsd(b.purchased)+' · verbraucht '+this.costUsd(b.used)},
+          value:b.usd==null?'unbekannt':this.costUsd(b.usd),unit:'',note:b.usd==null?b.warning||'': 'aufgeladen '+this.costUsd(b.purchased)+' · verbraucht '+this.costUsd(b.used)+
+            (b.grants?' · zusätzliches Guthaben '+this.costUsd(b.grants)+' (ggf. eingeschränkt)':'')},
         {title:'Schlüssel-Limit',width:width(l.remaining,scale),tone:l.remaining===0?'empty':'',counts:known && l.remaining<b.usd && l.remaining===a.spendable_usd,
           value:l.state==='unlimited'?'unbegrenzt':l.remaining==null?'unbekannt':this.costUsd(l.remaining),
           unit:l.usd==null?(l.remaining!=null && l.state!=='unlimited'?'frei':''):'von '+this.costUsd(l.usd)+' frei',note:({monthly:'pro Monat',daily:'pro Tag',weekly:'pro Woche'})[l.reset]||''}
@@ -4371,13 +4373,13 @@ function funkeykid() {
     },
     accNames(form) { return this.accWrite('/names',{names:Object.fromEntries(new FormData(form))}); },
     async accRename(a) {
-      const rev=this.acc.rev, name=await this.ask({title:'Konto umbenennen',input:true,value:a.name,ok:'Speichern'});
-      if (name) await this.accWrite('/'+a.id,{name},'PATCH',false,rev);
+      const rev=this.acc.doc_rev, boot_id=this.acc.boot_id, name=await this.ask({title:'Konto umbenennen',input:true,value:a.name,ok:'Speichern'});
+      if (name) await this.accWrite('/'+a.id,{name,boot_id,generation:a.generation},'PATCH',false,rev);
     },
     async accDelete(a) {
-      const rev=this.acc.rev;
+      const rev=this.acc.doc_rev, boot_id=this.acc.boot_id;
       if (await this.ask({title:'„'+a.name+'“ löschen?',text:'Du kannst das Konto sieben Tage lang aus dem Papierkorb zurückholen.',danger:true,ok:'Löschen'})) {
-        const r=await this.accWrite('/'+a.id,{},'DELETE',false,rev);
+        const r=await this.accWrite('/'+a.id,{boot_id,generation:a.generation},'DELETE',false,rev);
         if (r.ok) this.$nextTick(()=>document.querySelector('.ui-acc-top h2')?.focus());
       }
     },
@@ -4386,7 +4388,11 @@ function funkeykid() {
     },
     accCurrentSheet() {
       const s=this.accSheet;
-      return this.acc.rev===s.rev && this.acc.boot_id===s.boot;
+      if (this.acc.boot_id!==s.boot) return false;
+      const target=s.saved || s;
+      if (!target.id) return true;
+      const current=this.accAll().find(a=>a.id===target.id);
+      return current && current.generation===target.generation && current.name===target.name;
     },
     accInvalidate() {
       const reason=this.accSheet?.error;
@@ -4396,6 +4402,10 @@ function funkeykid() {
         this.$nextTick(()=>document.getElementById('acc-validation')?.focus());
       } else this.showToast('Konten geändert. Bitte öffne das Formular erneut.');
     },
+    accCanManage(a) {
+      return a.provider==='openrouter' && (a.identity.management_key ||
+        (a.identity.kind==='org' && a.balance.role==='inference' && a.balance.code===403));
+    },
     accForm(p,a=null,management=false) {
       if (this.accSheet && !this.accCurrentSheet()) return this.accInvalidate();
       if (this.accBusy) return;
@@ -4403,7 +4413,7 @@ function funkeykid() {
       this.accNotice=null;
       this.accValidation='';
       this.accSheet={p,id:a?.id,name:a?.name,management,detach:!management && a?.identity.management_key,remove:management && a.identity.management_key,
-        busy:false,error:'',saved:null,back,rev:this.acc.rev,boot:this.acc.boot_id};
+        busy:false,error:'',saved:null,back,generation:a?.generation,docRev:this.acc.doc_rev,boot:this.acc.boot_id};
       this.$nextTick(()=>document.getElementById(a?'acc-key':'acc-name')?.focus());
     },
     accClose() {
@@ -4422,28 +4432,37 @@ function funkeykid() {
       const body=s.management?{mgmt_key:remove?null:field.value.trim()}:{key:field.value.trim()};
       field.value='';
       if (!s.id) Object.assign(body,{provider:s.p,name:form.querySelector('#acc-name').value});
+      Object.assign(body,{boot_id:s.boot,generation:s.generation});
+      // Management key changes keep the inference generation. Bind the
+      // whole edit, including confirmation, to the document we opened.
+      const rev=s.id?s.docRev:this.acc.doc_rev;
       s.removing=remove;
       s.busy=true;
       try {
-        const send=()=>this.accWrite(s.id?'/'+s.id+'/key':'',body,s.id?'PUT':'POST',true,s.rev);
+        const send=()=>this.accWrite(s.id?'/'+s.id+'/key':'',body,s.id?'PUT':'POST',true,rev);
         let r=await send();
         if (r.d.error_code==='needs_confirm') {
-          // A shared management check can itself advance the revision. Ask
-          // afresh only on that exact result, never on a later account edit.
-          if (s.management && r.d.confirm_rev===this.acc.rev && s.boot===this.acc.boot_id) s.rev=r.d.confirm_rev;
           if (!this.accCurrentSheet()) return;
           if (!await this.ask({title:'Trotzdem speichern?',text:r.error,ok:'Trotzdem speichern'})) return;
           if (!this.accCurrentSheet()) return;
           body.accept_unready=true;
           r=await send();
         }
-        if (!r.ok) { if (r.d.error_code==='stale') s.invalidated=true; s.error=r.answered?r.error:'Keine Bestätigung erhalten. Bitte prüfe die Konten.'; return; }
-        if (r.superseded) { s.invalidated=true; return; }
-        s.rev=r.d.rev;
-        s.saved=this.accAll().find(a=>a.id===(s.id||r.d.created));
+        if (!r.ok) {
+          if (r.d.error_code==='stale' && this.accCurrentSheet()) {
+            s.docRev=this.acc.doc_rev;
+            const managed=this.accAll().find(a=>a.id===s.id)?.identity.management_key;
+            s.detach=!s.management && managed;
+            s.remove=s.management && managed;
+          }
+          s.error=r.answered?r.error:'Keine Bestätigung erhalten. Bitte prüfe die Konten.';
+          return;
+        }
+        s.saved=r.d.providers[s.p].accounts.find(a=>a.id===(s.id||r.d.created));
+        if (r.superseded) await this.loadAccounts();
       } finally {
         s.busy=false;
-        if (s.invalidated || !this.accCurrentSheet()) this.accInvalidate();
+        if (!this.accCurrentSheet()) this.accInvalidate();
         else this.$nextTick(()=>form.querySelector(s.saved?'.ui-sheet-f button':'#acc-key')?.focus());
       }
     },

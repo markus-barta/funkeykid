@@ -262,7 +262,7 @@ def test_management_rejection_survives_revision_change(component):
     component("""
     const field={value:'CANARY-invalid'};
     const reason='Guthaben unbekannt. Der Schlüssel wurde nicht gespeichert.';
-    vm.accSheet={p:'elevenlabs',id:'A',generation:1,boot:'server',management:true};
+    vm.accSheet={p:'elevenlabs',id:'A',generation:1,docRev:10,boot:'server',management:true};
     vm._call=async(url,options)=>{
       if (options.method==='PUT') {
         assert.equal(field.value,'');
@@ -320,7 +320,7 @@ def test_progress_only_follows_initiating_test(component):
 def test_management_confirmation_only_uses_own_measurement(component, concurrent):
     component('''
     const field={value:'CANARY'};
-    vm.accSheet={p:'elevenlabs',id:'A',generation:1,boot:'server',management:true};
+    vm.accSheet={p:'elevenlabs',id:'A',generation:1,docRev:10,boot:'server',management:true};
     vm.$nextTick=()=>{};
     vm.accClose=()=>vm.accSheet=null;
     vm.showToast=()=>{};
@@ -496,4 +496,27 @@ def test_management_action_for_denied_org_and_installed_keys(component):
     }
     a.identity.management_key=true;
     assert.ok(vm.accCanManage(a));
+    """)
+
+
+def test_key_sheet_keeps_opening_document_revision_until_conflict(component):
+    component("""
+    const field={value:'CANARY'};
+    global.document={querySelector:()=>field};
+    vm.$nextTick=()=>{};
+    const a={id:'R',generation:1,identity:{management_key:false}};
+    vm.acc.providers.openrouter={active:'R',accounts:[a]};
+    vm.accForm('openrouter',a);
+    vm.acc.doc_rev++;
+    a.identity.management_key=true;
+    vm.accWrite=async(path,body,method,quiet,rev)=>{
+      assert.equal(rev,10);
+      assert.equal(body.generation,1);
+      return {ok:false,status:409,answered:true,error:'Geändert',d:{error_code:'stale'}};
+    };
+    await vm.accSubmit({querySelector:()=>field});
+    assert.equal(vm.accSheet.error,'Geändert');
+    assert.equal(vm.accSheet.docRev,11);
+    assert.ok(vm.accSheet.detach);
+    assert.equal(field.value,'');
     """)

@@ -4413,7 +4413,7 @@ function funkeykid() {
       this.accNotice=null;
       this.accValidation='';
       this.accSheet={p,id:a?.id,name:a?.name,management,detach:!management && a?.identity.management_key,remove:management && a.identity.management_key,
-        busy:false,error:'',saved:null,back,generation:a?.generation,boot:this.acc.boot_id};
+        busy:false,error:'',saved:null,back,generation:a?.generation,docRev:this.acc.doc_rev,boot:this.acc.boot_id};
       this.$nextTick(()=>document.getElementById(a?'acc-key':'acc-name')?.focus());
     },
     accClose() {
@@ -4433,7 +4433,9 @@ function funkeykid() {
       field.value='';
       if (!s.id) Object.assign(body,{provider:s.p,name:form.querySelector('#acc-name').value});
       Object.assign(body,{boot_id:s.boot,generation:s.generation});
-      const rev=this.acc.doc_rev;
+      // Management key changes keep the inference generation. Bind the
+      // whole edit, including confirmation, to the document we opened.
+      const rev=s.id?s.docRev:this.acc.doc_rev;
       s.removing=remove;
       s.busy=true;
       try {
@@ -4446,7 +4448,16 @@ function funkeykid() {
           body.accept_unready=true;
           r=await send();
         }
-        if (!r.ok) { s.error=r.answered?r.error:'Keine Bestätigung erhalten. Bitte prüfe die Konten.'; return; }
+        if (!r.ok) {
+          if (r.d.error_code==='stale' && this.accCurrentSheet()) {
+            s.docRev=this.acc.doc_rev;
+            const managed=this.accAll().find(a=>a.id===s.id)?.identity.management_key;
+            s.detach=!s.management && managed;
+            s.remove=s.management && managed;
+          }
+          s.error=r.answered?r.error:'Keine Bestätigung erhalten. Bitte prüfe die Konten.';
+          return;
+        }
         s.saved=r.d.providers[s.p].accounts.find(a=>a.id===(s.id||r.d.created));
         if (r.superseded) await this.loadAccounts();
       } finally {

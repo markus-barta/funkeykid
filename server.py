@@ -939,6 +939,23 @@ def _authority(value, scheme):
     return host, port
 
 
+def _allowed_host(request):
+    """A rebinding request can have a matching Origin. Check Host without DNS."""
+    try:
+        value, = request.headers.getall("Host", [])
+        host, _ = _authority(value, request.scheme)
+    except ValueError:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        names = {"localhost", "hsb1", "hsb1.lan"}
+        names.update(name.strip().lower().removesuffix(".")
+                     for name in os.environ.get("FUNKEYKID_ALLOWED_HOSTS", "").split(","))
+        return host.removesuffix(".") in names
+
+
 def _same_origin(request):
     """DEPLOY.md specifies direct HTTP on 8081. Trust the connection scheme only,
     never forwarded headers. Absolute request targets must agree with the Host header."""
@@ -968,7 +985,11 @@ def _same_origin(request):
 @web.middleware
 async def _check_writes(request, handler):
     """Check browser writes before any handler or side effect. Scripts may omit both headers."""
-    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+    unsafe = request.method not in ("GET", "HEAD", "OPTIONS")
+    sensitive = request.path in ("/api/status", "/api/integrations/status", "/api/ai-accounts") or request.path.startswith("/api/ai-accounts/")
+    if (unsafe or sensitive) and not _allowed_host(request):
+        return web.json_response({"error": "Dieser Hostname ist nicht erlaubt."}, status=403)
+    if unsafe:
         if not _same_origin(request):
             return web.json_response({"error": "Anfragen von anderen Seiten sind nicht erlaubt."}, status=403)
         if request.can_read_body:

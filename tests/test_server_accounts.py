@@ -36,8 +36,9 @@ class Provider:
         self.used = 10
         self.header = True
         self.pause = None
-        self.identity = {"hash": "CANARY-private-id", "label": MASK, "organization_id": "org-one"}
-        self.keys = [dict(self.identity)]
+        self.identity = dict(label=MASK, organization_id="CANARY-private-id", is_management_key=False,
+                             workspace_id="0df9e665-d932-5740-b2c7-b52af166bc11")
+        self.management = dict(self.identity, is_management_key=True)
         self.status = {}
 
     def open(self, req):
@@ -45,7 +46,9 @@ class Provider:
         if "text-to-speech" in req.full_url:
             action = "tts"
         self.calls.append((action, dict(req.header_items()), json.loads(req.data) if req.data else None))
-        if self.pause and self.pause[0] == action:
+        managed = req.get_header("Authorization") in ("Bearer " + MGMT, "Bearer " + REPLACEMENT)
+        phase = "management" if managed and action == "key" else action
+        if self.pause and self.pause[0] == phase:
             self.pause[1].set()
             assert self.pause[2].wait(5)
         code = self.errors.get((action, req.get_header("Authorization")), self.errors.get(action))
@@ -62,8 +65,7 @@ class Provider:
                 stream.headers["character-cost"] = str(amount)
             return stream
         result = {
-            "key": {"data": dict(self.limit, usage=2, **self.identity)},
-            "keys": {"data": self.keys},
+            "key": {"data": dict(self.limit, usage=2, **(self.management if managed else self.identity))},
             "credits": {"data": dict(total_credits=self.balance + 2, total_usage=2, label=MASK)},
             "subscription": dict(character_limit=1000, character_count=self.used, tier="creator", xi_api_key_preview=MASK),
             "completions": {"choices": [{"message": {"content": "ok"}}], "usage": {"cost": self.charge}},
@@ -105,7 +107,7 @@ async def routes(origin=None):
 
 
 def assert_clean(text):
-    for value in (OR, MGMT, REPLACEMENT, EL, MASK, MASTER, "CANARY-private-id", *HOST.values(), "ciphertext", "nonce", "fingerprint",
+    for value in (OR, MGMT, REPLACEMENT, EL, MASK, MASTER, "CANARY-private-id", "0df9e665-d932-5740-b2c7-b52af166bc11", *HOST.values(), "ciphertext", "nonce", "fingerprint",
                   "xi_api_key_preview", '"key":', '"mgmt_key":'):
         assert value not in text
 
@@ -466,18 +468,26 @@ def test_vault_upgrades_v1_on_next_write(lab):
             assert updated["version"] == 2 and updated["audit"][:-1] == original["audit"]
 
 
-@pytest.mark.parametrize("problem", ["other", "ambiguous", "unavailable", "unverified"])
+@pytest.mark.parametrize("problem", ["other", "personal", "unavailable", "unverified", "workspace",
+                                     "missing_workspace", "ordinary", "invalid"])
 def test_management_binding_must_be_proven(lab, problem):
     if problem == "other":
-        lab.keys[0]["hash"] = "other-id"
+        lab.management["organization_id"] = "different"
     elif problem == "unavailable":
-        lab.errors["keys"] = 403
+        lab.errors["key", "Bearer " + MGMT] = 403
+    elif problem == "personal":
+        lab.identity["organization_id"] = lab.management["organization_id"] = None
+    elif problem == "unverified":
+        lab.identity.pop("organization_id")
+    elif problem == "workspace":
+        lab.management["workspace_id"] = "other"
+    elif problem == "missing_workspace":
+        lab.management.pop("workspace_id")
+    elif problem == "ordinary":
+        lab.management["is_management_key"] = False
     else:
-        lab.identity.pop("hash")
-        if problem == "ambiguous":
-            lab.keys *= 2
-        else:
-            lab.identity.pop("organization_id")
+        lab.identity["organization_id"] = lab.management["organization_id"] = 1
+
     async def run():
         async with routes() as send:
             saved = await send(data=add(), status=201)
@@ -849,13 +859,10 @@ def test_threshold_and_missing_limit_with_remaining(lab):
 
 
 @pytest.mark.parametrize("context", [True, False])
-def test_private_label_and_creator_are_never_identity(lab, context):
-    lab.identity.pop("hash")
-    lab.identity["creator_user_id"] = "CANARY-private-id"
-    lab.keys = [dict(lab.identity)]
+def test_private_label_is_never_identity(lab, context):
+    lab.identity["organization_id"] = lab.management["organization_id"] = None
     if not context:
-        lab.keys[0].pop("organization_id")
-        lab.keys[0]["workspace_id"] = "different"
+        lab.management.pop("workspace_id")
     async def run():
         async with routes() as send:
             original = server.ai_accounts.path.read_bytes()
@@ -1297,7 +1304,7 @@ def test_activation_joins_refresh_and_uses_its_committed_revision(lab, monkeypat
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("phase", ["key", "credits", "keys"])
+@pytest.mark.parametrize("phase", ["key", "credits", "management"])
 @pytest.mark.parametrize("denied", [False, True])
 def test_management_attachment_joins_free_check_and_proves_membership(lab, monkeypatch, phase, denied):
     async def run():
@@ -1321,14 +1328,14 @@ def test_management_attachment_joins_free_check_and_proves_membership(lab, monke
 
             async with asyncio.TaskGroup() as group:
                 try:
-                    group.create_task(attach() if phase == "keys" else send(path + "/refresh"))
+                    group.create_task(attach() if phase == "management" else send(path + "/refresh"))
                     assert await asyncio.to_thread(lab.pause[1].wait, 3)
-                    group.create_task(send(path + "/refresh") if phase == "keys" else attach())
+                    group.create_task(send(path + "/refresh") if phase == "management" else attach())
                     assert await asyncio.to_thread(reached.wait, 3)
                 finally:
                     lab.pause[2].set()
             assert joins[0] is joins[1]
-            for endpoint in ("keys", "credits"):
+            for endpoint in ("key", "credits"):
                 assert any(action == endpoint and h["Authorization"] == proposed for action, h, _ in lab.calls)
             assert store.contains_secret(MGMT) is denied
             assert store.contains_secret(REPLACEMENT) is not denied
@@ -1389,12 +1396,28 @@ def test_paid_401_during_shared_check_wins_over_free_success(lab, monkeypatch):
     asyncio.run(run())
 
 
+def test_org_without_workspace_can_attach_after_credits_denied(lab):
+    lab.identity["workspace_id"] = lab.management["workspace_id"] = None
+    lab.errors["credits", "Bearer " + OR] = 403
+
+    async def run():
+        async with routes() as send:
+            saved = await send(data=add(), status=201)
+            assert account(saved)["balance"]["code"] == 403
+            lab.calls.clear()
+            result = await send("/" + saved["created"] + "/key", dict(op="attach", mgmt_key=MGMT), "PUT")
+            assert account(result)["balance"]["usd"] == 12.6
+            assert [(action, h["Authorization"]) for action, h, _ in lab.calls] == [
+                ("key", "Bearer " + OR), ("key", "Bearer " + MGMT), ("credits", "Bearer " + MGMT)]
+    asyncio.run(run())
+
+
 def test_failed_management_attach_applies_only_api_evidence(lab):
     async def run():
         async with routes() as send:
             saved = await send(data=add(), status=201)
             path = "/" + saved["created"] + "/key"
-            for errors, invalid in [({"key": 401}, True), ({"keys": 403}, False)]:
+            for errors, invalid in [({"key": 401}, True), ({("key", "Bearer " + MGMT): 403}, False)]:
                 lab.errors = errors
                 await send(path, dict(op="attach", mgmt_key=MGMT), "PUT", 422)
                 a = account(await send(method="GET"))
@@ -1410,14 +1433,14 @@ def test_management_save_does_not_reorder_api_auth(lab):
             saved = await send(data=add(), status=201)
             path = "/" + saved["created"]
             await send(path + "/activate")
-            lab.pause = listing = ("keys", threading.Event(), threading.Event())
+            lab.pause = binding = ("management", threading.Event(), threading.Event())
             save = asyncio.create_task(send(path + "/key", dict(op="attach", mgmt_key=MGMT), "PUT"))
-            assert await asyncio.to_thread(listing[1].wait, 3)
+            assert await asyncio.to_thread(binding[1].wait, 3)
             lab.pause = paid = ("completions", threading.Event(), threading.Event())
             lab.errors["completions"] = 401
             translating = asyncio.create_task(asyncio.to_thread(server._to_english_ex, "Während der Verwaltung"))
             assert await asyncio.to_thread(paid[1].wait, 3)
-            listing[2].set()
+            binding[2].set()
             assert account(await save)["identity"]["management_key"]
             paid[2].set()
             assert (await translating)[1]

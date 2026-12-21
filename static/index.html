@@ -2822,7 +2822,7 @@
                           <button @click="accRefresh(a)" :disabled="!a.available || !!accBusy"><span x-html="ui.ic.retry"></span>Stand neu abrufen</button>
                           <template x-if="a.source==='vault'"><div>
                             <button @click="accForm(p,a)" :disabled="!acc.vault.can_store || !!accBusy"><span x-html="ui.ic.key"></span>Schlüssel ersetzen</button>
-                            <button x-show="p==='openrouter'" @click="accForm(p,a,true)" :disabled="!acc.vault.can_store || !!accBusy"><span x-html="ui.ic.shield"></span>Verwaltungsschlüssel</button>
+                            <button x-show="accCanManage(a)" @click="accForm(p,a,true)" :disabled="!acc.vault.can_store || !!accBusy"><span x-html="ui.ic.shield"></span>Verwaltungsschlüssel</button>
                           </div></template>
                           <hr><button class="danger" @click="accDelete(a)" :disabled="!a.removable || !acc.vault.can_store || !!accBusy"><span x-html="ui.ic.trash"></span><span>Löschen
                             <small x-show="!a.removable" x-text="a.source==='env'?'Kommt vom Host':'Erst ein anderes Konto aktivieren'"></small></span></button>
@@ -3583,7 +3583,7 @@
             <p x-text="accText(accSheet.saved.health.text)"></p>
             <p x-text="accActive(accSheet.p)?.id===accSheet.saved.id?'Dieses Konto ist aktiv.':''"></p>
             <p x-text="Object.entries(accSheet.saved.ready).map(([k,d])=>accCount(d.reach,d.upper,d.stale)+' '+accUnit(k,d.reach)).join(' · ')"></p>
-            <button type="button" class="ui-link" x-show="accSheet.p==='openrouter' && !accSheet.management && !accSheet.saved.identity.management_key" @click="accForm(accSheet.p,accSheet.saved,true)">Verwaltungsschlüssel hinzufügen</button>
+            <button type="button" class="ui-link" x-show="!accSheet.management && accCanManage(accSheet.saved)" @click="accForm(accSheet.p,accSheet.saved,true)">Verwaltungsschlüssel hinzufügen</button>
           </div></template>
         </div>
         <div class="ui-sheet-f">
@@ -4400,6 +4400,10 @@ function funkeykid() {
         this.accValidation=reason;
         this.$nextTick(()=>document.getElementById('acc-validation')?.focus());
       } else this.showToast('Konten geändert. Bitte öffne das Formular erneut.');
+    },
+    accCanManage(a) {
+      return a.provider==='openrouter' && (a.identity.management_key ||
+        (a.identity.kind==='org' && a.balance.role==='inference' && a.balance.code===403));
     },
     accForm(p,a=null,management=false) {
       if (this.accSheet && !this.accCurrentSheet()) return this.accInvalidate();

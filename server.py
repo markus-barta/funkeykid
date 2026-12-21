@@ -8129,31 +8129,16 @@ def _subscription(auth):
 
 
 def _management_matches(management, key):
-    """Match only inside this check. Never copy list rows into state or errors."""
-    import urllib.request
-    fields = [k for k in ("hash", "id") if isinstance(key.get(k), str) and key[k].strip()]
-    if not fields:
+    """Keep both private identities local. Personal keys have no shared owner ID."""
+    other = _or_metadata(management, "key")
+    org = key.get("organization_id")
+    if (other.get("is_management_key") is not True or not isinstance(org, str)
+            or not org.strip() or other.get("organization_id") != org):
         return False
-    offset = 0
-    for _ in range(10):
-        path = "keys" + (f"?offset={offset}" if offset else "")
-        with management.open(urllib.request.Request("https://openrouter.ai/api/v1/" + path), timeout=5) as response:
-            rows = _provider_object(json.load(response)).get("data")
-        if not isinstance(rows, list):
-            return False
-        for row in rows:
-            if not isinstance(row, dict) or row.get("disabled"):
-                continue
-            if any(key.get(k) and row.get(k) and row[k] != key[k]
-                   for k in ("creator_user_id", "organization_id", "workspace_id")):
-                continue
-            shared = [k for k in fields if k in row]
-            if shared and all(key[k] == row[k] for k in shared):
-                return True
-        if not rows or len(rows) < 100:
-            return False
-        offset += len(rows)
-    return False
+    workspace = key.get("workspace_id")
+    if workspace is not None and (not isinstance(workspace, str) or not workspace.strip()):
+        return False
+    return workspace == other.get("workspace_id")
 
 
 def _free_check(auth, management, steps, details, *, check=None):

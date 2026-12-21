@@ -481,3 +481,19 @@ def test_bulk_voice_confirmation_separates_characters_and_current_credits(compon
     account.check_error='offline';
     assert.ok(!vm.fillAskLine().includes('17'));
     ''')
+
+
+def test_management_action_for_denied_org_and_installed_keys(component):
+    component("""
+    const a={provider:'openrouter',identity:{kind:'org'},balance:{role:'inference',code:403}};
+    assert.ok(vm.accCanManage(a));
+    a.identity.kind='personal';
+    assert.ok(!vm.accCanManage(a));
+    a.identity.kind='org';
+    for (const code of [401,500,undefined]) {
+      a.balance.code=code;
+      assert.ok(!vm.accCanManage(a));
+    }
+    a.identity.management_key=true;
+    assert.ok(vm.accCanManage(a));
+    """)

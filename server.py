@@ -8166,10 +8166,11 @@ def _subscription(auth):
 
 def _management_matches(management, key):
     """Keep both private identities local. Personal keys have no shared owner ID."""
-    other = _or_metadata(management, "key")
     org = key.get("organization_id")
-    if (other.get("is_management_key") is not True or not isinstance(org, str)
-            or not org.strip() or other.get("organization_id") != org):
+    if not isinstance(org, str) or not org.strip():
+        return False
+    other = _or_metadata(management, "key")
+    if other.get("is_management_key") is not True or other.get("organization_id") != org:
         return False
     workspace = key.get("workspace_id")
     if workspace is not None and (not isinstance(workspace, str) or not workspace.strip()):

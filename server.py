@@ -8395,7 +8395,7 @@ def _shared_check(auth, check, owner):
 
 
 def _check_account(ident, paid, rev, *, activating=None, generation=None, force=False, progress_id=None):
-    with ai_accounts.transaction(rev):
+    with ai_accounts.transaction(rev, document=not paid and activating is None):
         if generation is not None:
             current = ai_accounts.states.get(ident)
             if not current or current.generation != generation or not current.stale:
@@ -8443,25 +8443,24 @@ def _check_account(ident, paid, rev, *, activating=None, generation=None, force=
 
 
 def _save_checked_account(ident, body):
-    with ai_accounts.transaction(body.get("rev"), write=True):
-        rev = ai_accounts.rev
+    with ai_accounts.edit_transaction(ident, body):
+        rev = ai_accounts.doc_rev  # purge() may have removed expired trash
         auth, management = ai_accounts.candidate(ident, body)
         if ident and "mgmt_key" in body and body["mgmt_key"] is None:
             ai_accounts.save_candidate(ident, body, None)
             return _account_snapshot()
         joined = ai_accounts.begin_check(ident, False, force=True, proposal=management) if ident and management else None
     if joined:
-        before, after, details, _ = _shared_check(*joined)
+        _, _, details, _ = _shared_check(*joined)
         check = joined[1]
         if "error" in details:
             rejected = details.get("code") in (400, 401, 403, 422)
             raise aiaccounts.AccountRefusal(422 if rejected else 502, "key_rejected" if rejected else "provider",
                                             "Guthaben unbekannt. " + details["error"])
-        if check.proposal is not management or rev != before:
+        if check.proposal is not management:
             raise aiaccounts.AccountRefusal(409, "stale", "Bitte prüfe den neuen Stand.")
         if check.rejection:
             raise aiaccounts.AccountRefusal(422, "management", check.rejection)
-        rev = after
     else:
         # New API credentials have no installed account to join yet.
         details = {}
@@ -8481,9 +8480,8 @@ def _save_checked_account(ident, body):
             or details.get("limit", {}).get("remaining") == 0 or details.get("limit", {}).get("budget") == 0):
         if body.get("accept_unready") is not True:
             raise aiaccounts.AccountRefusal(409, "needs_confirm",
-                                            "Der Schlüssel stimmt, aber das Konto kann gerade nichts bezahlen.",
-                                            confirm_rev=rev if joined else None)
-    with ai_accounts.transaction(rev, write=True):
+                                            "Der Schlüssel stimmt, aber das Konto kann gerade nichts bezahlen.")
+    with ai_accounts.edit_transaction(ident, dict(body, rev=rev)):
         saved = ai_accounts.save_candidate(ident, body, details)
         return dict(_account_snapshot(), created=saved) if not ident else _account_snapshot()
 
@@ -8518,10 +8516,11 @@ def _change_account(action, ident, body):
             progress_id = uuid.uuid4().hex[:20]
         return _check_account(ident, action == "test", body["rev"],
                               progress_id=progress_id if action == "test" else None)
-    with ai_accounts.transaction(body["rev"], write=True):
-        if action != "activate":
+    if action != "activate":
+        with ai_accounts.edit_transaction(ident, body):
             ai_accounts.edit(action, ident, body)
             return _account_snapshot()
+    with ai_accounts.transaction(body["rev"], write=True):
         activated = _activate_checked(ident, body, require_fresh=True)
         if activated is not None:
             return activated
@@ -8639,8 +8638,6 @@ async def api_accounts(request, action):
             status = 201 if action == "add" else 200
     except aiaccounts.AccountRefusal as exc:
         status, payload = exc.status, dict(error=exc.args[0], error_code=exc.code)
-        if exc.confirm_rev is not None:
-            payload["confirm_rev"] = exc.confirm_rev
     except _BadRequest:
         status, payload = 400, dict(error=_BAD_REQUEST)
     except (aiaccounts.AccountUnavailable, KeyError):

@@ -649,7 +649,7 @@ Only unused files offer "Archivieren", with a two-step confirm. `POST /api/archi
 ### AI accounts in KI & Dienste (FUNK-152)
 
 - **Vault.** `/data/.vault/ai-accounts.json` (v2, directory 0700, file 0600) stores host keys by environment variable name. Added API keys and optional OpenRouter management keys are encrypted individually with AES-256-GCM using a key derived by HKDF-SHA256 from `FUNKEYKID_VAULT_KEY` (32 bytes encoded as Base64). A missing or wrong master locks the vault. Available host keys keep working. See the threat model in the `aiaccounts.py` docstring.
-- **Accounts.** `GET /api/ai-accounts` returns the cached state. Use its `rev` for changes (see [API Reference](#api-reference)). Switching affects new jobs. Queued jobs keep their account IDs.
+- **Accounts.** `GET /api/ai-accounts` returns the cached state. Use `doc_rev` for vault changes and refresh, and `rev` for activation and tests (see [API Reference](#api-reference)). Switching affects new jobs. Queued jobs keep their account IDs.
 - **Readiness.** The entry editor blocks all actions for a provider if the API key is invalid or a fresh measurement shows zero balance or exhausted quota. OpenRouter requires at least 1 USD for pictures. An earlier refusal for falling below that minimum stands while that measurement is still fresh, even if a later refresh fails; a paid call makes it stale, and the block then lifts. Stale balances and reach estimates never block. Keyboard FX and the set-wide voice fill skip readiness checks (the editor's „Alle erzeugen“ checks them). Each item fails if the provider refuses it. Bulk generation stops on the error kinds listed in `FILL_STOP_KINDS`.
 - **One-click test.** `POST /api/ai-accounts/{id}/refresh` is free. “Echt testen” (`POST /api/ai-accounts/{id}/test`) also requests a short OpenRouter reply (about 0.00002 USD, no image) or ElevenLabs “Hallo.” and a 0.5 s sound (about 9–16 credits).
 - **Reach.** `aireach.py` uses the balance, applicable key limits and the nonzero average of at least three measured calls per action in the current and previous UTC months combined. Otherwise it uses list-price estimates. A whole word counts one suggestion, one picture, two translations, one sound and the active set's enabled voices. The tighter provider budget determines the count.
@@ -1049,7 +1049,7 @@ is for whoever wrote the request. The page never compares with a sentence: what 
 | GET/PUT | `/api/blacklist/{letter}` | Get blacklisted words / reject (`add`) or allow (`remove`) one |
 | GET | `/api/jobs` | List generation jobs |
 | GET | `/api/integrations/status` | Refresh the active accounts for older clients (free) |
-| GET/POST | `/api/ai-accounts` | Read the cached snapshot or check and store a new account. All account writes require the snapshot revision. Add, replace and test require an operation ID. Tests also require the boot ID from the snapshot. |
+| GET/POST | `/api/ai-accounts` | Read the cached snapshot or check and store a new account. Send the applicable revision in `rev`. Vault edits require `boot_id` and, for single-account changes, `generation`. Add, replace and test require an operation ID. Tests also require the boot ID from the snapshot. |
 | POST | `/api/ai-accounts/names` | Name imported host accounts once |
 | PATCH/DELETE | `/api/ai-accounts/{id}` | Rename an account or move an inactive vault account to the seven-day trash |
 | PUT | `/api/ai-accounts/{id}/key` | Replace the API key or set or remove the management key |

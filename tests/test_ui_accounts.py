@@ -19,7 +19,7 @@ def component():
     let serial=0;
     vm._newId=()=>String(++serial);
     function snapshot(rev,active='A',generation=1) {
-      return {rev,boot_id:'server',providers:{elevenlabs:{active,accounts:[{id:active,generation}]}}};
+      return {rev,doc_rev:10,boot_id:'server',providers:{elevenlabs:{active,accounts:[{id:active,generation}]}}};
     }
     vm.acc=snapshot(1);
     """
@@ -55,17 +55,30 @@ def test_local_refusal_keeps_unresolved_generation_id(component):
 
 
 @pytest.mark.parametrize("saved", [True, False])
-def test_sheet_invalidated_on_new_revision(component, saved):
+@pytest.mark.parametrize("change", ["generation", "name", "gone", "boot"])
+def test_sheet_invalidated_on_target_change(component, saved, change):
     component("""
     let notice;
-    vm.accSheet={id:'A',rev:1,boot:'server',saved:%s};
+    vm.accSheet={id:'A',generation:1,boot:'server',saved:%s};
     vm.accClose=()=>vm.accSheet=null;
     vm.showToast=text=>notice=text;
-    vm._call=async()=>({ok:true,d:snapshot(2,'A',2)});
+    const next=snapshot(2);
+    vm._call=async()=>({ok:true,d:next});
+    await vm.accRequest();
+    assert.ok(vm.accSheet);
+    const changed=snapshot(3);
+    const target=changed.providers.elevenlabs.accounts[0];
+    switch ('%s') {
+      case 'generation': target.generation++; break;
+      case 'name': target.name='Neu'; break;
+      case 'gone': changed.providers.elevenlabs.accounts=[]; break;
+      case 'boot': changed.boot_id='restart'; break;
+    }
+    vm._call=async()=>({ok:true,d:changed});
     await vm.accRequest();
     assert.equal(vm.accSheet,null);
     assert.ok(notice);
-    """ % ("{id:'A'}" if saved else "null"))
+    """ % ("{id:'A',generation:1}" if saved else "null", change))
 
 
 @pytest.mark.parametrize("next_account", ["'B',1", "'A',2"])
@@ -249,7 +262,7 @@ def test_management_rejection_survives_revision_change(component):
     component("""
     const field={value:'CANARY-invalid'};
     const reason='Guthaben unbekannt. Der Schlüssel wurde nicht gespeichert.';
-    vm.accSheet={id:'A',rev:1,boot:'server',management:true};
+    vm.accSheet={p:'elevenlabs',id:'A',generation:1,boot:'server',management:true};
     vm._call=async(url,options)=>{
       if (options.method==='PUT') {
         assert.equal(field.value,'');
@@ -261,8 +274,7 @@ def test_management_rejection_survives_revision_change(component):
     global.document={querySelector:()=>field};
     await vm.accSubmit({querySelector:()=>field});
     assert.equal(vm.acc.rev,2);
-    assert.equal(vm.accSheet,null);
-    assert.equal(vm.accValidation,reason);
+    assert.equal(vm.accSheet.error,reason);
     assert.ok(!JSON.stringify(vm).includes('CANARY'));
     """)
 
@@ -308,7 +320,7 @@ def test_progress_only_follows_initiating_test(component):
 def test_management_confirmation_only_uses_own_measurement(component, concurrent):
     component('''
     const field={value:'CANARY'};
-    vm.accSheet={id:'A',rev:1,boot:'server',management:true};
+    vm.accSheet={p:'elevenlabs',id:'A',generation:1,boot:'server',management:true};
     vm.$nextTick=()=>{};
     vm.accClose=()=>vm.accSheet=null;
     vm.showToast=()=>{};
@@ -316,10 +328,10 @@ def test_management_confirmation_only_uses_own_measurement(component, concurrent
     vm.ask=async()=>{asks++;return true};
     vm.accWrite=async(path,body,method,quiet,rev)=>{
       if (++sends===1) {
-        vm.acc=snapshot(%d);
-        return {ok:false,status:409,d:{error_code:'needs_confirm',confirm_rev:2}};
+        vm.acc=snapshot(2,'A',%d);
+        return {ok:false,status:409,d:{error_code:'needs_confirm'}};
       }
-      assert.equal(rev,2);
+      assert.equal(rev,10);
       assert.equal(body.accept_unready,true);
       vm.acc=snapshot(3);
       return {ok:true,d:vm.acc};
@@ -328,7 +340,7 @@ def test_management_confirmation_only_uses_own_measurement(component, concurrent
     assert.equal(field.value,'');
     assert.equal(asks,%d);
     assert.equal(sends,%d);
-    ''' % ((3,0,1) if concurrent else (2,1,2)))
+    ''' % ((2,0,1) if concurrent else (1,1,2)))
 
 
 @pytest.mark.parametrize("conflict", ["stale", "superseded", "repeated"])
@@ -348,7 +360,7 @@ def test_free_refresh_reconciles_then_finishes_other_accounts(component, conflic
         return {ok:true,d:projection()};
       }
       assert.equal(options.method,'POST');
-      assert.equal(options.json.rev,rev);
+      assert.equal(options.json.rev,10);
       assert.ok(url.endsWith('/refresh'));
       const id=url.split('/').at(-2);
       posts.push(id);

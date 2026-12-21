@@ -172,7 +172,7 @@ def snapshot(store, items, voices):
     for row in store.rows():
         p = row["provider"]
         if row["expires"]:
-            trash.append({k: row[k] for k in ("id", "name", "provider", "expires")})
+            trash.append({k: row[k] for k in ("id", "name", "provider", "expires", "generation")})
             continue
         a = account(row, units)
         providers[p]["accounts"].append(a)
@@ -190,7 +190,7 @@ def snapshot(store, items, voices):
                   limiting=next((p for p, count in counts.items() if count == n), None) if n is not None else None)
     for item in items.values():
         item["unit"] = float(item["unit"])
-    return dict(rev=store.rev, boot_id=store.boot_id, vault=dict(state="locked" if store.locked else "ok", can_store=not store.locked),
+    return dict(rev=store.rev, doc_rev=store.doc_rev, boot_id=store.boot_id, vault=dict(state="locked" if store.locked else "ok", can_store=not store.locked),
                 import_pending=any(a["pending"] for group in providers.values() for a in group["accounts"]),
                 providers=providers, ready=ready, reach=dict(items=list(items.values()), bundle=bundle),
                 audit=store.switches(), trash=trash)

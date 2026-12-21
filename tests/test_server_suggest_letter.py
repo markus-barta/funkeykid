@@ -51,17 +51,17 @@ def suggest(monkeypatch, letter, answers, model=""):
     return d, asked
 
 
-@pytest.mark.parametrize("model,cap,effort", [
-    ("openai/gpt-4.1-mini", 400, None), ("openai/gpt-5-nano", 400, "low"),
-    ("anthropic/claude-sonnet-4-6", 400, "low"), ("google/gemini-3-pro-image-preview", 1000, None),
-    ("nvidia/nemotron-3-nano-30b-a3b:free", 1000, None),
+@pytest.mark.parametrize("model", [
+    "openai/gpt-4.1-mini", "openai/gpt-5-nano", "anthropic/claude-sonnet-4-6",
+    "google/gemini-3-pro-image-preview", "nvidia/nemotron-3-nano-30b-a3b:free",
 ])
-def test_suggestion_token_budget_on_every_attempt(monkeypatch, model, cap, effort):
+def test_suggestion_token_budget_on_every_attempt(monkeypatch, model):
     result, asked = suggest(monkeypatch, "A", ["Ball", "Apfel"], model)
     assert result["word"] == "Apfel" and len(asked) == 2
     for payload in asked:
-        assert payload["model"] == model and payload["max_tokens"] == cap
-        assert payload.get("reasoning") == ({"effort": effort} if effort else None)
+        assert payload["model"] == model
+        assert payload["max_tokens"] == 1000
+        assert "reasoning" not in payload
 
 
 def test_an_umlaut_letter_retries_a_plain_vowel_word_with_a_correction(monkeypatch):

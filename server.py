@@ -7945,18 +7945,6 @@ def _fits_letter(word, letter):
     return keymap.norm_letter(w[0]) == letter
 
 
-def _suggest_tokens(model):
-    # /models supported_parameters and reasoning.supported_efforts for the
-    # picker. Avoid a catalog lookup on the suggestion's critical path.
-    if model in ("openai/gpt-4.1-mini", "openai/gpt-4.1-nano", "google/gemini-2.5-flash-image"):
-        return {"max_tokens": 400}
-    if model in ("openai/gpt-5", "openai/gpt-5-nano", "openai/gpt-5.4-nano",
-                 "anthropic/claude-sonnet-4-6", "anthropic/claude-sonnet-4.6"):
-        return {"max_tokens": 400, "reasoning": {"effort": "low"}}
-    # Without a known effort control, leave room for both reasoning and JSON.
-    return {"max_tokens": 1000}
-
-
 async def api_suggest_word(request):
     """AI-suggest a fitting German word for a letter, not already used."""
     data = await _json_object(request)
@@ -8045,7 +8033,7 @@ Wenn du eines der verbotenen Wörter vorschlägst, wird deine Antwort verworfen.
                     {"role": "system", "content": system_msg},
                     {"role": "user", "content": user_msg + ("\n\n" + "\n".join(corrections) if corrections else "")},
                 ],
-                **_suggest_tokens(model),
+                "max_tokens": 1000,
                 "temperature": 1.0 + attempt * 0.1,  # increase randomness on retry
             }).encode()
             req = urllib.request.Request(

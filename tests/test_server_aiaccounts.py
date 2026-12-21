@@ -529,7 +529,8 @@ def test_childrens_words_survive_suggestion_and_log_restart(accounts, tmp_path, 
     setup_data(tmp_path, monkeypatch)
 
     def fake(_transfer, req, timeout):
-        content = json.dumps({"word": "Affe", "sound_description": text}) if json.loads(req.data)["max_tokens"] == 400 else text
+        suggesting = json.loads(req.data)["messages"][0]["role"] == "system"
+        content = json.dumps({"word": "Affe", "sound_description": text}) if suggesting else text
         return response({"choices": [{"message": {"content": content}}]})
 
     monkeypatch.setattr("aiaccounts._Transfer._open", fake)

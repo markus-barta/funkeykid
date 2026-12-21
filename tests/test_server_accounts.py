@@ -515,8 +515,7 @@ def test_vault_upgrades_v1_on_next_write(lab):
             assert updated["version"] == 2 and updated["audit"][:-1] == original["audit"]
 
 
-@pytest.mark.parametrize("problem", ["other", "personal", "unavailable", "unverified", "workspace",
-                                     "missing_workspace", "ordinary", "invalid"])
+@pytest.mark.parametrize("problem", ["other", "personal", "unavailable", "unverified", "ordinary", "invalid"])
 def test_management_binding_must_be_proven(lab, problem):
     if problem == "other":
         lab.management["organization_id"] = "different"
@@ -526,10 +525,6 @@ def test_management_binding_must_be_proven(lab, problem):
         lab.identity["organization_id"] = lab.management["organization_id"] = None
     elif problem == "unverified":
         lab.identity.pop("organization_id")
-    elif problem == "workspace":
-        lab.management["workspace_id"] = "other"
-    elif problem == "missing_workspace":
-        lab.management.pop("workspace_id")
     elif problem == "ordinary":
         lab.management["is_management_key"] = False
     else:
@@ -1443,8 +1438,14 @@ def test_paid_401_during_shared_check_wins_over_free_success(lab, monkeypatch):
     asyncio.run(run())
 
 
-def test_org_without_workspace_can_attach_after_credits_denied(lab):
-    lab.identity["workspace_id"] = lab.management["workspace_id"] = None
+@pytest.mark.parametrize("workspace", ["different", "missing", "both_null"])
+def test_same_org_can_attach_after_credits_denied_regardless_of_workspace(lab, workspace):
+    if workspace == "different":
+        lab.management["workspace_id"] = "c1b86d85-6043-4f20-b932-6e075f51ae35"
+    elif workspace == "missing":
+        lab.management.pop("workspace_id")
+    else:
+        lab.identity["workspace_id"] = lab.management["workspace_id"] = None
     lab.errors["credits", "Bearer " + OR] = 403
 
     async def run():

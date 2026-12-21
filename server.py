@@ -8157,12 +8157,7 @@ def _management_matches(management, key):
     if not isinstance(org, str) or not org.strip():
         return False
     other = _or_metadata(management, "key")
-    if other.get("is_management_key") is not True or other.get("organization_id") != org:
-        return False
-    workspace = key.get("workspace_id")
-    if workspace is not None and (not isinstance(workspace, str) or not workspace.strip()):
-        return False
-    return workspace == other.get("workspace_id")
+    return other.get("is_management_key") is True and other.get("organization_id") == org
 
 
 def _free_check(auth, management, steps, details, *, check=None):
@@ -8239,6 +8234,8 @@ def _balance(auth, management, key):
             if "grant_credits" in data or "grant_usage" in data:
                 if "grant_credits" not in data or "grant_usage" not in data:
                     raise ValueError
+                # Unverified on a real account: whether total_usage includes grant_usage
+                # and which restrictions apply to grants.
                 grants = Decimal(str(data["grant_credits"])) - Decimal(str(data["grant_usage"]))
             balance = float(Decimal(str(purchased)) - Decimal(str(used)) + grants)
             if not math.isfinite(balance):

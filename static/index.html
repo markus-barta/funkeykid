@@ -4208,7 +4208,8 @@ function funkeykid() {
       const b=a.balance,l=a.limit,scale=Math.max(10,b.usd||0,l.usd||0), known=!a.upper && l.remaining!=null && b.usd!=null;
       return [
         {title:'Kontoguthaben',width:width(b.usd,scale),tone:b.usd===0?'empty':b.usd!=null && b.usd<1?'warn':'',counts:known && b.usd===a.spendable_usd,
-          value:b.usd==null?'unbekannt':this.costUsd(b.usd),unit:'',note:b.usd==null?b.warning||'': 'aufgeladen '+this.costUsd(b.purchased)+' · verbraucht '+this.costUsd(b.used)},
+          value:b.usd==null?'unbekannt':this.costUsd(b.usd),unit:'',note:b.usd==null?b.warning||'': 'aufgeladen '+this.costUsd(b.purchased)+' · verbraucht '+this.costUsd(b.used)+
+            (b.grants?' · zusätzliches Guthaben '+this.costUsd(b.grants)+' (ggf. eingeschränkt)':'')},
         {title:'Schlüssel-Limit',width:width(l.remaining,scale),tone:l.remaining===0?'empty':'',counts:known && l.remaining<b.usd && l.remaining===a.spendable_usd,
           value:l.state==='unlimited'?'unbegrenzt':l.remaining==null?'unbekannt':this.costUsd(l.remaining),
           unit:l.usd==null?(l.remaining!=null && l.state!=='unlimited'?'frei':''):'von '+this.costUsd(l.usd)+' frei',note:({monthly:'pro Monat',daily:'pro Tag',weekly:'pro Woche'})[l.reset]||''}

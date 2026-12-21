@@ -8119,12 +8119,15 @@ def _subscription(auth):
     used, limit = data.get("character_count"), data.get("character_limit")
     if not all(type(v) is int and 0 <= v < 10**15 for v in (used, limit)):
         raise ValueError
+    extension = data.get("max_credit_limit_extension", 0)
+    if extension != "unlimited" and (type(extension) is not int or extension < 0):
+        raise ValueError
     reset = data.get("next_character_count_reset_unix")
     tier = data.get("tier")
     # Only public plan names, never account identifiers or key previews.
     tiers = ("free", "starter", "creator", "pro", "scale", "business", "enterprise", "growing_business")
     return dict(identity=dict(tier=tier if tier in tiers else None),
-                quota=dict(used=used, limit=limit, remaining=max(0, limit - used),
+                quota=dict(used=used, limit=limit, remaining=max(0, limit - used), overage=extension != 0,
                            resets_at=reset if type(reset) is int and 0 < reset < 10**11 else None))
 
 
@@ -8211,8 +8214,15 @@ def _balance(auth, management, key):
             purchased, used = data.get("total_credits"), data.get("total_usage")
             if purchased is None or used is None:
                 raise ValueError
-            return dict(state="ok", usd=max(0, float(Decimal(str(purchased)) - Decimal(str(used)))),
-                        purchased=purchased, used=used)
+            grants = Decimal(0)
+            if "grant_credits" in data or "grant_usage" in data:
+                if "grant_credits" not in data or "grant_usage" not in data:
+                    raise ValueError
+                grants = Decimal(str(data["grant_credits"])) - Decimal(str(data["grant_usage"]))
+            balance = float(Decimal(str(purchased)) - Decimal(str(used)) + grants)
+            if not math.isfinite(balance):
+                raise ValueError
+            return dict(state="ok", usd=max(0, balance), purchased=purchased, used=used, grants=float(grants))
     except Exception as exc:
         _, code, failure = _provider_error(auth.provider, exc)
         if code in (401, 403):
@@ -8461,7 +8471,7 @@ def _save_checked_account(ident, body):
                 raise aiaccounts.AccountRefusal(422, "key_rejected", message) from None
             raise aiaccounts.AccountRefusal(502, "provider", message) from None
         details["at"] = int(time.time())
-    if (details.get("quota", {}).get("remaining") == 0 or details.get("balance", {}).get("usd") == 0
+    if (aireach.quota_exhausted(details.get("quota", {})) or details.get("balance", {}).get("usd") == 0
             or details.get("limit", {}).get("remaining") == 0 or details.get("limit", {}).get("budget") == 0):
         if body.get("accept_unready") is not True:
             raise aiaccounts.AccountRefusal(409, "needs_confirm",
@@ -8699,7 +8709,7 @@ def _validate_openrouter_accounting(data):
         raise ValueError
     for field in ("usage", "usage_daily", "usage_weekly", "usage_monthly",
                   "byok_usage", "byok_usage_daily", "byok_usage_weekly", "byok_usage_monthly",
-                  "total_credits", "total_usage"):
+                  "total_credits", "total_usage", "grant_credits", "grant_usage"):
         if field in data and _cost_num(data[field]) is None:
             raise ValueError
     for field in ("limit", "limit_remaining"):

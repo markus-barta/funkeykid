@@ -84,6 +84,10 @@ def error_text(kind, action, host=False):
     return "Der Anbieter konnte die Anfrage nicht ausführen."
 
 
+def quota_exhausted(quota):
+    return quota.get("remaining") == 0 and not quota.get("overage")
+
+
 def account(row, units):
     a = dict(row)
     data = a.pop("details")
@@ -127,7 +131,9 @@ def account(row, units):
     else:
         left = a["quota"].get("remaining")
         upper = left is None
-        if not issue and not stale and left == 0:
+        if left == 0 and a["quota"].get("overage"):
+            unknown = unknown or "Das Monatskontingent ist verbraucht. Weitere Anfragen können zusätzlich kosten."
+        if not issue and not stale and quota_exhausted(a["quota"]):
             issue = ("empty", "Das Kontingent bei ElevenLabs ist aufgebraucht.")
         words = _count(left, units["word_credits"])
 

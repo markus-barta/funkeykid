@@ -30,6 +30,8 @@ class Provider:
     def __init__(self):
         self.calls = []
         self.errors = {}
+        self.grants = {}
+        self.subscription = {}
         self.balance = 12.6
         self.charge = .000023
         self.limit = {"limit": 10, "limit_remaining": 3, "limit_reset": "monthly"}
@@ -66,8 +68,8 @@ class Provider:
             return stream
         result = {
             "key": {"data": dict(self.limit, usage=2, **(self.management if managed else self.identity))},
-            "credits": {"data": dict(total_credits=self.balance + 2, total_usage=2, label=MASK)},
-            "subscription": dict(character_limit=1000, character_count=self.used, tier="creator", xi_api_key_preview=MASK),
+            "credits": {"data": dict(total_credits=self.balance + 2, total_usage=2, label=MASK, **self.grants)},
+            "subscription": dict(character_limit=1000, character_count=self.used, tier="creator", xi_api_key_preview=MASK, **self.subscription),
             "completions": {"choices": [{"message": {"content": "ok"}}], "usage": {"cost": self.charge}},
         }[action]
         return io.BytesIO(json.dumps(result).encode())
@@ -220,6 +222,42 @@ def test_locked_vault_host_works(lab, tmp_path, monkeypatch):
             await send(data=add(), status=503)
             assert not lab.calls
             assert (await send("/env-openrouter/refresh"))["vault"]["state"] == "locked"
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("extension,blocked", [(None, True), (0, True), (100, False), ("unlimited", False)])
+def test_elevenlabs_exhausted_quota_and_usage_billing(lab, extension, blocked):
+    lab.used = 1000
+    if extension is not None:
+        lab.subscription["max_credit_limit_extension"] = extension
+
+    async def run():
+        async with routes() as send:
+            snapshot = await send("/env-elevenlabs/refresh")
+            for kind in ("tts", "sfx"):
+                assert (snapshot["ready"][kind]["ok"] is False) is blocked
+            result = await send(data=add(provider="elevenlabs", key=EL), status=409 if blocked else 201)
+            if blocked:
+                assert result["error_code"] == "needs_confirm"
+            else:
+                assert account(result, "elevenlabs")["quota"]["remaining"] == 0
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("usage,expected", [(.2, 1), (.3, .9), (1.2, 0), (False, None), ("bad", None)])
+def test_grant_balance_affects_image_minimum_and_readiness(lab, usage, expected):
+    lab.balance = 0
+    lab.grants = dict(grant_credits=1.2, grant_usage=usage)
+
+    async def run():
+        async with routes() as send:
+            snapshot = await send("/env-openrouter/refresh")
+            assert account(snapshot)["balance"]["usd"] == expected
+            if expected is None:
+                assert snapshot["ready"]["image"]["ok"] is None
+            else:
+                assert snapshot["ready"]["image"]["ok"] is (expected >= 1)
+                assert snapshot["ready"]["suggest"]["ok"] is (expected > 0)
     asyncio.run(run())
 
 

@@ -3,13 +3,65 @@
   "product": "funkeykid",
   "repository": "markus-barta/funkeykid",
   "version_scheme": "inspr-calver-3",
-  "generated_at": "2026-12-20T14:21:24Z",
+  "generated_at": "2026-12-21T20:03:10Z",
   "source": "git",
   "releases": [
     {
       "version_scheme": "inspr-calver-3",
       "notes": {
-        "source": "release-notes/261220142121.0.0.json",
+        "source": "release-notes/261221200307.0.0.json",
+        "snapshot_sha256": "74b1d229c8d397823dc00895ab1eee1be00f51580e5c5246df4b42dd111dbe31",
+        "captured_at": "2026-12-21T20:03:07Z",
+        "release_revision": 0,
+        "items": [
+          {
+            "key": "FUNK-152",
+            "pill_en": "AI accounts managed",
+            "pill_de": "KI-Konten verwalten",
+            "benefit_en": "OpenRouter and ElevenLabs accounts can be stored, switched and tested with one click, with balance and an estimate of how many pictures, sounds and words are left.",
+            "benefit_de": "OpenRouter- und ElevenLabs-Konten lassen sich hinterlegen, wechseln und mit einem Klick testen, mit Guthaben und einer Schätzung, wie viele Bilder, Töne und Wörter sich noch ausgehen.",
+            "group": "features"
+          }
+        ],
+        "gaps": [],
+        "hidden": 0
+      },
+      "presentation": {
+        "headline": "AI accounts managed",
+        "intro": ""
+      },
+      "version": "261221200307.0.0",
+      "tag": "",
+      "release_channel": "stable",
+      "release_sequence": 86,
+      "state": "reserved",
+      "reserved_at": "2026-12-21T20:03:07Z",
+      "tagged_at": null,
+      "published_at": null,
+      "headline": "AI accounts managed",
+      "tickets": [
+        "FUNK-152"
+      ],
+      "changes": [],
+      "changes_omitted": 0,
+      "evidence": {
+        "source_commit": "",
+        "source_url": "",
+        "image": null,
+        "ci": null,
+        "release_run": null,
+        "release_url": "",
+        "unavailable": [
+          "GitHub publication time, image digest and CI runs were not recorded for this build.",
+          "No annotated release tag was recorded; publication is pending confirmation.",
+          "No source commit was found in main's first-parent VERSION history for this reservation."
+        ]
+      }
+    },
+    {
+      "version_scheme": "inspr-calver-3",
+      "notes": {
+        "source": "v261220142121.0.0:release-notes/261220142121.0.0.json",
         "snapshot_sha256": "1d5e329e8051bd6794f1c67268b2c919459cb380d558d5c2ef6155ad8bae70cd",
         "captured_at": "2026-12-20T14:21:21Z",
         "release_revision": 0,
@@ -31,30 +83,92 @@
         "intro": ""
       },
       "version": "261220142121.0.0",
-      "tag": "",
+      "tag": "v261220142121.0.0",
       "release_channel": "stable",
       "release_sequence": 85,
-      "state": "reserved",
+      "state": "published",
       "reserved_at": "2026-12-20T14:21:21Z",
-      "tagged_at": null,
+      "tagged_at": "2026-12-20T14:23:11Z",
       "published_at": null,
-      "headline": "AI accounts managed",
+      "headline": "KI-Konten: OpenRouter und ElevenLabs verwalten, Guthaben, Test, Reichweite",
       "tickets": [
         "FUNK-152"
       ],
-      "changes": [],
+      "changes": [
+        {
+          "commit": "cac6aaef896fa98f4ec2597a53c5982f3c0b1a36",
+          "subject": "FUNK-152: KI-Konten in KI \u0026 Dienste (docs + release) (#97)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-152"
+          ],
+          "at": "2026-12-20T15:23:02+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-152",
+              "pill_en": "AI accounts managed",
+              "pill_de": "KI-Konten verwalten",
+              "benefit_en": "OpenRouter and ElevenLabs accounts can be stored, switched and tested with one click, with balance and an estimate of how many pictures, sounds and words are left.",
+              "benefit_de": "OpenRouter- und ElevenLabs-Konten lassen sich hinterlegen, wechseln und mit einem Klick testen, mit Guthaben und einer Schätzung, wie viele Bilder, Töne und Wörter sich noch ausgehen.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "46e38c51e96fbcc10f988205dd63bf4d529f52a6",
+          "subject": "FUNK-152: AI accounts PR 2, account management in KI \u0026 Dienste (routes, readiness, reach, one-click test) (#96)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-152"
+          ],
+          "at": "2026-12-20T15:00:27+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-152",
+              "pill_en": "AI accounts managed",
+              "pill_de": "KI-Konten verwalten",
+              "benefit_en": "OpenRouter and ElevenLabs accounts can be stored, switched and tested with one click, with balance and an estimate of how many pictures, sounds and words are left.",
+              "benefit_de": "OpenRouter- und ElevenLabs-Konten lassen sich hinterlegen, wechseln und mit einem Klick testen, mit Guthaben und einer Schätzung, wie viele Bilder, Töne und Wörter sich noch ausgehen.",
+              "group": "features"
+            }
+          ]
+        },
+        {
+          "commit": "cfaa0b0a68c8a86d80d0264a313a379b30702007",
+          "subject": "FUNK-152: AI accounts PR 1, encrypted vault, central provider auth, same-origin check (#95)",
+          "type": "other",
+          "scope": "",
+          "tickets": [
+            "FUNK-152"
+          ],
+          "at": "2026-12-20T11:25:34+01:00",
+          "group": "features",
+          "linked_tickets": [
+            {
+              "key": "FUNK-152",
+              "pill_en": "AI accounts managed",
+              "pill_de": "KI-Konten verwalten",
+              "benefit_en": "OpenRouter and ElevenLabs accounts can be stored, switched and tested with one click, with balance and an estimate of how many pictures, sounds and words are left.",
+              "benefit_de": "OpenRouter- und ElevenLabs-Konten lassen sich hinterlegen, wechseln und mit einem Klick testen, mit Guthaben und einer Schätzung, wie viele Bilder, Töne und Wörter sich noch ausgehen.",
+              "group": "features"
+            }
+          ]
+        }
+      ],
       "changes_omitted": 0,
       "evidence": {
-        "source_commit": "",
-        "source_url": "",
+        "source_commit": "cac6aaef896fa98f4ec2597a53c5982f3c0b1a36",
+        "source_url": "https://github.com/markus-barta/funkeykid/commit/cac6aaef896fa98f4ec2597a53c5982f3c0b1a36",
         "image": null,
         "ci": null,
         "release_run": null,
         "release_url": "",
         "unavailable": [
-          "GitHub publication time, image digest and CI runs were not recorded for this build.",
-          "No annotated release tag was recorded; publication is pending confirmation.",
-          "No source commit was found in main's first-parent VERSION history for this reservation."
+          "GitHub publication time, image digest and CI runs were not recorded for this build."
         ]
       }
     },
@@ -6337,7 +6451,7 @@
     }
   ],
   "pending": {
-    "base_version": "261220142121.0.0",
+    "base_version": "261221200307.0.0",
     "source_commit": "",
     "source_ref": "",
     "changes": [],

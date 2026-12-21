@@ -8140,15 +8140,14 @@ def _subscription(auth):
     used, limit = data.get("character_count"), data.get("character_limit")
     if not all(type(v) is int and 0 <= v < 10**15 for v in (used, limit)):
         raise ValueError
-    extension = data.get("max_credit_limit_extension", 0)
-    if extension != "unlimited" and (type(extension) is not int or extension < 0):
-        raise ValueError
+    extension = data.get("max_credit_limit_extension")
+    overage = extension == "unlimited" or (type(extension) is int and extension > 0 and used < limit + extension)
     reset = data.get("next_character_count_reset_unix")
     tier = data.get("tier")
     # Only public plan names, never account identifiers or key previews.
     tiers = ("free", "starter", "creator", "pro", "scale", "business", "enterprise", "growing_business")
     return dict(identity=dict(tier=tier if tier in tiers else None),
-                quota=dict(used=used, limit=limit, remaining=max(0, limit - used), overage=extension != 0,
+                quota=dict(used=used, limit=limit, remaining=max(0, limit - used), overage=overage,
                            resets_at=reset if type(reset) is int and 0 < reset < 10**11 else None))
 
 

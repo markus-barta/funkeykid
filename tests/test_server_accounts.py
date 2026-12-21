@@ -225,15 +225,24 @@ def test_locked_vault_host_works(lab, tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("extension,blocked", [(None, True), (0, True), (100, False), ("unlimited", False)])
-def test_elevenlabs_exhausted_quota_and_usage_billing(lab, extension, blocked):
-    lab.used = 1000
-    if extension is not None:
+@pytest.mark.parametrize("extension,used,blocked", [
+    pytest.param(..., 1000, True, id="absent"),
+    (None, 1000, True), ("garbage", 1000, True), (True, 1000, True),
+    (-1, 1000, True), (0, 1000, True), (100, 1000, False),
+    (100, 1099, False), (100, 1100, True), (100, 1101, True),
+    ("unlimited", 1000000, False),
+])
+def test_elevenlabs_exhausted_quota_and_usage_billing(lab, extension, used, blocked):
+    lab.used = used
+    if extension is not ...:
         lab.subscription["max_credit_limit_extension"] = extension
 
     async def run():
         async with routes() as send:
             snapshot = await send("/env-elevenlabs/refresh")
+            quota = account(snapshot, "elevenlabs")["quota"]
+            assert quota["used"] == used and quota["remaining"] == 0
+            assert quota["overage"] is (not blocked)
             for kind in ("tts", "sfx"):
                 assert (snapshot["ready"][kind]["ok"] is False) is blocked
             result = await send(data=add(provider="elevenlabs", key=EL), status=409 if blocked else 201)
